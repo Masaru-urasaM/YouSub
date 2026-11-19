@@ -2,9 +2,9 @@
 
 > **Document purpose**: This is the single source of truth for the YouSub project. It is written as an AI-readable prompt/specification so that any AI coding assistant (Gemini, Claude, etc.) can read this document and understand the full scope, architecture, decisions, and constraints of the project. It is also readable by human developers.
 >
-> **Document version**: 2.10
+> **Document version**: 2.11
 > **Last updated**: 2026-11-19
-> **Status**: **Milestone 9 COMPLETE (`v0.2.6`)** — **v0.2.5 live / v0.2.6 submitted (`6731209`)** on [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android); **v0.2.0 live / v0.2.5 Pending review (`v0.2.6` ZIP staged locally)** on [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **773/773 tests**, 51 suites)
+> **Status**: **All Milestones & Post-M9 Polishing COMPLETE (`v0.2.7`)** — [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android) & [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **802/802 tests**, 54 suites)
 >
 > **Structure**: This file is the navigation hub and architecture reference. For active/pending development phases, see [ROADMAP.md](ROADMAP.md). For completed phases, see [ROADMAP_DONE.md](ROADMAP_DONE.md).
 
@@ -173,28 +173,32 @@ YouSub/
 |   |   +-- options.html                # Options page shell
 |   |   +-- options.css                 # Options page styles (dark theme)
 |   |   +-- options.js                  # Options page logic + ARIA tab controller
-|   |   +-- options-modal.js            # Shared accessible confirmation dialog
+|   |   +-- options-modal.js            # Shared accessible confirmation dialog & i18n modal helpers
 |   |   +-- tab-translation.js          # Translation tab state, failover toggles, cache clear
-|   |   +-- translation-row.js          # API key row rendering, quota/health badges, Ollama
+|   |   +-- translation-row.js          # API key row rendering, quota/active-model boxes, Ollama (up to 11 keys)
+|   |   +-- tab-features.js             # Categorized Features & Controls tab with live toggles & visual previews
 |   |   +-- tab-appearance.js           # Appearance tab (font, color, position, live preview)
-|   |   +-- tab-resume.js               # Playback Resume & Sync tab (auto-resume, sync, sleep guard, rewind, clear history)
+|   |   +-- tab-resume.js               # Playback Resume & Sync tab (history vs. bookmark limits, rewind, clear actions)
+|   |   +-- tab-bookmarks.js            # Dedicated Bookmarked Videos manager tab (search, inline rename/delete, jump)
 |   |                                   # (About tab markup is inline in options.html — no separate module)
 |   +-- popup/                          # Extension popup (quick actions)
 |   |   +-- popup.html                  # Popup page (simplified + pipeline visualizer)
-|   |   +-- popup.css                   # Popup styles (soft dark palette)
+|   |   +-- popup.css                   # Popup styles (soft dark palette, 380px timeline width)
 |   |   +-- popup.js                    # Popup logic
 |   |   +-- pipeline-flow-view.js       # Sparrow-style SVG flow, stepper, batch timeline & horizon renderer
-|   |   +-- popup-resume-view.js        # Playback Resume card, quick-jump pills, bookmarks & recent history view
+|   |   +-- popup-resume-view.js        # Playback Resume card, Linear Timeline tree, bookmarks & recent history view
 |   +-- shared/                         # Shared between content/background/popup/options
-|   |   +-- constants.js                # Shared constants (message types, defaults)
+|   |   +-- constants.js                # Shared constants (message types, limits, defaults)
+|   |   +-- feature-toggles.js          # 13 categorized UI visibility toggles synced via storage.onChanged
+|   |   +-- model-rotation-state.js     # Persistent 24h daily-quota model rotation state & active fallback tracking
 |   |   +-- i18n.js                     # chrome.i18n DOM localization helper
 |   |   +-- providers-registry.js       # Provider/model definitions (shared data)
 |   |   +-- pipeline-telemetry.js       # Unified cross-context pipeline state store (Phase 80a)
 |   |   +-- logger.js                   # Structured JSONL logging
 |   |   +-- trusted-types.js            # Trusted Types policy (safe innerHTML sinks)
 |   |   +-- utils.js                    # Shared helpers (escapeHtml)
-|   |   +-- playback-resume-store.js    # 3-tier LRU + sync playback resume, labeled bookmarks, speed memory & sleep presets
-|   |   +-- video-context.js            # Smart Auto-Enable heuristics, style presets, glossary & variant hashing (Phases 89-90)
+|   |   +-- playback-resume-store.js    # 3-tier LRU + sync resume, Linear Timeline model, 10m checkpoints, bookmarks & speed memory
+|   |   +-- video-context.js            # Smart Auto-Enable heuristics, 'auto' AI style detection, glossary & variant hashing
 |   |   +-- usage-stats.js              # Local-only token & 30-day cache savings tracker (Phase 91)
 |   |   +-- libs/
 |   |       +-- browser-polyfill.js     # Vendored webextension-polyfill (cross-browser)
@@ -205,6 +209,7 @@ YouSub/
 +-- _locales/                           # Extension UI localization catalogs (en, ja)
 +-- assets/
 |   +-- icons/                          # Extension icons (icon16/19/32/38/48/128/618.png)
+|   +-- previews/                       # 13 cropped 300x110 visual preview PNGs for Options -> Features tab
 |   +-- preview_bg.jpg                  # Options appearance live-preview backdrop
 |   +-- store/                          # Store media kit (5x 1280x800 PNGs + animated demo GIF; excluded from ZIPs)
 +-- scripts/
@@ -215,7 +220,7 @@ YouSub/
 +-- .github/workflows/
 |   +-- test.yml                        # CI quality gates (lint, format, test coverage, package)
 |   +-- release.yml                     # Automated Store publish & artifact release workflow
-+-- tests/                              # Test files (Phase 21+, 51 unit suites / 773 tests)
++-- tests/                              # Test files (Phase 21+, 54 unit suites / 802 tests)
 |   +-- unit/
 |   +-- integration/
 +-- logs/                               # Debug log output (gitignored)
@@ -289,7 +294,7 @@ manifest.json
   |       +-- import src/shared/video-context.js
   |       +-- import src/content/gemini-fallback-scheduler.js
   |     (each module also self-registers on the window.YouSub shim)
-  |     web_accessible_resources exposes the 21 isolated ESM modules + polyfill so loader.js can import() them.
+  |     web_accessible_resources exposes the 22 isolated ESM modules + polyfill (23 entries) so loader.js can import() them.
   |
   +-- background.service_worker (ES modules, import/export):
   |     src/background/service-worker.js  <- Entry point (message + stream port router)
@@ -343,14 +348,21 @@ manifest.json
 **Summary**: Versioned LRU/TTL translation cache (`cache.js`, `CACHE_SCHEMA_VERSION = 2`, 30-day TTL, source-language-agnostic auto-start existence probe, plus `sl='gen'` incremental Gemini cache) stored in `chrome.storage.local`. Unified cross-context `PipelineTelemetry` (`storage.session` + `storage.local` with monotonic stage guards), Sparrow-style SVG DAG visualizer (`pipeline-flow-view.js`), structured JSONL session logging (`logger.js` + `YOUSUB_LOG_BATCH` content-to-SW relay when `storage.session` is unavailable), popup-launched Batch Debugger (`src/debug/`), full EN/JA UI localization (`_locales/`, `i18n.js`), and cross-browser Chrome/Firefox/Edge/Firefox-Android compatibility via `webextension-polyfill`.
 
 ### 3.6 Playback Auto-Resume & Firefox Mobile Support
-**Summary**: Cross-platform (`www.youtube.com` + `m.youtube.com`, Chrome Desktop, Firefox Desktop, Firefox for Android >= 128.0) audio/long-video auto-resume completely decoupled from subtitle translation (`PlaybackResume` + `PlaybackResumeStore` + declarative MAIN-world `main-world-resume.js`, Decision 23). Combines a 3-tier store (`storage.local` 500 LRU + `storage.sync` compact <= 40 LRU / <= 7500 UTF-8 bytes + first-party YouTube account `startSeconds` & hardened `/api/stats/watchtime` sync) with zero-overwrite protection, sleep-protection (`>=95%` reset guard on videos `>=600s`), 4-timestamp recovery (`lastTimeSec`, `furthestTimeSec`, `lastInteractionTimeSec`, rolling 30m `checkpoints`, labeled `bookmarks`), standalone resume toast + popup quick-jump/history UI (`popup-resume-view.js`), and Options Playback settings tab (`tab-resume.js`).
+**Summary**: Cross-platform (`www.youtube.com` + `m.youtube.com`, Chrome Desktop, Firefox Desktop, Firefox for Android >= 128.0) audio/long-video auto-resume completely decoupled from subtitle translation (`PlaybackResume` + `PlaybackResumeStore` + declarative MAIN-world `main-world-resume.js`, Decision 23). Combines a 3-tier store (`storage.local` configurable `historyLimit` 500 + `bookmarkedLimit` 1000 LRU + `storage.sync` compact <= 40 LRU / <= 7500 UTF-8 bytes + first-party YouTube account `startSeconds` & hardened `/api/stats/watchtime` sync) with zero-overwrite protection, sleep-protection (`>=95%` reset guard on videos `>=600s`), 4-timestamp recovery (`lastTimeSec`, `furthestTimeSec`, `lastInteractionTimeSec`, rolling 10m `checkpoints` up to `MAX_CHECKPOINTS = 18`, labeled `bookmarks`), `Furthest`-first auto-resume with full clickable toast quick-jump buttons (`[0:00]`, `[Last]`, `[Last Active]`, `[Furthest]`), unified Linear Playback Timeline (`buildResumeTimelineModel`) across Popup (`popup-resume-view.js`) & Mobile Drawer, plus Options Playback (`tab-resume.js`) and Bookmarked Videos (`tab-bookmarks.js`) tabs.
 
 ### 3.7 Milestone 9 Mobile UX, Audiobook Power Suite, Smart AI Context & Onboarding (`v0.2.6`, Decision 24)
 **Summary**:
 - **Mobile In-Page Floating Pill & Drawer (`mobile-drawer.js`)**: Auto-shown on `m.youtube.com` / `(hover: none) and (pointer: coarse)` (optional desktop toggle `showDesktopFab`, default `false`); auto-dimming edge pill + Trusted-Types-safe Bottom Sheet with subtitle, layout, resume, sleep timer, and A–B loop quick controls.
 - **Smart Sleep Timer & Audiobook Suite (`playback-resume.js`, `playback-resume-store.js`)**: Countdown presets (`15/30/45/60m` + custom), 5s linear volume fade-out → pause → restore volume → sync flush → `"Sleep stop"` bookmark (with user-interaction fade rescue), labeled bookmark notes (`{ timeSec, label, createdAt }`), per-video/channel speed memory (`yousub_channel_speeds_v1` LRU 200), and A–B repeat loop.
-- **Opt-In Smart Auto-Enable & Style/Glossary Context (`video-context.js`, `translator.js`, `cache.js`)**: Safe `manual` default with opt-in `smart_auto` (skips native-language, music, uncaptioned, or session-stopped videos) & `always_auto`; 5 style presets + custom prompt, custom glossary/pronoun rules, `{ videoTitle, channelName }` metadata context injection (`MAX_LINES_PER_BATCH` untouched), and FNV-1a style cache variants (`computeStyleCacheVariant`).
+- **Opt-In Smart Auto-Enable & Style/Glossary Context (`video-context.js`, `translator.js`, `cache.js`)**: Safe `manual` default with opt-in `smart_auto` (skips native-language, music, uncaptioned, or session-stopped videos) & `always_auto`; Style Presets (`auto` AI-detects default, `natural`, `technical`, `academic`, `anime`, `custom`), custom glossary/pronoun rules, `{ videoTitle, channelName }` metadata context injection (`MAX_LINES_PER_BATCH` untouched), and FNV-1a style cache variants (`computeStyleCacheVariant`).
 - **30-Second BYOK Wizard & Local Usage Dashboard (`usage-stats.js`, `tab-translation.js`, `popup.js`)**: Guided setup wizard (provider auto-detect + 1-click Test & Activate), local-only `yousub_usage_stats_v1` token & 30-day cache savings metrics, and Store listing visual media kit (`assets/store/`).
+
+### 3.8 Post-M9 Categorized Feature Controls, Horizontal Overlay & Quota Resilience (`v0.2.7`, Decision 25)
+**Summary**:
+- **Categorized Features Tab & Live Toggles (`feature-toggles.js`, `tab-features.js`, `assets/previews/`)**: Exposes 13 visibility switches with cropped visual preview cards in Options (`Features`) synced live over `storage.onChanged` to Popup, Mobile Drawer, and Overlay without page reloads.
+- **Dedicated Bookmarks Tab & History/Bookmark Split Retention (`tab-bookmarks.js`, `tab-resume.js`)**: Adds the 6th ARIA Options tab (`Bookmarked`) to search, edit, launch, or clear bookmarks independently from auto-pruned watch history limits (`historyLimit` 500 / `bookmarkedLimit` 1000).
+- **Horizontal Bottom-Anchored Overlay (`overlay.js`, `overlay.css`)**: Defaults to horizontal `width: max-content; max-width: 90%;`, unwraps jagged mid-sentence newlines while keeping speaker dialogue lines (`normalizeSubtitleDisplayText()`), adds left/right edge handles (`w`, `e`) across 8 resize handles, and anchors extra wrapped lines upward from `{ customMode: true, leftPct, widthPct, bottomPct }`.
+- **24h Quota Model Rotation & 10 Backup Keys (`model-rotation-state.js`, `api-manager.js`, `translator-failover.js`, `translation-row.js`)**: Raises capacity to `MAX_BACKUP_KEYS = 10` (`11` total keys), persists daily/credit quota locks (`QUOTA_ROTATION_LOCK_MS = 24h`) separately from transient RPM/TPM 429 cooldowns so rotated fallback models remain active until 24h expiry / primary edit / `Reset Stats`, and displays a read-only `.active-model-box` below `Model`.
 
 ---
 
@@ -571,3 +583,4 @@ self.YouSub_Health && self.YouSub_Health.getStats()
 | 2.8 | 2026-11-18 | Completed Milestone 8 (Phases 81–85, Decision 23): added Firefox for Android (`gecko_android >= 128.0`, `m.youtube.com` SPA & mobile UI compat), 3-tier Playback Resume Store & conflict resolution, MAIN-world watchtime guard & `startSeconds` bridge, independent `PlaybackResume` controller & SW log relay, and Popup/Options Playback Resume UI (`popup-resume-view.js`, `tab-resume.js`). |
 | 2.9 | 2026-11-19 | Added Post-85 dark-theme UI polish, Store release automation (`scripts/publish.js`, `scripts/amo-metadata.json`, `.github/workflows/release.yml`, `.env.example`, `tests/unit/publish.test.js`), Privacy Gist sync, **Firefox AMO `v0.2.5` live approval** (`https://addons.mozilla.org/addon/yousub/`), and Chrome Web Store `v0.2.5` resubmission (`Pending review` after `Yellow Argon` `en`+`ja` listing description fix). |
 | 2.10 | 2026-11-19 | Completed Milestone 9 (`v0.2.6`, Phases 86–91 + Post-91 Visual Media Kit, Decision 24): mobile in-page pill & Bottom Sheet (`mobile-drawer.js`), Smart Sleep Timer, labeled bookmarks / channel speed memory / A–B loop, opt-in Smart Auto-Enable & Style/Glossary/Metadata context (`video-context.js`), 30s BYOK wizard & local cache savings (`usage-stats.js`), and `assets/store/` (`1280x800` PNGs + demo GIF). **773/773** tests across **51** suites; Firefox AMO `v0.2.6` submitted (`6731209`). |
+| 2.11 | 2026-11-19 | Completed Post-M9 UX, Quota & Playback Timeline Release (`v0.2.7`, Decision 25): categorized Options `Features` tab with live toggles & `assets/previews/`, dedicated 6th `Bookmarked` tab + split history/bookmark quotas, `'auto'` AI-detected default Style preset, unified Linear Playback Timeline with 10m checkpoints, `Furthest` auto-resume toast with full quick-jump buttons & `✕` spacing fix, horizontal bottom-anchored subtitle overlay (`w`/`e` edge resize), 24h persistent quota model rotation + read-only active fallback model readout, and 10 max backup keys (**802/802** tests across **54** suites; `v0.2.7` Chrome & Firefox Store submissions). |

@@ -169,19 +169,28 @@ describe('video-context.js Smart Auto-Enable & Context/Glossary helpers (Phases 
     expect(customGuidance).toContain(
       'STYLE INSTRUCTION: Translate like a seasoned noir detective.'
     );
+
+    const autoGuidance = buildTranslationGuidanceBlock({
+      styleId: 'auto',
+      videoTitle: 'System Design Interview',
+      channelName: 'ByteByteGo',
+    });
+    expect(autoGuidance).toContain('Auto (AI Detects)');
+    expect(autoGuidance).toContain('Title: "System Design Interview"');
   });
 
-  test('computeStyleCacheVariant returns empty string only for default natural preset without glossary', () => {
-    expect(computeStyleCacheVariant({ styleId: 'natural', customPrompt: '', glossary: {} })).toBe(
-      ''
-    );
+  test('computeStyleCacheVariant returns empty string only for default auto preset without glossary', () => {
+    expect(computeStyleCacheVariant({ styleId: 'auto', customPrompt: '', glossary: {} })).toBe('');
     expect(
       computeStyleCacheVariant({
-        styleId: 'natural',
+        styleId: 'auto',
         customPrompt: 'ignored when not custom',
         glossary: {},
       })
     ).toBe('');
+
+    const naturalVariant = computeStyleCacheVariant({ styleId: 'natural' });
+    expect(naturalVariant).toMatch(/^natural_/);
 
     const techVariant = computeStyleCacheVariant({ styleId: 'technical' });
     expect(techVariant).toMatch(/^technical_/);

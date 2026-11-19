@@ -2,22 +2,7 @@ import '../shared/libs/browser-polyfill.js';
 import { DEFAULT_RESUME_SETTINGS, RESUME_SETTINGS_KEY } from '../shared/constants.js';
 import { PlaybackResumeStore } from '../shared/playback-resume-store.js';
 import { Logger } from '../shared/logger.js';
-import { showConfirmModal } from './options-modal.js';
-
-function resolveMsg(i18nFn, key, fallback) {
-  if (typeof i18nFn === 'function') {
-    const val = i18nFn(key, fallback);
-    if (val) return val;
-  }
-  try {
-    if (typeof browser !== 'undefined' && browser.i18n?.getMessage) {
-      return browser.i18n.getMessage(key) || fallback;
-    }
-  } catch {
-    // Ignore outside extension runtime
-  }
-  return fallback;
-}
+import { getConfirmModalEls, resolveOptionsMsg, showConfirmModal } from './options-modal.js';
 
 function applySelectValue(selectEl, numValue, defaultVal) {
   if (!selectEl) return;
@@ -38,19 +23,14 @@ export async function initResumeTab(saveIndicatorCallback, i18nFn) {
   const rememberSpeedInput = document.getElementById('resume-remember-speed');
   const rewindSelect = document.getElementById('resume-rewind-sec');
   const minDurationSelect = document.getElementById('resume-min-duration');
-  const clearHistoryBtn = document.getElementById('clear-resume-history-btn');
+  const historyLimitSelect = document.getElementById('resume-history-limit');
+  const bookmarkedLimitSelect = document.getElementById('resume-bookmarked-limit');
 
   if (!enabledInput && !syncInput && !preventResetInput && !rewindSelect && !minDurationSelect) {
     return null;
   }
 
-  const modalEls = {
-    confirmModal: document.getElementById('confirm-modal'),
-    modalTitle: document.getElementById('modal-title'),
-    modalMessage: document.getElementById('modal-message'),
-    modalCancelBtn: document.getElementById('modal-cancel-btn'),
-    modalConfirmBtn: document.getElementById('modal-confirm-btn'),
-  };
+  const modalEls = getConfirmModalEls();
 
   async function loadSettingsIntoForm() {
     const settings = await PlaybackResumeStore.getSettings();
@@ -63,6 +43,16 @@ export async function initResumeTab(saveIndicatorCallback, i18nFn) {
       minDurationSelect,
       settings.minDurationSec,
       DEFAULT_RESUME_SETTINGS.minDurationSec
+    );
+    applySelectValue(
+      historyLimitSelect,
+      settings.historyLimit,
+      DEFAULT_RESUME_SETTINGS.historyLimit
+    );
+    applySelectValue(
+      bookmarkedLimitSelect,
+      settings.bookmarkedLimit,
+      DEFAULT_RESUME_SETTINGS.bookmarkedLimit
     );
     return settings;
   }
@@ -123,17 +113,58 @@ export async function initResumeTab(saveIndicatorCallback, i18nFn) {
     });
   }
 
-  if (clearHistoryBtn) {
-    clearHistoryBtn.addEventListener('click', () => {
-      const title = resolveMsg(i18nFn, 'optionsResumeClearConfirmTitle', 'Clear Playback History');
-      const message = resolveMsg(
-        i18nFn,
-        'optionsResumeClearConfirmMsg',
-        'Delete all saved playback timestamps, checkpoints, and bookmarks across local and synced storage?'
-      );
+  if (historyLimitSelect) {
+    historyLimitSelect.addEventListener('change', () => {
+      savePatch({ historyLimit: Number(historyLimitSelect.value) });
+    });
+  }
+
+  if (bookmarkedLimitSelect) {
+    bookmarkedLimitSelect.addEventListener('change', () => {
+      savePatch({ bookmarkedLimit: Number(bookmarkedLimitSelect.value) });
+    });
+  }
+
+  const clearActions = [
+    {
+      btn: document.getElementById('clear-resume-history-btn'),
+      titleKey: 'optionsResumeClearHistoryConfirmTitle',
+      titleFb: 'Clear Watch History',
+      msgKey: 'optionsResumeClearHistoryConfirmMsg',
+      msgFb:
+        'Delete saved playback positions and checkpoints for non-bookmarked videos? Your bookmarks will be kept.',
+      run: () => PlaybackResumeStore.clearHistoryRecords(),
+      logMsg: 'Cleared watch history (bookmarks kept)',
+    },
+    {
+      btn: document.getElementById('clear-resume-bookmarks-btn'),
+      titleKey: 'optionsResumeClearBookmarksConfirmTitle',
+      titleFb: 'Clear All Bookmarks',
+      msgKey: 'optionsResumeClearBookmarksConfirmMsg',
+      msgFb: 'Delete all saved video bookmarks? Your watch history positions will be kept.',
+      run: () => PlaybackResumeStore.clearAllBookmarks(),
+      logMsg: 'Cleared all bookmarks',
+    },
+    {
+      btn: document.getElementById('clear-resume-all-btn'),
+      titleKey: 'optionsResumeClearConfirmTitle',
+      titleFb: 'Clear All Playback & Bookmarks',
+      msgKey: 'optionsResumeClearConfirmMsg',
+      msgFb:
+        'Delete all saved playback timestamps, checkpoints, and bookmarks across local and synced storage?',
+      run: () => PlaybackResumeStore.clearAllRecords(),
+      logMsg: 'Cleared all playback resume history and bookmarks',
+    },
+  ];
+
+  for (const action of clearActions) {
+    if (!action.btn) continue;
+    action.btn.addEventListener('click', () => {
+      const title = resolveOptionsMsg(i18nFn, action.titleKey, action.titleFb);
+      const message = resolveOptionsMsg(i18nFn, action.msgKey, action.msgFb);
       showConfirmModal(modalEls, title, message, async () => {
-        await PlaybackResumeStore.clearAllRecords();
-        Logger.info('OptionsResume', 'Cleared all playback resume history');
+        await action.run();
+        Logger.info('OptionsResume', action.logMsg);
         if (typeof saveIndicatorCallback === 'function') {
           saveIndicatorCallback();
         }

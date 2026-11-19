@@ -229,10 +229,18 @@ describe('MobileDrawer & In-Page Control Pill (Phase 86)', () => {
     MobileDrawer.open();
     await flushMicrotasks();
 
-    // Quick pills & Bookmarks render on /watch
-    const quickPills = document.querySelectorAll('#ys-drawer-quick-pills button');
-    expect(quickPills.length).toBeGreaterThanOrEqual(2);
-    quickPills[0].click();
+    // Linear Timeline renders chronologically on /watch (Start -> Active -> Last -> Furthest -> Checkpoint)
+    const tlNodes = Array.from(
+      document.querySelectorAll('#ys-drawer-timeline-tree .yousub-tl-node')
+    );
+    expect(tlNodes.map((n) => n.dataset.tlKind)).toEqual([
+      'start',
+      'active',
+      'last',
+      'furthest',
+      'checkpoint',
+    ]);
+    tlNodes[2].click();
     await flushMicrotasks();
     expect(mockPlaybackResume.seekTo).toHaveBeenCalledWith(1200, { allowResetToZero: false });
 
@@ -293,5 +301,84 @@ describe('MobileDrawer & In-Page Control Pill (Phase 86)', () => {
 
     MobileDrawer.onLeave();
     expect(document.getElementById('yousub-mobile-fab-root')).toBeNull();
+  });
+
+  test('respects yousub_feature_toggles inside MobileDrawer resume controls & addons', async () => {
+    chrome.storage.local.store = {
+      yousub_appearance: { showDesktopFab: true },
+      yousub_feature_toggles: {
+        resumeBookmarks: false,
+        resumeQuickJumps: false,
+        resumeCheckpoints: false,
+        resumeAbLoop: false,
+        resumeSleepTimer: false,
+        resumeRecentHistory: false,
+      },
+      [RESUME_STORAGE_KEY]: {
+        vid_ft_mob: {
+          videoId: 'vid_ft_mob',
+          lastTimeSec: 120,
+          furthestTimeSec: 300,
+          bookmarks: [{ id: 'b1', timeSec: 60, label: 'Ch1', createdAt: 1000 }],
+          checkpoints: [{ timeSec: 180, savedAt: 2000 }],
+        },
+      },
+    };
+    mockPlaybackResume.getCurrentState.mockResolvedValue({
+      videoId: 'vid_ft_mob',
+      settings: { enabled: true },
+      record: chrome.storage.local.store[RESUME_STORAGE_KEY].vid_ft_mob,
+    });
+
+    MobileDrawer.registerAddon('ab-loop', (host, ctx) => {
+      if (ctx?.featureToggles?.resumeAbLoop === false) return;
+      const d = document.createElement('div');
+      d.id = 'ys-drawer-ab-addon';
+      host.appendChild(d);
+    });
+
+    await MobileDrawer.onEnter('vid_ft_mob');
+    MobileDrawer.open();
+    await flushMicrotasks();
+
+    expect(document.getElementById('ys-drawer-bookmark-btn')).toBeNull();
+    expect(document.getElementById('ys-drawer-timeline')).toBeNull();
+    expect(document.getElementById('ys-drawer-bookmarks')).toBeNull();
+    expect(document.getElementById('ys-drawer-ab-addon')).toBeNull();
+    expect(document.querySelector('.yousub-drawer-recent-row')).toBeNull();
+
+    // Turning resumeQuickJumps back on restores Timeline even while resumeBookmarks stays OFF!
+    chrome.storage.local.store.yousub_feature_toggles = {
+      ...chrome.storage.local.store.yousub_feature_toggles,
+      resumeQuickJumps: true,
+    };
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn(
+        {
+          yousub_feature_toggles: {
+            newValue: { ...chrome.storage.local.store.yousub_feature_toggles },
+          },
+        },
+        'local'
+      )
+    );
+    await flushMicrotasks();
+    expect(document.getElementById('ys-drawer-timeline')).not.toBeNull();
+    expect(document.getElementById('ys-drawer-bookmark-btn')).toBeNull();
+
+    // Turning bookmark back on updates open drawer immediately via storage.onChanged
+    chrome.storage.local.store.yousub_feature_toggles.resumeBookmarks = true;
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn(
+        {
+          yousub_feature_toggles: {
+            newValue: { ...chrome.storage.local.store.yousub_feature_toggles },
+          },
+        },
+        'local'
+      )
+    );
+    await flushMicrotasks();
+    expect(document.getElementById('ys-drawer-bookmark-btn')).not.toBeNull();
   });
 });

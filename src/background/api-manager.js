@@ -1,7 +1,14 @@
 import '../shared/libs/browser-polyfill.js';
+import { MODEL_ROTATION_STATE_KEY } from '../shared/constants.js';
 import { Logger } from '../shared/logger.js';
 import { HealthManager } from './health.js';
 import { YOUSUB_PROVIDERS } from '../shared/providers-registry.js';
+import {
+  getRotationKeyFingerprint,
+  resolveKeyRotationSnapshot,
+  resolveProviderAndPrimaryModel,
+  syncRotationStatesForKeys,
+} from '../shared/model-rotation-state.js';
 import { sanitizeKey } from '../shared/utils.js';
 
 function extractModelSizeB(modelId) {
@@ -50,6 +57,7 @@ export const APIManager = {
         'yousub_model_rotation',
         'yousub_custom_models',
         'yousub_hidden_models',
+        MODEL_ROTATION_STATE_KEY,
       ]);
 
       const keys = res.yousub_api_keys || [];
@@ -57,6 +65,7 @@ export const APIManager = {
       const modelRotation = res.yousub_model_rotation !== false;
       const customs = res.yousub_custom_models || {};
       const hiddens = res.yousub_hidden_models || {};
+      let rotationMap = res[MODEL_ROTATION_STATE_KEY] || {};
 
       // 1. Initial Filtering & Sanitization
       const configKeys = keys
@@ -130,40 +139,80 @@ export const APIManager = {
         finalKeys = [primary, ...backups];
       }
 
-      // Intra-Key Model Rotation
+      // Sync/prune expired 24h rotation locks opportunistically
+      if (modelRotation && Object.keys(rotationMap).length > 0) {
+        const pruneTargets = finalKeys.map((k) => {
+          const { primaryModel } = resolveProviderAndPrimaryModel(k.provider, k.apiKey, k.model);
+          return { ...k, resolvedPrimaryModel: primaryModel };
+        });
+        rotationMap = await syncRotationStatesForKeys(pruneTargets).catch(() => rotationMap);
+      }
+
+      // Intra-Key Model Rotation (respects sticky 24h quota locks & auto-reset)
       if (modelRotation) {
+        const now = Date.now();
         const expanded = [];
         for (const k of finalKeys) {
-          const prov = YOUSUB_PROVIDERS.getProvider(k.provider);
-          const resolvedModel = YOUSUB_PROVIDERS.resolveModel(k.provider, k.model);
-          const entry = resolvedModel !== k.model ? { ...k, model: resolvedModel } : k;
+          const { effectiveProvider, primaryModel } = resolveProviderAndPrimaryModel(
+            k.provider,
+            k.apiKey,
+            k.model
+          );
+          const prov = YOUSUB_PROVIDERS.getProvider(effectiveProvider);
+          const fp = getRotationKeyFingerprint(effectiveProvider, k.apiKey);
+          const snapshot = resolveKeyRotationSnapshot(
+            fp ? rotationMap[fp] : null,
+            primaryModel,
+            now
+          );
 
-          if (entry.provider === 'groq') {
-            entry.maxLinesPerBatch = getGroqMaxLines(resolvedModel, DEFAULT_MAX_LINES);
+          const builtinIds = prov ? prov.models.map((m) => m.id) : [];
+          const customIds = customs[effectiveProvider] || customs[k.provider] || [];
+          const hiddenIds = hiddens[effectiveProvider] || hiddens[k.provider] || [];
+
+          const allModelsRaw = [...builtinIds, ...customIds];
+          if (primaryModel && !allModelsRaw.includes(primaryModel)) {
+            allModelsRaw.unshift(primaryModel);
+          }
+          const allModels = allModelsRaw.filter(
+            (m, idx, arr) => !hiddenIds.includes(m) && arr.indexOf(m) === idx
+          );
+
+          const unexhausted = allModels.filter((m) => !snapshot.exhaustedModels[m]);
+          const pool = unexhausted.length > 0 ? unexhausted : allModels;
+
+          // Preferred lead model: sticky activeModel if valid & unexhausted, else primaryModel (if unexhausted), else pool[0]
+          let leadModel = primaryModel;
+          if (snapshot.isRotated && snapshot.activeModel && pool.includes(snapshot.activeModel)) {
+            leadModel = snapshot.activeModel;
+          } else if (pool.length > 0 && !pool.includes(primaryModel)) {
+            leadModel = pool[0];
           }
 
-          expanded.push(entry);
-          if (!prov) continue;
+          const leadEntry = {
+            ...k,
+            model: leadModel,
+            primaryModel,
+          };
+          if (effectiveProvider === 'groq') {
+            leadEntry.maxLinesPerBatch = getGroqMaxLines(leadModel, DEFAULT_MAX_LINES);
+          }
+          expanded.push(leadEntry);
 
-          const builtinIds = prov.models.map((m) => m.id);
-          const customIds = customs[entry.provider] || [];
-          const hiddenIds = hiddens[entry.provider] || [];
-
-          const allModels = [...builtinIds, ...customIds].filter((m) => !hiddenIds.includes(m));
-          const currentModel = resolvedModel;
+          if (!prov && allModels.length <= 1) continue;
 
           const clones = [];
-          for (const m of allModels) {
-            if (m !== currentModel) {
-              const clone = { ...entry, model: m, isRotationClone: true };
-              if (entry.provider === 'groq') {
+          for (const m of pool) {
+            if (m !== leadModel) {
+              const clone = { ...leadEntry, model: m, isRotationClone: true };
+              if (effectiveProvider === 'groq') {
                 clone.maxLinesPerBatch = getGroqMaxLines(m, DEFAULT_MAX_LINES);
               }
               clones.push(clone);
             }
           }
 
-          if (entry.provider === 'groq') {
+          if (effectiveProvider === 'groq') {
             clones.sort(
               (a, b) =>
                 (b.maxLinesPerBatch || DEFAULT_MAX_LINES) -
@@ -178,7 +227,10 @@ export const APIManager = {
       // Stamp maxLinesPerBatch on Groq keys and normalize deprecated models even when rotation is off
       finalKeys = finalKeys.map((k) => {
         const resolvedModel = YOUSUB_PROVIDERS.resolveModel(k.provider, k.model);
-        const updated = resolvedModel !== k.model ? { ...k, model: resolvedModel } : k;
+        const updated =
+          resolvedModel !== k.model
+            ? { ...k, model: resolvedModel, primaryModel: k.primaryModel || resolvedModel }
+            : { ...k, primaryModel: k.primaryModel || resolvedModel };
         if (updated.provider === 'groq' && !updated.maxLinesPerBatch) {
           updated.maxLinesPerBatch = getGroqMaxLines(resolvedModel, DEFAULT_MAX_LINES);
         }

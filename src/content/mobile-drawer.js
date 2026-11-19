@@ -1,9 +1,16 @@
 import '../shared/libs/browser-polyfill.js';
-import { RESUME_SETTINGS_KEY, RESUME_STORAGE_KEY, RESUME_SYNC_KEY } from '../shared/constants.js';
+import {
+  RESUME_SETTINGS_KEY,
+  RESUME_STORAGE_KEY,
+  RESUME_SYNC_KEY,
+  FEATURE_TOGGLES_KEY,
+} from '../shared/constants.js';
+import { DEFAULT_FEATURE_TOGGLES, normalizeFeatureToggles } from '../shared/feature-toggles.js';
 import { YOUSUB_PROVIDERS } from '../shared/providers-registry.js';
 import {
   PlaybackResumeStore,
-  buildQuickJumpPills,
+  buildResumeTimelineModel,
+  populateResumeTimelineDom,
   formatTimestamp,
 } from '../shared/playback-resume-store.js';
 import { Overlay } from './overlay.js';
@@ -98,6 +105,7 @@ let isTranslationActive = false;
 let isDualMode = false;
 let currentTargetLang = 'vi';
 let currentAppearance = { ...DEFAULT_APPEARANCE };
+let currentFeatureToggles = { ...DEFAULT_FEATURE_TOGGLES };
 let fabTopPct = DEFAULT_FAB_TOP_PCT;
 let sessionHidden = false;
 let isDrawerOpen = false;
@@ -417,7 +425,16 @@ async function renderDrawerContent() {
   const resumeCard = makeEl('div', 'yousub-drawer-card');
   resumeCard.id = 'ys-drawer-resume';
 
-  const resumeState = await Promise.resolve(PlaybackResume?.getCurrentState?.()).catch(() => null);
+  const storageForToggles = getStorageApi();
+  const [resumeState, freshToggleRes] = await Promise.all([
+    Promise.resolve(PlaybackResume?.getCurrentState?.()).catch(() => null),
+    storageForToggles?.local?.get
+      ? Promise.resolve(storageForToggles.local.get([FEATURE_TOGGLES_KEY])).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  if (freshToggleRes && FEATURE_TOGGLES_KEY in freshToggleRes) {
+    currentFeatureToggles = normalizeFeatureToggles(freshToggleRes[FEATURE_TOGGLES_KEY]);
+  }
   const resumeEnabled = resumeState?.settings?.enabled !== false;
   const record = resumeState?.record || null;
 
@@ -440,7 +457,7 @@ async function renderDrawerContent() {
   });
   resumeHdrBtns.appendChild(resumeToggleBtn);
 
-  if (!isShortsPath() && activeVideoId) {
+  if (!isShortsPath() && activeVideoId && currentFeatureToggles.resumeBookmarks !== false) {
     const noteInput = document.createElement('input');
     noteInput.type = 'text';
     noteInput.id = 'ys-drawer-bookmark-note';
@@ -477,28 +494,52 @@ async function renderDrawerContent() {
         )
       );
     }
-    const pills = buildQuickJumpPills(record, msg);
-    if (pills.length > 0) {
-      const pillRow = makeEl('div', 'yousub-drawer-chips');
-      pillRow.id = 'ys-drawer-quick-pills';
-      pills.forEach((p) => {
-        const pillBtn = makeEl(
-          'button',
-          `yousub-drawer-btn${p.primary ? ' yousub-pill-primary' : ''}`,
-          `${p.label} ${formatTimestamp(p.timeSec)}`
-        );
-        pillBtn.type = 'button';
-        pillBtn.addEventListener('click', async () => {
-          await PlaybackResume.seekTo(p.timeSec, { allowResetToZero: p.timeSec === 0 });
+    const timelineModel = buildResumeTimelineModel(record, {
+      currentTimeSec: resumeState?.currentTimeSec || 0,
+      durationSec: resumeState?.durationSec || 0,
+      includeQuickJumps: currentFeatureToggles.resumeQuickJumps !== false,
+      includeCheckpoints: currentFeatureToggles.resumeCheckpoints !== false,
+      msgFn: msg,
+    });
+    if (timelineModel.nodes.length > 0) {
+      const tlWrap = makeEl('div', 'yousub-drawer-timeline');
+      tlWrap.id = 'ys-drawer-timeline';
+      const tlHdr = makeEl('div', 'yousub-drawer-tl-header');
+      tlHdr.appendChild(
+        makeEl(
+          'span',
+          'yousub-drawer-section-title',
+          msg('popupResumeTimelineLabel', 'Playback Timeline')
+        )
+      );
+      const tlSpan = makeEl('span', 'yousub-drawer-tl-span');
+      tlHdr.appendChild(tlSpan);
+      const tlTrack = makeEl('div', 'yousub-tl-track');
+      tlTrack.id = 'ys-drawer-timeline-track';
+      const tlTree = makeEl('div', 'yousub-tl-tree');
+      tlTree.id = 'ys-drawer-timeline-tree';
+
+      tlWrap.appendChild(tlHdr);
+      tlWrap.appendChild(tlTrack);
+      tlWrap.appendChild(tlTree);
+      populateResumeTimelineDom(document, {
+        trackEl: tlTrack,
+        treeEl: tlTree,
+        spanEl: tlSpan,
+        model: timelineModel,
+        prefix: 'yousub-tl',
+        onSeek: async (node) => {
+          await PlaybackResume.seekTo(node.timeSec, {
+            allowResetToZero: Boolean(node.allowResetToZero),
+          });
           renderDrawerContent().catch(() => {});
-        });
-        pillRow.appendChild(pillBtn);
+        },
       });
-      resumeCard.appendChild(pillRow);
+      resumeCard.appendChild(tlWrap);
     }
 
     const bookmarks = Array.isArray(record?.bookmarks) ? record.bookmarks : [];
-    if (bookmarks.length > 0) {
+    if (bookmarks.length > 0 && currentFeatureToggles.resumeBookmarks !== false) {
       const bmRow = makeEl('div', 'yousub-drawer-chips');
       bmRow.id = 'ys-drawer-bookmarks';
       bookmarks.forEach((bm) => {
@@ -550,25 +591,6 @@ async function renderDrawerContent() {
       });
       resumeCard.appendChild(bmRow);
     }
-
-    const checkpoints = Array.isArray(record?.checkpoints) ? record.checkpoints : [];
-    if (checkpoints.length > 0) {
-      const cpRow = makeEl('div', 'yousub-drawer-chips');
-      cpRow.id = 'ys-drawer-checkpoints';
-      cpRow.appendChild(
-        makeEl('span', '', `${msg('popupResumeCheckpointsLabel', 'Checkpoints')}:`)
-      );
-      checkpoints.forEach((cp) => {
-        const cpBtn = makeEl('button', 'yousub-drawer-btn', formatTimestamp(cp.timeSec));
-        cpBtn.type = 'button';
-        cpBtn.addEventListener('click', async () => {
-          await PlaybackResume.seekTo(cp.timeSec);
-          renderDrawerContent().catch(() => {});
-        });
-        cpRow.appendChild(cpBtn);
-      });
-      resumeCard.appendChild(cpRow);
-    }
   }
 
   // Extension slot for subsequent Audiobook/Mobile addons (Phases 87–88)
@@ -581,6 +603,7 @@ async function renderDrawerContent() {
           renderFn(addonHost, {
             videoId: activeVideoId,
             record,
+            featureToggles: { ...currentFeatureToggles },
             refresh: () => renderDrawerContent().catch(() => {}),
           })
         );
@@ -594,65 +617,67 @@ async function renderDrawerContent() {
   }
 
   // Recent Audio/Videos list
-  const recents = await PlaybackResumeStore.listRecentVideos(6);
-  const recentHeader = makeEl('div', 'yousub-drawer-row');
-  recentHeader.appendChild(
-    makeEl(
-      'span',
-      'yousub-drawer-section-title',
-      `${msg('popupResumeRecentTitle', 'Recent Audio / Videos')} (${recents.length})`
-    )
-  );
-  resumeCard.appendChild(recentHeader);
-
-  if (recents.length === 0) {
-    resumeCard.appendChild(
-      makeEl('div', '', msg('popupResumeNoRecent', 'No saved playback positions yet.'))
+  if (currentFeatureToggles.resumeRecentHistory !== false) {
+    const recents = await PlaybackResumeStore.listRecentVideos(6);
+    const recentHeader = makeEl('div', 'yousub-drawer-row');
+    recentHeader.appendChild(
+      makeEl(
+        'span',
+        'yousub-drawer-section-title',
+        `${msg('popupResumeRecentTitle', 'Recent Audio / Videos')} (${recents.length})`
+      )
     );
-  } else {
-    recents.forEach((rec) => {
-      const row = makeEl('div', 'yousub-drawer-recent-row');
-      const mainBtn = makeEl('button', 'yousub-drawer-recent-main');
-      mainBtn.type = 'button';
-      mainBtn.appendChild(makeEl('div', 'yousub-drawer-recent-title', rec.title || rec.videoId));
-      const curSec = Math.floor(Number(rec.lastTimeSec || rec.furthestTimeSec) || 0);
-      const durSec = Math.floor(Number(rec.durationSec) || 0);
-      mainBtn.appendChild(
-        makeEl(
-          'div',
-          'yousub-drawer-recent-meta',
-          durSec > 0
-            ? `${formatTimestamp(curSec)} / ${formatTimestamp(durSec)}`
-            : formatTimestamp(curSec)
-        )
+    resumeCard.appendChild(recentHeader);
+
+    if (recents.length === 0) {
+      resumeCard.appendChild(
+        makeEl('div', '', msg('popupResumeNoRecent', 'No saved playback positions yet.'))
       );
-      if (durSec > 0) {
-        const bar = makeEl('div', 'yousub-drawer-progress');
-        const fill = makeEl('div', 'yousub-drawer-progress-fill');
-        fill.style.width = `${clamp(Math.round((curSec / durSec) * 100), 0, 100)}%`;
-        bar.appendChild(fill);
-        mainBtn.appendChild(bar);
-      }
-      mainBtn.addEventListener('click', () => {
-        if (rec.videoId === activeVideoId) {
-          PlaybackResume.seekTo(curSec).then(() => renderDrawerContent().catch(() => {}));
-        } else {
-          navigateToVideo(rec.videoId, curSec);
+    } else {
+      recents.forEach((rec) => {
+        const row = makeEl('div', 'yousub-drawer-recent-row');
+        const mainBtn = makeEl('button', 'yousub-drawer-recent-main');
+        mainBtn.type = 'button';
+        mainBtn.appendChild(makeEl('div', 'yousub-drawer-recent-title', rec.title || rec.videoId));
+        const curSec = Math.floor(Number(rec.lastTimeSec || rec.furthestTimeSec) || 0);
+        const durSec = Math.floor(Number(rec.durationSec) || 0);
+        mainBtn.appendChild(
+          makeEl(
+            'div',
+            'yousub-drawer-recent-meta',
+            durSec > 0
+              ? `${formatTimestamp(curSec)} / ${formatTimestamp(durSec)}`
+              : formatTimestamp(curSec)
+          )
+        );
+        if (durSec > 0) {
+          const bar = makeEl('div', 'yousub-drawer-progress');
+          const fill = makeEl('div', 'yousub-drawer-progress-fill');
+          fill.style.width = `${clamp(Math.round((curSec / durSec) * 100), 0, 100)}%`;
+          bar.appendChild(fill);
+          mainBtn.appendChild(bar);
         }
-      });
+        mainBtn.addEventListener('click', () => {
+          if (rec.videoId === activeVideoId) {
+            PlaybackResume.seekTo(curSec).then(() => renderDrawerContent().catch(() => {}));
+          } else {
+            navigateToVideo(rec.videoId, curSec);
+          }
+        });
 
-      const delBtn = makeEl('button', 'yousub-drawer-bookmark-del', '×');
-      delBtn.type = 'button';
-      delBtn.setAttribute('aria-label', `Remove ${rec.title || rec.videoId}`);
-      delBtn.addEventListener('click', async () => {
-        await PlaybackResumeStore.clearVideoRecord(rec.videoId);
-        renderDrawerContent().catch(() => {});
-      });
+        const delBtn = makeEl('button', 'yousub-drawer-bookmark-del', '×');
+        delBtn.type = 'button';
+        delBtn.setAttribute('aria-label', `Remove ${rec.title || rec.videoId}`);
+        delBtn.addEventListener('click', async () => {
+          await PlaybackResumeStore.clearVideoRecord(rec.videoId);
+          renderDrawerContent().catch(() => {});
+        });
 
-      row.appendChild(mainBtn);
-      row.appendChild(delBtn);
-      resumeCard.appendChild(row);
-    });
+        row.appendChild(mainBtn);
+        row.appendChild(delBtn);
+        resumeCard.appendChild(row);
+      });
+    }
   }
 
   drawerEl.appendChild(resumeCard);
@@ -885,12 +910,14 @@ export const MobileDrawer = {
           'yousub_appearance',
           'targetLang',
           'yousub_dual_mode',
+          FEATURE_TOGGLES_KEY,
           MOBILE_FAB_POS_KEY,
         ]);
         if (activeVideoId !== videoId) return;
         currentAppearance = { ...DEFAULT_APPEARANCE, ...(res?.yousub_appearance || {}) };
         currentTargetLang = res?.targetLang || 'vi';
         isDualMode = Boolean(res?.yousub_dual_mode);
+        currentFeatureToggles = normalizeFeatureToggles(res?.[FEATURE_TOGGLES_KEY]);
         if (typeof res?.[MOBILE_FAB_POS_KEY]?.topPct === 'number') {
           fabTopPct = clamp(res[MOBILE_FAB_POS_KEY].topPct, FAB_MIN_TOP_PCT, FAB_MAX_TOP_PCT);
         }
@@ -921,10 +948,14 @@ export const MobileDrawer = {
       if (changes.yousub_dual_mode !== undefined) {
         isDualMode = Boolean(changes.yousub_dual_mode.newValue);
       }
+      if (FEATURE_TOGGLES_KEY in changes) {
+        currentFeatureToggles = normalizeFeatureToggles(changes[FEATURE_TOGGLES_KEY].newValue);
+      }
       const relevantResume =
         RESUME_STORAGE_KEY in changes ||
         RESUME_SYNC_KEY in changes ||
-        RESUME_SETTINGS_KEY in changes;
+        RESUME_SETTINGS_KEY in changes ||
+        FEATURE_TOGGLES_KEY in changes;
       if (
         isDrawerOpen &&
         (changes.yousub_appearance ||
@@ -975,6 +1006,7 @@ export const MobileDrawer = {
     isDualMode = false;
     currentTargetLang = 'vi';
     currentAppearance = { ...DEFAULT_APPEARANCE };
+    currentFeatureToggles = { ...DEFAULT_FEATURE_TOGGLES };
     fabTopPct = DEFAULT_FAB_TOP_PCT;
     badgeText = '';
     lastPointerHandledAt = 0;

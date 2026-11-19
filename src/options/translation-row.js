@@ -1,5 +1,13 @@
+import { MODEL_ROTATION_STATE_KEY } from '../shared/constants.js';
 import { YOUSUB_PROVIDERS } from '../shared/providers-registry.js';
 import { applyI18n } from '../shared/i18n.js';
+import {
+  clearKeyRotationState,
+  formatRemainingDuration,
+  getRotationKeyFingerprint,
+  resolveKeyRotationSnapshot,
+  resolveProviderAndPrimaryModel,
+} from '../shared/model-rotation-state.js';
 
 /**
  * Helper to remove non-printable and zero-width characters from API keys.
@@ -117,12 +125,62 @@ export function applyRowHealthBadge(
   }
 }
 
+/**
+ * Render the read-only Active Model status box directly below the Model input box.
+ */
+export function applyRowActiveModelBox(
+  activeModelBox,
+  keyData,
+  { rotationEnabled = false, rotationStateMap = {}, i18n = (_k, fb) => fb } = {}
+) {
+  if (!activeModelBox) return;
+  if (!rotationEnabled || !keyData) {
+    activeModelBox.classList.add('hidden');
+    activeModelBox.classList.remove('is-primary', 'is-rotated', 'is-exhausted');
+    return;
+  }
+
+  const { primaryModel } = resolveProviderAndPrimaryModel(
+    keyData.provider,
+    keyData.apiKey,
+    keyData.model
+  );
+  const fp = getRotationKeyFingerprint(keyData.provider, keyData.apiKey);
+  const entry = fp ? rotationStateMap?.[fp] : null;
+  const snapshot = resolveKeyRotationSnapshot(entry, primaryModel);
+
+  const valEl = activeModelBox.querySelector('.active-model-value');
+  const metaEl = activeModelBox.querySelector('.active-model-meta');
+
+  activeModelBox.classList.remove('hidden', 'is-primary', 'is-rotated', 'is-exhausted');
+
+  if (snapshot.isRotated) {
+    activeModelBox.classList.add('is-rotated');
+    if (valEl) valEl.textContent = snapshot.activeModel;
+    if (metaEl) {
+      metaEl.textContent = `${i18n('optionsRowActiveFallback', 'Rotated')} · ${i18n('optionsRowActiveResetsIn', 'Resets in')} ${formatRemainingDuration(snapshot.remainingMs)}`;
+    }
+  } else if (snapshot.primaryLocked) {
+    activeModelBox.classList.add('is-exhausted');
+    if (valEl) valEl.textContent = primaryModel;
+    if (metaEl) {
+      metaEl.textContent = `${i18n('optionsRowActiveQuotaLocked', 'Quota locked')} · ${i18n('optionsRowActiveResetsIn', 'Resets in')} ${formatRemainingDuration(snapshot.remainingMs)}`;
+    }
+  } else {
+    activeModelBox.classList.add('is-primary');
+    if (valEl) valEl.textContent = primaryModel || 'auto';
+    if (metaEl) metaEl.textContent = `(${i18n('optionsRowActivePrimary', 'Primary')})`;
+  }
+}
+
 export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
   const {
     template,
     getApiKeys,
     getCustomModels,
     getHiddenModels,
+    isRotationEnabled,
+    getRotationStateMap,
     noKeysAlert,
     showModal,
     debouncedSave,
@@ -138,6 +196,7 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
   const resetBtn = clone.querySelector('.reset-row-btn');
   const providerSelect = clone.querySelector('.provider-select');
   const modelInput = clone.querySelector('.model-select');
+  const activeModelBox = clone.querySelector('.active-model-box');
   const deleteCustomBtn = clone.querySelector('.delete-custom-model-btn');
   const apiKeyInput = clone.querySelector('.api-key-input');
   const visibilityBtn = clone.querySelector('.toggle-visibility-btn');
@@ -174,25 +233,40 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
   });
 
   resetBtn.addEventListener('click', () => {
-    browser.storage.local.get(['yousub_health_stats']).then((res) => {
-      const stats = res.yousub_health_stats || {};
-      const cleanKey = sanitizeKey(keyData.apiKey);
-      const keyHash = `${keyData.provider}_${cleanKey.slice(-6)}`;
+    browser.storage.local
+      .get(['yousub_health_stats', MODEL_ROTATION_STATE_KEY])
+      .then(async (res) => {
+        const stats = res.yousub_health_stats || {};
+        const rotMap = res[MODEL_ROTATION_STATE_KEY] || {};
+        const cleanKey = sanitizeKey(keyData.apiKey);
+        const keyHash = `${keyData.provider}_${cleanKey.slice(-6)}`;
+        const fp = getRotationKeyFingerprint(keyData.provider, keyData.apiKey);
+        const hasStats = Boolean(stats[keyHash]);
+        const hasRotation = Boolean(fp && rotMap[fp]);
 
-      if (stats[keyHash]) {
-        delete stats[keyHash];
-        browser.storage.local.set({ yousub_health_stats: stats }).then(() => {
+        if (hasStats || hasRotation) {
+          if (hasStats) {
+            delete stats[keyHash];
+            await browser.storage.local.set({ yousub_health_stats: stats });
+          }
+          if (hasRotation) {
+            await clearKeyRotationState(keyData.provider, keyData.apiKey);
+          }
           keyData.status = 'untested';
           keyData.statusMessage = '';
           debouncedSave();
-          browser.storage.local
-            .get(['yousub_health_stats'])
-            .then((r) => rerenderKeys(r.yousub_health_stats));
-        });
-      } else {
-        alert('This key is already completely clean. No stats to reset.');
-      }
-    });
+          const refreshed = await browser.storage.local.get([
+            'yousub_health_stats',
+            MODEL_ROTATION_STATE_KEY,
+          ]);
+          rerenderKeys(
+            refreshed.yousub_health_stats || {},
+            refreshed[MODEL_ROTATION_STATE_KEY] || {}
+          );
+        } else {
+          alert('This key is already completely clean. No stats to reset.');
+        }
+      });
   });
 
   if (!isPrimary) {
@@ -306,10 +380,19 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
     }
   };
 
+  const refreshActiveModel = () => {
+    applyRowActiveModelBox(activeModelBox, keyData, {
+      rotationEnabled: typeof isRotationEnabled === 'function' ? isRotationEnabled() : false,
+      rotationStateMap: typeof getRotationStateMap === 'function' ? getRotationStateMap() : {},
+      i18n,
+    });
+  };
+
   updateOllamaUI();
   populateModels();
   modelInput.value = keyData.model || 'auto';
   checkCustomModelStatus();
+  refreshActiveModel();
 
   providerSelect.addEventListener('change', (e) => {
     keyData.provider = e.target.value;
@@ -318,12 +401,16 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
     keyData.model = 'auto';
     modelInput.value = 'auto';
     checkCustomModelStatus();
+    clearKeyRotationState(keyData.provider, keyData.apiKey).catch(() => {});
+    refreshActiveModel();
     debouncedSave();
   });
 
   modelInput.addEventListener('input', (e) => {
     keyData.model = e.target.value;
     checkCustomModelStatus();
+    clearKeyRotationState(keyData.provider, keyData.apiKey).catch(() => {});
+    refreshActiveModel();
     debouncedSave();
   });
 
@@ -403,6 +490,7 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
         populateModels();
       }
     }
+    refreshActiveModel();
     debouncedSave();
     const hasKeys = getApiKeys().some((k) => k.apiKey && k.apiKey.length > 0);
     noKeysAlert.classList.toggle('hidden', hasKeys);

@@ -97,17 +97,25 @@
               />
               <span id="resume-speed-badge" class="resume-sleep-badge hidden">1.0x</span>
             </div>
-            <div id="resume-quick-pills" class="resume-pills-row"></div>
-            <div id="resume-bookmarks-list" class="resume-bookmarks-list hidden"></div>
-            <div id="resume-checkpoints-wrap" class="resume-checkpoints-wrap hidden">
-              <div class="resume-sub-label" data-i18n="popupResumeCheckpointsLabel">
-                Checkpoints
+            <div id="resume-timeline-wrap" class="resume-timeline-card hidden">
+              <div class="resume-timeline-header">
+                <span class="resume-sub-label" data-i18n="popupResumeTimelineLabel"
+                  >Playback Timeline</span
+                >
+                <span id="resume-timeline-span" class="resume-timeline-span"></span>
               </div>
-              <div id="resume-checkpoints-list" class="resume-pills-row"></div>
+              <div id="resume-timeline-track" class="resume-timeline-track"></div>
+              <div id="resume-timeline-tree" class="resume-timeline-tree"></div>
             </div>
+            <div id="resume-bookmarks-list" class="resume-bookmarks-list hidden"></div>
             <div id="resume-ab-wrap" class="resume-sleep-wrap">
               <div class="resume-sleep-header">
-                <span class="resume-sub-label" data-i18n="popupResumeAbLabel">A–B Loop</span>
+                <span
+                  class="resume-sub-label"
+                  data-i18n="popupResumeAbLabel"
+                  title="Repeat a clip between Start (A) and End (B)"
+                  >A–B Loop</span
+                >
                 <span id="resume-ab-badge" class="resume-sleep-badge">Off</span>
               </div>
               <div class="resume-pills-row">

@@ -25,7 +25,7 @@ import { computeStyleCacheVariant } from '../shared/video-context.js';
 import { recordCacheHitUsage, recordApiRunUsage } from '../shared/usage-stats.js';
 
 async function loadTranslationContextOptions(request = {}) {
-  let styleId = 'natural';
+  let styleId = 'auto';
   let customPrompt = '';
   let glossary = {};
   try {

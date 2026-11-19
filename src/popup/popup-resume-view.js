@@ -1,17 +1,30 @@
 import '../shared/libs/browser-polyfill.js';
-import { RESUME_STORAGE_KEY, RESUME_SYNC_KEY, RESUME_SETTINGS_KEY } from '../shared/constants.js';
+import {
+  RESUME_STORAGE_KEY,
+  RESUME_SYNC_KEY,
+  RESUME_SETTINGS_KEY,
+  FEATURE_TOGGLES_KEY,
+} from '../shared/constants.js';
 import {
   PlaybackResumeStore,
   buildQuickJumpPills,
+  buildResumeTimelineModel,
+  populateResumeTimelineDom,
   formatTimestamp,
   formatCountdown,
   SLEEP_TIMER_PRESETS,
 } from '../shared/playback-resume-store.js';
+import { loadFeatureToggles, DEFAULT_FEATURE_TOGGLES } from '../shared/feature-toggles.js';
 import { Logger } from '../shared/logger.js';
 
-export { buildQuickJumpPills };
+export { buildQuickJumpPills, buildResumeTimelineModel };
 
-const RESUME_CHANGE_KEYS = new Set([RESUME_STORAGE_KEY, RESUME_SYNC_KEY, RESUME_SETTINGS_KEY]);
+const RESUME_CHANGE_KEYS = new Set([
+  RESUME_STORAGE_KEY,
+  RESUME_SYNC_KEY,
+  RESUME_SETTINGS_KEY,
+  FEATURE_TOGGLES_KEY,
+]);
 
 /**
  * Parse a tab URL to determine whether it is a YouTube `/watch` page
@@ -87,19 +100,23 @@ export const PopupResumeView = {
       activePanel: document.getElementById('resume-active-panel'),
       bookmarkNoteInput: document.getElementById('resume-bookmark-note'),
       speedBadge: document.getElementById('resume-speed-badge'),
-      quickPills: document.getElementById('resume-quick-pills'),
+      timelineWrap: document.getElementById('resume-timeline-wrap'),
+      timelineSpan: document.getElementById('resume-timeline-span'),
+      timelineTrack: document.getElementById('resume-timeline-track'),
+      timelineTree: document.getElementById('resume-timeline-tree'),
       bookmarksList: document.getElementById('resume-bookmarks-list'),
-      checkpointsWrap: document.getElementById('resume-checkpoints-wrap'),
-      checkpointsList: document.getElementById('resume-checkpoints-list'),
+      abWrap: document.getElementById('resume-ab-wrap'),
       abBadge: document.getElementById('resume-ab-badge'),
       abSetABtn: document.getElementById('resume-ab-set-a-btn'),
       abSetBBtn: document.getElementById('resume-ab-set-b-btn'),
       abClearBtn: document.getElementById('resume-ab-clear-btn'),
+      sleepWrap: document.getElementById('resume-sleep-wrap'),
       sleepBadge: document.getElementById('resume-sleep-badge'),
       sleepPresets: document.getElementById('resume-sleep-presets'),
       sleepCustomInput: document.getElementById('resume-sleep-custom-min'),
       sleepCustomBtn: document.getElementById('resume-sleep-custom-btn'),
       sleepOffBtn: document.getElementById('resume-sleep-off-btn'),
+      recentWrap: section.querySelector('.resume-recent-wrap'),
       recentToggle: document.getElementById('resume-recent-toggle'),
       recentCount: document.getElementById('resume-recent-count'),
       recentList: document.getElementById('resume-recent-list'),
@@ -118,6 +135,49 @@ export const PopupResumeView = {
     const tabInfo = parseWatchUrl(activeTab?.url || '');
     let liveState = null;
     let sleepCountdownInterval = null;
+    let featureToggles = { ...DEFAULT_FEATURE_TOGGLES };
+
+    function applyResumeFeatureToggles() {
+      const ft = featureToggles;
+      if (els.addBookmarkBtn) {
+        els.addBookmarkBtn.classList.toggle('feature-hidden', !ft.resumeBookmarks);
+      }
+      if (els.bookmarkNoteInput) {
+        els.bookmarkNoteInput.classList.toggle('feature-hidden', !ft.resumeBookmarks);
+        const noteRow = els.bookmarkNoteInput.closest('.resume-note-row');
+        if (noteRow) {
+          const speedHidden = !els.speedBadge || els.speedBadge.classList.contains('hidden');
+          noteRow.classList.toggle('feature-hidden', !ft.resumeBookmarks && speedHidden);
+        }
+      }
+      if (els.bookmarksList) {
+        els.bookmarksList.classList.toggle('feature-hidden', !ft.resumeBookmarks);
+      }
+      if (els.timelineWrap) {
+        els.timelineWrap.classList.toggle(
+          'feature-hidden',
+          !ft.resumeQuickJumps && !ft.resumeCheckpoints
+        );
+      }
+      if (els.abWrap) {
+        els.abWrap.classList.toggle('feature-hidden', !ft.resumeAbLoop);
+      }
+      if (els.sleepWrap) {
+        els.sleepWrap.classList.toggle('feature-hidden', !ft.resumeSleepTimer);
+      }
+      if (els.recentWrap) {
+        els.recentWrap.classList.toggle('feature-hidden', !ft.resumeRecentHistory);
+      }
+      if (els.activePanel) {
+        const anySubEnabled =
+          ft.resumeQuickJumps ||
+          ft.resumeBookmarks ||
+          ft.resumeCheckpoints ||
+          ft.resumeAbLoop ||
+          ft.resumeSleepTimer;
+        els.activePanel.classList.toggle('feature-hidden', !anySubEnabled);
+      }
+    }
 
     function stopSleepCountdown() {
       if (sleepCountdownInterval) {
@@ -294,25 +354,32 @@ export const PopupResumeView = {
 
       els.addBookmarkBtn.classList.remove('hidden');
 
-      const pills = buildQuickJumpPills(record, msg);
+      const timelineModel = buildResumeTimelineModel(record, {
+        currentTimeSec: liveState?.currentTimeSec || 0,
+        durationSec: liveState?.durationSec || 0,
+        includeQuickJumps: featureToggles.resumeQuickJumps !== false,
+        includeCheckpoints: featureToggles.resumeCheckpoints !== false,
+        msgFn: msg,
+      });
       const bookmarks = Array.isArray(record?.bookmarks) ? record.bookmarks : [];
-      const checkpoints = Array.isArray(record?.checkpoints) ? record.checkpoints : [];
 
-      if (els.quickPills) {
-        els.quickPills.replaceChildren();
-        els.quickPills.classList.toggle('hidden', pills.length === 0);
-        for (const pill of pills) {
-          const btn = createEl(
-            'button',
-            pill.primary ? 'resume-pill resume-pill-primary' : 'resume-pill',
-            `${pill.label} ${formatTimestamp(pill.timeSec)}`
-          );
-          btn.type = 'button';
-          btn.dataset.timeSec = String(pill.timeSec);
-          btn.addEventListener('click', () => {
-            seekCurrentOrOpen(tabInfo.videoId, pill.timeSec);
+      if (els.timelineWrap) {
+        if (timelineModel.nodes.length > 0) {
+          els.timelineWrap.classList.remove('hidden');
+          populateResumeTimelineDom(document, {
+            trackEl: els.timelineTrack,
+            treeEl: els.timelineTree,
+            spanEl: els.timelineSpan,
+            model: timelineModel,
+            prefix: 'resume-tl',
+            onSeek: (node) => {
+              seekCurrentOrOpen(tabInfo.videoId, node.timeSec);
+            },
           });
-          els.quickPills.appendChild(btn);
+        } else {
+          if (els.timelineTrack) els.timelineTrack.replaceChildren();
+          if (els.timelineTree) els.timelineTree.replaceChildren();
+          els.timelineWrap.classList.add('hidden');
         }
       }
 
@@ -371,23 +438,6 @@ export const PopupResumeView = {
           }
         } else {
           els.bookmarksList.classList.add('hidden');
-        }
-      }
-
-      if (els.checkpointsWrap && els.checkpointsList) {
-        els.checkpointsList.replaceChildren();
-        if (checkpoints.length > 0) {
-          els.checkpointsWrap.classList.remove('hidden');
-          for (const cp of checkpoints) {
-            const cpBtn = createEl('button', 'resume-pill', formatTimestamp(cp.timeSec));
-            cpBtn.type = 'button';
-            cpBtn.addEventListener('click', () => {
-              seekCurrentOrOpen(tabInfo.videoId, cp.timeSec);
-            });
-            els.checkpointsList.appendChild(cpBtn);
-          }
-        } else {
-          els.checkpointsWrap.classList.add('hidden');
         }
       }
 
@@ -469,7 +519,11 @@ export const PopupResumeView = {
     }
 
     async function refresh() {
-      const settings = await PlaybackResumeStore.getSettings();
+      const [settings, toggles] = await Promise.all([
+        PlaybackResumeStore.getSettings(),
+        loadFeatureToggles(),
+      ]);
+      featureToggles = toggles;
       if (els.autoToggle) {
         els.autoToggle.checked = settings.enabled !== false;
       }
@@ -484,6 +538,7 @@ export const PopupResumeView = {
         activeRecord = liveState?.record || stored?.mergedRecord || null;
       }
       renderActiveVideo(activeRecord);
+      applyResumeFeatureToggles();
 
       const recents = await PlaybackResumeStore.listRecentVideos(10);
       renderRecentVideos(recents);

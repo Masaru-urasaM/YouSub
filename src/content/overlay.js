@@ -27,8 +27,8 @@ let pendingCreateTimer = null;
 const LAYOUT_MIN_WIDTH = 200;
 const LAYOUT_MIN_HEIGHT = 40;
 const BAR_SAFE_MARGIN_PX = 10;
-const DEFAULT_CUSTOM_MAX_WIDTH_PCT = 80;
-const DEFAULT_SHORTS_MAX_WIDTH_PCT = 90;
+const DEFAULT_CUSTOM_WIDTH_PCT = 86;
+const DEFAULT_SHORTS_WIDTH_PCT = 92;
 
 // Ensure policy is initialized once the module loads
 TrustedTypes.init();
@@ -37,8 +37,28 @@ function isShortsPath() {
   return typeof window !== 'undefined' && window.location.pathname.startsWith('/shorts/');
 }
 
-function getDefaultMaxWidthPct() {
-  return isShortsPath() ? DEFAULT_SHORTS_MAX_WIDTH_PCT : DEFAULT_CUSTOM_MAX_WIDTH_PCT;
+function getDefaultCustomWidthPct() {
+  return isShortsPath() ? DEFAULT_SHORTS_WIDTH_PCT : DEFAULT_CUSTOM_WIDTH_PCT;
+}
+
+function roundPct(val) {
+  return Math.round((Number(val) || 0) * 100) / 100;
+}
+
+/**
+ * Flatten ragged mid-sentence line breaks into spaces so subtitles fill horizontal
+ * width cleanly instead of stacking 3-5 narrow lines, while keeping intentional
+ * speaker/sound cue breaks ("- ...", "[...]").
+ * @param {string} text
+ * @returns {string}
+ */
+function normalizeSubtitleDisplayText(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n+(?!\s*[-—•[])/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
 }
 
 function getPlayerSize(el) {
@@ -142,69 +162,84 @@ function syncOverlayBounds() {
   const maxBottomPx = Math.max(0, ph - ch);
   container.style.setProperty('--yousub-max-bottom', `${Math.round(maxBottomPx)}px`);
 
-  if (currentLayout && currentLayout.customMode && typeof currentLayout.centerXPct === 'number') {
-    const cw = container.offsetWidth || 0;
-    if (cw > 0) {
-      const halfW = Math.min(cw, pw) / 2;
-      const desiredCenterPx = (currentLayout.centerXPct / 100) * pw;
-      const clampedCenterPx = Math.max(halfW, Math.min(desiredCenterPx, pw - halfW));
-      container.style.left = (clampedCenterPx / pw) * 100 + '%';
-    } else {
-      container.style.left = currentLayout.centerXPct + '%';
-    }
+  if (currentLayout && currentLayout.customMode && typeof currentLayout.leftPct === 'number') {
+    const minWidthPct = (Math.min(LAYOUT_MIN_WIDTH, pw) / pw) * 100;
+    const widthPct = roundPct(
+      Math.max(minWidthPct, Math.min(currentLayout.widthPct ?? getDefaultCustomWidthPct(), 100))
+    );
+    const leftPct = roundPct(Math.max(0, Math.min(currentLayout.leftPct, 100 - widthPct)));
+    container.style.width = widthPct + '%';
+    container.style.left = leftPct + '%';
   }
 }
 
 function applyLayoutStyles() {
   if (!container || !currentLayout || !currentLayout.customMode) return;
   container.classList.add('yousub-custom-position');
-  container.style.left = currentLayout.centerXPct + '%';
+  container.style.left = currentLayout.leftPct + '%';
   container.style.top = 'auto';
-  container.style.width = '';
+  container.style.width = currentLayout.widthPct + '%';
+  container.style.maxWidth = '100%';
   container.style.bottom = '';
-  container.style.maxWidth = (currentLayout.maxWidthPct ?? getDefaultMaxWidthPct()) + '%';
+  container.style.minHeight = '';
   container.style.setProperty('--yousub-custom-bottom', currentLayout.bottomPct + '%');
-  if (currentLayout.minHeightPx) {
-    container.style.minHeight = currentLayout.minHeightPx + 'px';
-  } else {
-    container.style.minHeight = '';
-  }
 }
 
 function normalizeLayout(raw, pw, ph, curH = 0) {
   if (!raw || !raw.customMode) {
     return {
       customMode: false,
-      centerXPct: null,
+      leftPct: null,
+      widthPct: null,
       bottomPct: null,
-      maxWidthPct: null,
-      minHeightPx: null,
+    };
+  }
+  if (
+    typeof raw.leftPct === 'number' &&
+    typeof raw.widthPct === 'number' &&
+    typeof raw.bottomPct === 'number'
+  ) {
+    const widthPct = Math.max(5, Math.min(raw.widthPct, 100));
+    const leftPct = Math.max(0, Math.min(raw.leftPct, 100 - widthPct));
+    const bottomPct = Math.max(0, Math.min(raw.bottomPct, 100));
+    return {
+      customMode: true,
+      leftPct,
+      widthPct,
+      bottomPct,
     };
   }
   if (typeof raw.centerXPct === 'number' && typeof raw.bottomPct === 'number') {
+    const widthPct = Math.max(
+      5,
+      Math.min(raw.maxWidthPct ?? raw.widthPct ?? getDefaultCustomWidthPct(), 100)
+    );
+    const leftPct = Math.max(0, Math.min(raw.centerXPct - widthPct / 2, 100 - widthPct));
+    const bottomPct = Math.max(0, Math.min(raw.bottomPct, 100));
     return {
       customMode: true,
-      centerXPct: raw.centerXPct,
-      bottomPct: raw.bottomPct,
-      maxWidthPct: raw.maxWidthPct ?? getDefaultMaxWidthPct(),
-      minHeightPx: raw.minHeightPx ?? null,
+      leftPct,
+      widthPct,
+      bottomPct,
     };
   }
-  // Migrate legacy { leftPct, topPct, widthPct } to bottom-anchored centered layout
-  const legacyWidthPct = raw.maxWidthPct || raw.widthPct || getDefaultMaxWidthPct();
-  const centerXPct = (raw.leftPct ?? 50 - legacyWidthPct / 2) + legacyWidthPct / 2;
+  // Migrate legacy { leftPct, topPct, widthPct } to bottom-anchored left + width layout
+  const widthPct = Math.max(
+    5,
+    Math.min(raw.widthPct || raw.maxWidthPct || getDefaultCustomWidthPct(), 100)
+  );
+  const leftPct = Math.max(0, Math.min(raw.leftPct ?? 50 - widthPct / 2, 100 - widthPct));
   const heightPct = ph > 0 && curH > 0 ? (curH / ph) * 100 : 12;
   const bottomPct = Math.max(0, 100 - (raw.topPct ?? 70) - heightPct);
   return {
     customMode: true,
-    centerXPct,
+    leftPct,
+    widthPct,
     bottomPct,
-    maxWidthPct: legacyWidthPct,
-    minHeightPx: raw.minHeightPx ?? null,
   };
 }
 
-function enterCustomMode() {
+function enterCustomMode({ useDefaultWidth = false } = {}) {
   if (!container || !playerElement) return;
   const playerRect = playerElement.getBoundingClientRect();
   const containerRect = container.getBoundingClientRect();
@@ -212,17 +247,26 @@ function enterCustomMode() {
   const ph = playerRect.height || playerElement.clientHeight;
   if (!pw || !ph) return;
 
-  const centerXPx = containerRect.left - playerRect.left + containerRect.width / 2;
+  const rawWidthPct = (Math.max(containerRect.width, LAYOUT_MIN_WIDTH) / pw) * 100;
+  const widthPct = Math.min(
+    100,
+    useDefaultWidth ? Math.max(rawWidthPct, getDefaultCustomWidthPct()) : rawWidthPct
+  );
+  const centerXPct = ((containerRect.left - playerRect.left + containerRect.width / 2) / pw) * 100;
+  const rawLeftPct = useDefaultWidth
+    ? centerXPct - widthPct / 2
+    : ((containerRect.left - playerRect.left) / pw) * 100;
+  const leftPct = Math.max(0, Math.min(rawLeftPct, 100 - widthPct));
+
   const playerBottom = playerRect.bottom ?? playerRect.top + ph;
   const containerBottom = containerRect.bottom ?? containerRect.top + containerRect.height;
   const bottomPx = Math.max(0, playerBottom - containerBottom);
 
   currentLayout = {
     customMode: true,
-    centerXPct: (centerXPx / pw) * 100,
-    bottomPct: (bottomPx / ph) * 100,
-    maxWidthPct: getDefaultMaxWidthPct(),
-    minHeightPx: null,
+    leftPct: roundPct(leftPct),
+    widthPct: roundPct(widthPct),
+    bottomPct: roundPct((bottomPx / ph) * 100),
   };
 
   applyLayoutStyles();
@@ -241,10 +285,9 @@ function exitCustomMode() {
   container.style.removeProperty('--yousub-max-bottom');
   currentLayout = {
     customMode: false,
-    centerXPct: null,
+    leftPct: null,
+    widthPct: null,
     bottomPct: null,
-    maxWidthPct: null,
-    minHeightPx: null,
   };
   updateBarClearance();
   syncOverlayBounds();
@@ -263,24 +306,19 @@ function reclampToPlayer() {
   if (!pw || !ph) return;
 
   const minWidthPct = (Math.min(LAYOUT_MIN_WIDTH, pw) / pw) * 100;
-  const maxWidthPct = Math.min(
-    Math.max(currentLayout.maxWidthPct ?? getDefaultMaxWidthPct(), minWidthPct),
-    100
+  const widthPct = roundPct(
+    Math.min(Math.max(currentLayout.widthPct ?? getDefaultCustomWidthPct(), minWidthPct), 100)
   );
-  currentLayout.maxWidthPct = maxWidthPct;
+  currentLayout.widthPct = widthPct;
+  currentLayout.leftPct = roundPct(
+    Math.max(0, Math.min(currentLayout.leftPct ?? 0, 100 - widthPct))
+  );
 
-  const cw = container.offsetWidth || (maxWidthPct / 100) * pw;
   const ch = container.offsetHeight || LAYOUT_MIN_HEIGHT;
-  const halfW = Math.min(cw, pw) / 2;
-  const minCenterPct = (halfW / pw) * 100;
-  const maxCenterPct = 100 - minCenterPct;
-  currentLayout.centerXPct = Math.max(
-    minCenterPct,
-    Math.min(currentLayout.centerXPct, maxCenterPct)
-  );
-
   const maxBottomPct = Math.max(0, ((ph - Math.min(ch, ph)) / ph) * 100);
-  currentLayout.bottomPct = Math.max(0, Math.min(currentLayout.bottomPct, maxBottomPct));
+  currentLayout.bottomPct = roundPct(
+    Math.max(0, Math.min(currentLayout.bottomPct ?? 0, maxBottomPct))
+  );
 
   applyLayoutStyles();
   syncOverlayBounds();
@@ -299,10 +337,9 @@ function loadLayout() {
     } else {
       currentLayout = {
         customMode: false,
-        centerXPct: null,
+        leftPct: null,
+        widthPct: null,
         bottomPct: null,
-        maxWidthPct: null,
-        minHeightPx: null,
       };
       updateBarClearance();
       syncOverlayBounds();
@@ -326,15 +363,23 @@ function attachMoveHandler(handleEl) {
     handleEl.setPointerCapture(e.pointerId);
 
     const playerRect = playerElement.getBoundingClientRect();
-    const containerRect = container.getBoundingClientRect();
     const pw = playerRect.width || playerElement.clientWidth;
     const ph = playerRect.height || playerElement.clientHeight;
-    const curW = container.offsetWidth || containerRect.width;
+    if (!currentLayout || !currentLayout.customMode) {
+      enterCustomMode({ useDefaultWidth: true });
+    }
+    const containerRect = container.getBoundingClientRect();
+    const curW =
+      pw && currentLayout.widthPct
+        ? (currentLayout.widthPct / 100) * pw
+        : container.offsetWidth || containerRect.width;
     const curH = container.offsetHeight || containerRect.height;
-    const offsetX = e.clientX - containerRect.left;
+    const startLeftPx = pw
+      ? (currentLayout.leftPct / 100) * pw
+      : containerRect.left - playerRect.left;
+    const offsetX = e.clientX - (playerRect.left + startLeftPx);
     const offsetY = e.clientY - containerRect.top;
 
-    if (!currentLayout || !currentLayout.customMode) enterCustomMode();
     isDragging = true;
     container.classList.add('yousub-dragging');
     updateBarClearance();
@@ -345,13 +390,13 @@ function attachMoveHandler(handleEl) {
       const newTop = ev.clientY - playerRect.top - offsetY;
       const clamped = clampPosition(newLeft, newTop, curW, curH, pw, ph);
 
-      const centerXPct = ((clamped.left + curW / 2) / pw) * 100;
+      const leftPct = roundPct((clamped.left / pw) * 100);
       const bottomPx = Math.max(0, ph - (clamped.top + curH));
-      const bottomPct = (bottomPx / ph) * 100;
+      const bottomPct = roundPct((bottomPx / ph) * 100);
 
-      currentLayout.centerXPct = centerXPct;
+      currentLayout.leftPct = leftPct;
       currentLayout.bottomPct = bottomPct;
-      container.style.left = centerXPct + '%';
+      container.style.left = leftPct + '%';
       container.style.setProperty('--yousub-custom-bottom', bottomPct + '%');
     };
 
@@ -389,9 +434,12 @@ function attachResizeHandler(handleEl, corner) {
     const startTop = startRect.top - playerRect.top;
     const startWidth = startRect.width;
     const startHeight = startRect.height;
-    const startMinHeightPx = currentLayout?.minHeightPx || null;
 
-    if (!currentLayout || !currentLayout.customMode) enterCustomMode();
+    if (!currentLayout || !currentLayout.customMode) {
+      enterCustomMode({ useDefaultWidth: false });
+    }
+    const baseBottomPct = currentLayout.bottomPct ?? 0;
+
     isDragging = true;
     container.classList.add('yousub-dragging', 'yousub-resizing');
     updateBarClearance();
@@ -400,47 +448,39 @@ function attachResizeHandler(handleEl, corner) {
       if (!pw || !ph) return;
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      let newLeft = startLeft,
-        newTop = startTop;
-      let newWidth = startWidth,
-        newHeight = startHeight;
+      const minW = Math.min(LAYOUT_MIN_WIDTH, pw);
 
-      if (corner.includes('e')) newWidth = startWidth + dx;
+      let newLeft = startLeft;
+      let newWidth = startWidth;
+      const rightEdge = Math.min(pw, startLeft + startWidth);
+
       if (corner.includes('w')) {
-        newWidth = startWidth - dx;
-        newLeft = startLeft + dx;
-      }
-      if (corner.includes('s')) newHeight = startHeight + dy;
-      if (corner.includes('n')) {
-        newHeight = startHeight - dy;
-        newTop = startTop + dy;
+        newWidth = Math.max(minW, Math.min(rightEdge, startWidth - dx));
+        newLeft = rightEdge - newWidth;
+      } else if (corner.includes('e')) {
+        newLeft = Math.max(0, startLeft);
+        newWidth = Math.max(minW, Math.min(pw - newLeft, startWidth + dx));
       }
 
-      if (newWidth < LAYOUT_MIN_WIDTH) {
-        if (corner.includes('w')) newLeft = startLeft + startWidth - LAYOUT_MIN_WIDTH;
-        newWidth = LAYOUT_MIN_WIDTH;
-      }
-      if (newHeight < LAYOUT_MIN_HEIGHT) {
-        if (corner.includes('n')) newTop = startTop + startHeight - LAYOUT_MIN_HEIGHT;
-        newHeight = LAYOUT_MIN_HEIGHT;
+      const clampedRect = clampRect(newLeft, startTop, newWidth, startHeight, pw, ph);
+      const leftPct = roundPct((clampedRect.left / pw) * 100);
+      const widthPct = roundPct((clampedRect.width / pw) * 100);
+
+      let bottomPct = baseBottomPct;
+      if (corner.includes('s')) {
+        const minTop = startTop + LAYOUT_MIN_HEIGHT;
+        const newBottomEdge = Math.max(minTop, Math.min(ph, startTop + startHeight + dy));
+        bottomPct = roundPct((Math.max(0, ph - newBottomEdge) / ph) * 100);
       }
 
-      const clamped = clampRect(newLeft, newTop, newWidth, newHeight, pw, ph);
-      const centerXPct = ((clamped.left + clamped.width / 2) / pw) * 100;
-      const bottomPx = Math.max(0, ph - (clamped.top + clamped.height));
-      const bottomPct = (bottomPx / ph) * 100;
-      const maxWidthPct = (clamped.width / pw) * 100;
-      const preserveMinHeight = Math.abs(dy) >= 4 || Boolean(startMinHeightPx);
-
-      container.style.left = centerXPct + '%';
-      container.style.maxWidth = maxWidthPct + '%';
+      container.style.left = leftPct + '%';
+      container.style.width = widthPct + '%';
+      container.style.maxWidth = '100%';
       container.style.setProperty('--yousub-custom-bottom', bottomPct + '%');
-      container.style.minHeight = preserveMinHeight ? clamped.height + 'px' : '';
 
-      currentLayout.centerXPct = centerXPct;
+      currentLayout.leftPct = leftPct;
+      currentLayout.widthPct = widthPct;
       currentLayout.bottomPct = bottomPct;
-      currentLayout.maxWidthPct = maxWidthPct;
-      currentLayout.minHeightPx = preserveMinHeight ? clamped.height : null;
     };
 
     const onUp = (ev) => {
@@ -470,7 +510,7 @@ function attachResetHandler(handleEl) {
 }
 
 function createHandles() {
-  const types = ['nw', 'ne', 'sw', 'se', 'move', 'reset'];
+  const types = ['nw', 'ne', 'sw', 'se', 'w', 'e', 'move', 'reset'];
   types.forEach((type) => {
     const el = document.createElement('div');
     el.className = 'yousub-handle yousub-handle-' + type;
@@ -478,8 +518,8 @@ function createHandles() {
     handles[type] = el;
   });
 
-  ['nw', 'ne', 'sw', 'se'].forEach((corner) => {
-    attachResizeHandler(handles[corner], corner);
+  ['nw', 'ne', 'sw', 'se', 'w', 'e'].forEach((edge) => {
+    attachResizeHandler(handles[edge], edge);
   });
   attachMoveHandler(handles.move);
   attachResetHandler(handles.reset);
@@ -783,6 +823,7 @@ export const Overlay = {
     const effectiveDuration = duration === undefined || duration === null ? 4000 : duration;
 
     if (options.dismissible || effectiveDuration <= 0) {
+      msgEl.classList.add('yousub-status-dismissible');
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
       closeBtn.className = 'yousub-status-close';
@@ -901,10 +942,11 @@ export const Overlay = {
     if (!translatedElement || !originalElement) return;
 
     // Use textContent for safety and performance (Phase 50.1.3)
-    translatedElement.textContent = translated || '';
+    translatedElement.textContent = normalizeSubtitleDisplayText(translated);
 
-    if (isDualMode && original) {
-      originalElement.textContent = original;
+    const normalizedOrig = normalizeSubtitleDisplayText(original);
+    if (isDualMode && normalizedOrig) {
+      originalElement.textContent = normalizedOrig;
       originalElement.classList.remove('hidden');
     } else {
       originalElement.classList.add('hidden');

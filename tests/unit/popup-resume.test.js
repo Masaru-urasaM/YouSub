@@ -198,14 +198,25 @@ describe('PopupResumeView (Phase 85)', () => {
     );
     expect(document.getElementById('resume-active-panel').classList.contains('hidden')).toBe(false);
 
-    const pills = Array.from(document.querySelectorAll('#resume-quick-pills .resume-pill'));
-    expect(pills.map((el) => el.textContent)).toEqual([
-      'Last 15:00',
-      'Last Active 35:00',
-      'Furthest 1:15:00',
+    const tlNodes = Array.from(document.querySelectorAll('#resume-timeline-tree .resume-tl-node'));
+    expect(
+      tlNodes.map((el) => ({
+        kind: el.dataset.tlKind,
+        time: el.querySelector('.resume-tl-time').textContent,
+        label: el.querySelector('.resume-tl-label').textContent,
+      }))
+    ).toEqual([
+      { kind: 'start', time: '0:00', label: 'Start' },
+      { kind: 'last', time: '15:00', label: 'Last' },
+      { kind: 'checkpoint', time: '30:00', label: 'Checkpoint' },
+      { kind: 'active', time: '35:00', label: 'Last Active' },
+      { kind: 'furthest', time: '1:15:00', label: 'Furthest' },
     ]);
+    expect(document.getElementById('resume-timeline-span').textContent).toBe('0:00 — 2:00:00');
+    expect(document.querySelectorAll('#resume-timeline-track .resume-tl-pin').length).toBe(5);
 
-    pills[2].click();
+    // Click Furthest pin/node -> seeks to 4500
+    tlNodes[4].click();
     await flushMicrotasks();
     expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(42, {
       type: 'YOUSUB_RESUME_SEEK_TO',
@@ -213,9 +224,8 @@ describe('PopupResumeView (Phase 85)', () => {
       allowResetToZero: false,
     });
 
-    const cpBtn = document.querySelector('#resume-checkpoints-list .resume-pill');
-    expect(cpBtn.textContent).toBe('30:00');
-    cpBtn.click();
+    // Click Checkpoint node -> seeks to 1800
+    tlNodes[2].click();
     await flushMicrotasks();
     expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(42, {
       type: 'YOUSUB_RESUME_SEEK_TO',
@@ -472,5 +482,65 @@ describe('PopupResumeView (Phase 85)', () => {
     document.getElementById('resume-ab-clear-btn').click();
     await flushMicrotasks();
     expect(document.getElementById('resume-ab-badge').textContent).toBe('Off');
+  });
+
+  test('hides resume sub-sections according to yousub_feature_toggles cleanly', async () => {
+    chrome.storage.local.store.yousub_feature_toggles = {
+      resumeQuickJumps: false,
+      resumeBookmarks: false,
+      resumeCheckpoints: false,
+      resumeAbLoop: false,
+      resumeSleepTimer: false,
+      resumeRecentHistory: false,
+    };
+    chrome.tabs.query.mockResolvedValue([{ id: 102, url: 'https://www.youtube.com/watch?v=v_ft' }]);
+
+    controller = await PopupResumeView.init();
+    expect(document.getElementById('resume-ab-wrap').classList.contains('feature-hidden')).toBe(
+      true
+    );
+    expect(document.getElementById('resume-sleep-wrap').classList.contains('feature-hidden')).toBe(
+      true
+    );
+    expect(
+      document.getElementById('resume-add-bookmark-btn').classList.contains('feature-hidden')
+    ).toBe(true);
+    expect(document.querySelector('.resume-recent-wrap').classList.contains('feature-hidden')).toBe(
+      true
+    );
+    expect(
+      document.getElementById('resume-active-panel').classList.contains('feature-hidden')
+    ).toBe(true);
+    expect(
+      document.getElementById('resume-timeline-wrap').classList.contains('feature-hidden')
+    ).toBe(true);
+
+    // Toggling resumeQuickJumps back ON recovers Timeline immediately without reload
+    await PlaybackResumeStore.updateProgress('v_ft', {
+      currentTimeSec: 180,
+      durationSec: 1200,
+      forceSyncFlush: true,
+    });
+    chrome.storage.local.store.yousub_feature_toggles = {
+      ...chrome.storage.local.store.yousub_feature_toggles,
+      resumeQuickJumps: true,
+    };
+    for (const listener of chrome.storage.onChanged._listeners) {
+      listener(
+        {
+          yousub_feature_toggles: {
+            newValue: chrome.storage.local.store.yousub_feature_toggles,
+          },
+        },
+        'local'
+      );
+    }
+    await flushMicrotasks();
+    expect(
+      document.getElementById('resume-timeline-wrap').classList.contains('feature-hidden')
+    ).toBe(false);
+    expect(
+      document.querySelectorAll('#resume-timeline-tree .resume-tl-node').length
+    ).toBeGreaterThanOrEqual(2);
   });
 });

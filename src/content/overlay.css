@@ -11,8 +11,8 @@
   transform: translateX(-50%);
   z-index: 60; /* Above video, below controls */
   pointer-events: none; /* Don't interfere with click events */
-  width: fit-content; /* Auto-shrinks cleanly on short cues, wraps at max-width */
-  max-width: 80%; /* Wide for readability, but fits video frame better */
+  width: max-content; /* Expands up to max-width before wrapping, fixing CSS left:50% 50%-clamp */
+  max-width: 90%; /* Prefer wide 1-2 horizontal lines instead of narrow vertical stacks */
   min-width: 0;
 
   display: flex;
@@ -52,6 +52,7 @@
   white-space: pre-wrap;
   word-wrap: break-word;
   overflow-wrap: break-word;
+  text-wrap: balance;
   /* Multi-layered shadow for hyper-readability */
   text-shadow:
     0 2px 4px rgba(0, 0, 0, 0.5),
@@ -101,6 +102,8 @@
 
 .yousub-status-msg {
   position: relative;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 6px 12px;
   border-radius: 6px;
   font-size: 13px;
@@ -109,6 +112,10 @@
   animation: yousub-fade-in 0.3s ease;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
   pointer-events: auto; /* Enable click/hover for interactive messages (Phase 33) */
+}
+
+.yousub-status-dismissible {
+  padding-right: 28px;
 }
 
 .yousub-status-interactive {
@@ -138,6 +145,7 @@
 
 .yousub-status-btn {
   appearance: none;
+  white-space: nowrap;
   border: 1px solid rgba(255, 255, 255, 0.55);
   background: rgba(15, 23, 42, 0.55);
   color: #fff;
@@ -328,8 +336,8 @@
 
 /* YouTube Shorts Adaptation */
 #yousub-overlay.yousub-shorts {
-  max-width: 90%; /* Fit within #shorts-player width without horizontal clipping */
-  width: fit-content;
+  max-width: 92%; /* Fit within #shorts-player width cleanly */
+  width: max-content;
   min-width: 0;
   bottom: min(
     var(--yousub-max-bottom, 100%),
@@ -346,13 +354,12 @@
   font-size: 0.9em !important;
 }
 
-/* Custom Position Mode — bottom-anchored + auto-fit max-width + dynamic bar dodge */
+/* Custom Position Mode — exact leftPct + fixed widthPct + bottomPct anchor (lines grow upward) */
 #yousub-overlay.yousub-custom-position {
   top: auto;
   right: auto;
-  left: 50%;
-  transform: translateX(-50%);
-  width: fit-content;
+  transform: none;
+  max-width: 100%;
   min-width: 0;
   bottom: min(
     var(--yousub-max-bottom, 100%),
@@ -365,12 +372,14 @@
 }
 
 #yousub-overlay.yousub-custom-position.yousub-visible {
-  transform: translateX(-50%);
+  transform: none;
 }
 
-#yousub-overlay.yousub-custom-position.yousub-resizing {
-  width: 100%; /* Preview exact max-width wrap limit while dragging corner handles */
-  outline: 1px dashed rgba(255, 255, 255, 0.45);
+#yousub-overlay.yousub-custom-position:hover,
+#yousub-overlay.yousub-custom-position.yousub-resizing,
+#yousub-overlay.yousub-custom-position.yousub-touch-handles {
+  outline: 1.5px dashed rgba(96, 165, 250, 0.72);
+  outline-offset: 2px;
 }
 
 /* Interaction Handles */
@@ -418,6 +427,34 @@
   height: 16px;
   cursor: nwse-resize;
   z-index: 2;
+}
+.yousub-handle-w {
+  top: 10px;
+  bottom: 10px;
+  left: -7px;
+  width: 14px;
+  cursor: ew-resize;
+  z-index: 2;
+}
+.yousub-handle-e {
+  top: 10px;
+  bottom: 10px;
+  right: -7px;
+  width: 14px;
+  cursor: ew-resize;
+  z-index: 2;
+}
+.yousub-handle-w::after,
+.yousub-handle-e::after {
+  content: '';
+  position: absolute;
+  width: 3px;
+  height: 22px;
+  background: rgba(96, 165, 250, 0.85);
+  border-radius: 999px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
 }
 
 .yousub-handle-move {
@@ -849,4 +886,211 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.yousub-drawer-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid #293548;
+}
+
+.yousub-drawer-tl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.yousub-drawer-tl-span {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #94a3b8;
+}
+
+.yousub-tl-track {
+  padding: 5px 5px 3px;
+}
+
+.yousub-tl-rail {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: #0f172a;
+  border: 1px solid #334155;
+}
+
+.yousub-tl-fill-furthest {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: rgba(52, 211, 153, 0.3);
+}
+
+.yousub-tl-fill-current {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+}
+
+.yousub-tl-pin {
+  position: absolute;
+  top: 50%;
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid #0f172a;
+  background: #94a3b8;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+  z-index: 2;
+}
+
+.yousub-tl-pin.yousub-tl-kind-start {
+  background: #64748b;
+}
+
+.yousub-tl-pin.yousub-tl-kind-checkpoint {
+  background: #a78bfa;
+}
+
+.yousub-tl-pin.yousub-tl-kind-active {
+  background: #fbbf24;
+}
+
+.yousub-tl-pin.yousub-tl-kind-last {
+  width: 13px;
+  height: 13px;
+  background: #60a5fa;
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.35);
+}
+
+.yousub-tl-pin.yousub-tl-kind-furthest {
+  background: #34d399;
+}
+
+.yousub-tl-tree {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 16px;
+}
+
+.yousub-tl-tree::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 12px;
+  bottom: 12px;
+  width: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    rgba(100, 116, 139, 0.45),
+    rgba(96, 165, 250, 0.55),
+    rgba(52, 211, 153, 0.45)
+  );
+}
+
+.yousub-tl-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.yousub-tl-dot {
+  position: absolute;
+  left: -15px;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid #0f172a;
+  background: #94a3b8;
+  transform: translateY(-50%);
+  z-index: 1;
+}
+
+.yousub-tl-kind-start .yousub-tl-dot {
+  background: #64748b;
+}
+
+.yousub-tl-kind-checkpoint .yousub-tl-dot {
+  background: #a78bfa;
+}
+
+.yousub-tl-kind-active .yousub-tl-dot {
+  background: #fbbf24;
+}
+
+.yousub-tl-kind-last .yousub-tl-dot {
+  width: 10px;
+  height: 10px;
+  left: -16px;
+  background: #60a5fa;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+}
+
+.yousub-tl-kind-furthest .yousub-tl-dot {
+  background: #34d399;
+}
+
+.yousub-tl-node {
+  flex: 1;
+  min-height: 36px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #334155;
+  background: #212b3f;
+  color: #e2e8f0;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.yousub-tl-node-primary {
+  background: #1d4ed8;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.yousub-tl-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.55);
+  color: #f8fafc;
+  flex-shrink: 0;
+}
+
+.yousub-tl-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-weight: 600;
+}
+
+.yousub-tl-pct {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: #cbd5e1;
+  flex-shrink: 0;
 }

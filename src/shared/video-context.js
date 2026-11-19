@@ -5,6 +5,12 @@
 
 export const TRANSLATION_STYLE_PRESETS = Object.freeze([
   {
+    id: 'auto',
+    name: 'Auto (AI Detects)',
+    instruction:
+      'Automatically adapt tone, formality, and terminology to fit the video genre and speaker context.',
+  },
+  {
     id: 'natural',
     name: 'Natural / Conversational',
     instruction:
@@ -161,7 +167,7 @@ export function parseGlossaryConfig(rawGlossary = {}) {
  * @returns {string}
  */
 export function buildTranslationGuidanceBlock({
-  styleId = 'natural',
+  styleId = 'auto',
   customPrompt = '',
   glossary = {},
   videoTitle = '',
@@ -185,9 +191,7 @@ export function buildTranslationGuidanceBlock({
     TRANSLATION_STYLE_PRESETS.find((p) => p.id === styleId) || TRANSLATION_STYLE_PRESETS[0];
   if (styleId === 'custom' && customPrompt && String(customPrompt).trim()) {
     parts.push(`STYLE INSTRUCTION: ${String(customPrompt).trim().slice(0, 400)}`);
-  } else if (preset && preset.instruction && preset.id !== 'natural') {
-    parts.push(`STYLE PRESET (${preset.name}): ${preset.instruction}`);
-  } else if (styleId === 'natural' && preset.instruction) {
+  } else if (preset && preset.instruction) {
     parts.push(`STYLE PRESET (${preset.name}): ${preset.instruction}`);
   }
 
@@ -222,17 +226,17 @@ function fnv1a32(str) {
  * @returns {string}
  */
 export function computeStyleCacheVariant({
-  styleId = 'natural',
+  styleId = 'auto',
   customPrompt = '',
   glossary = {},
 } = {}) {
-  const safeStyle = String(styleId || 'natural').trim() || 'natural';
+  const safeStyle = String(styleId || 'auto').trim() || 'auto';
   const cleanPrompt = safeStyle === 'custom' ? String(customPrompt || '').trim() : '';
   const parsed = parseGlossaryConfig(glossary);
   const hasGlossary =
     parsed.keepTerms.length > 0 || parsed.pairs.length > 0 || Boolean(parsed.pronounRule);
 
-  if (safeStyle === 'natural' && !cleanPrompt && !hasGlossary) {
+  if (safeStyle === 'auto' && !cleanPrompt && !hasGlossary) {
     return '';
   }
 

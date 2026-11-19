@@ -2,8 +2,10 @@ import { Logger } from '../shared/logger.js';
 import { Constants } from '../shared/constants.js';
 import { applyI18n } from '../shared/i18n.js';
 import { initTranslationTab } from './tab-translation.js';
+import { initFeaturesTab } from './tab-features.js';
 import { initAppearanceTab } from './tab-appearance.js';
 import { initResumeTab } from './tab-resume.js';
+import { initBookmarksTab } from './tab-bookmarks.js';
 
 // Localized message helper with graceful fallback to the provided default.
 function i18n(key, fallback) {
@@ -34,8 +36,10 @@ function init() {
 
   // Initialize Tabs
   initTranslationTab(showSaveIndicator);
+  initFeaturesTab(showSaveIndicator);
   initAppearanceTab(showSaveIndicator);
   initResumeTab(showSaveIndicator, i18n);
+  initBookmarksTab(i18n, showSaveIndicator);
 
   attachGlobalEventListeners();
 }

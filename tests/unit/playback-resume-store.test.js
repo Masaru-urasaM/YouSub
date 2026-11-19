@@ -18,6 +18,7 @@ const { RESUME_STORAGE_KEY, RESUME_SYNC_KEY, RESUME_SETTINGS_KEY, DEFAULT_RESUME
 
 const {
   PlaybackResumeStore,
+  buildResumeTimelineModel,
   formatTimestamp,
   normalizeVideoRecord,
   mergeRecords,
@@ -138,17 +139,25 @@ describe('PlaybackResumeStore (Phase 82)', () => {
       expect(res.targetSec).toBe(7197);
     });
 
-    test('Case B: protects saved local progress against YouTube 0:00 reset bug (accountStartSec = 0)', () => {
+    test('Case B: auto-resumes to furthestTimeSec while surfacing lastSec, lastInteractionSec, and furthestSec alternatives', () => {
       const res = resolveResumeTarget({
-        localRecord: { videoId: 'v1', lastTimeSec: 14250, furthestTimeSec: 18000, updatedAt: 2000 },
+        localRecord: {
+          videoId: 'v1',
+          lastTimeSec: 14250,
+          furthestTimeSec: 18000,
+          lastInteractionTimeSec: 12000,
+          updatedAt: 2000,
+        },
         accountStartSec: 0,
         durationSec: 36000,
         rewindSec: 3,
       });
       expect(res.shouldResume).toBe(true);
       expect(res.source).toBe('local');
-      expect(res.rawTargetSec).toBe(14250);
-      expect(res.targetSec).toBe(14247);
+      expect(res.rawTargetSec).toBe(18000);
+      expect(res.targetSec).toBe(17997);
+      expect(res.alternatives.lastSec).toBe(14250);
+      expect(res.alternatives.lastInteractionSec).toBe(12000);
       expect(res.alternatives.furthestSec).toBe(18000);
     });
 
@@ -161,6 +170,7 @@ describe('PlaybackResumeStore (Phase 82)', () => {
       expect(res.shouldResume).toBe(true);
       expect(res.source).toBe('youtube-account');
       expect(res.targetSec).toBe(497);
+      expect(res.alternatives.furthestSec).toBe(500);
     });
 
     test('Case D: returns shouldResume=false when neither local nor YouTube account has >= 5s progress', () => {
@@ -173,8 +183,8 @@ describe('PlaybackResumeStore (Phase 82)', () => {
       expect(res.source).toBe('none');
     });
 
-    test('surfaces lastInteractionSec alternative when user fell asleep >= 30m before current position', () => {
-      const res = resolveResumeTarget({
+    test('always surfaces Last and Furthest even when matching resumed point, hiding Last Active only when uninteracted', () => {
+      const resWithInteraction = resolveResumeTarget({
         localRecord: {
           videoId: 'sleep1',
           lastTimeSec: 20000,
@@ -185,8 +195,26 @@ describe('PlaybackResumeStore (Phase 82)', () => {
         },
         durationSec: 36000,
       });
-      expect(res.shouldResume).toBe(true);
-      expect(res.alternatives.lastInteractionSec).toBe(10000);
+      expect(resWithInteraction.shouldResume).toBe(true);
+      expect(resWithInteraction.alternatives.lastSec).toBe(20000);
+      expect(resWithInteraction.alternatives.furthestSec).toBe(20000);
+      expect(resWithInteraction.alternatives.lastInteractionSec).toBe(10000);
+
+      const resNoInteraction = resolveResumeTarget({
+        localRecord: {
+          videoId: 'passive1',
+          lastTimeSec: 36,
+          furthestTimeSec: 36,
+          lastInteractionTimeSec: 0,
+          updatedAt: 5000,
+        },
+        durationSec: 1800,
+      });
+      expect(resNoInteraction.shouldResume).toBe(true);
+      expect(resNoInteraction.targetSec).toBe(33);
+      expect(resNoInteraction.alternatives.lastSec).toBe(36);
+      expect(resNoInteraction.alternatives.furthestSec).toBe(36);
+      expect(resNoInteraction.alternatives.lastInteractionSec).toBeNull();
     });
 
     test('clamps rawTargetSec near end of video so player does not fire ended immediately', () => {
@@ -230,7 +258,7 @@ describe('PlaybackResumeStore (Phase 82)', () => {
       expect(reset.furthestTimeSec).toBe(5400); // high-water mark stays safe
     });
 
-    test('tracks lastInteractionTimeSec only on real user interaction and maintains rolling 30m checkpoints capped at 6', async () => {
+    test('tracks lastInteractionTimeSec only on real user interaction and maintains rolling 10m checkpoints capped at MAX_CHECKPOINTS', async () => {
       let nowMs = 100000;
       const dateSpy = jest.spyOn(Date, 'now').mockImplementation(() => nowMs);
 
@@ -240,11 +268,11 @@ describe('PlaybackResumeStore (Phase 82)', () => {
         isUserInteraction: true,
       });
 
-      // Simulate 7 hours of passive sleep playback without user interaction
-      for (let i = 1; i <= 7; i++) {
-        nowMs += 3600000;
+      // Verify 10m (600s) checkpoint interval creates snapshots beyond 10m and caps cleanly at MAX_CHECKPOINTS
+      for (let i = 1; i <= 20; i++) {
+        nowMs += 700000;
         await PlaybackResumeStore.updateProgress('vSleep', {
-          currentTimeSec: 120 + i * 2000,
+          currentTimeSec: 120 + i * 700,
           durationSec: 50000,
           isUserInteraction: false,
         });
@@ -269,6 +297,51 @@ describe('PlaybackResumeStore (Phase 82)', () => {
       expect(Object.keys(pruned)).toHaveLength(MAX_LOCAL_VIDEOS);
       expect(pruned.v_0).toBeUndefined();
       expect(pruned[`v_${MAX_LOCAL_VIDEOS + 24}`]).toBeDefined();
+    });
+
+    test('pruneRecordsMap keeps bookmarked videos in a separate quota pool', () => {
+      const map = {};
+      // Old bookmarked videos (updatedAt 0..4) + many newer plain-history videos
+      for (let i = 0; i < 5; i++) {
+        map[`bm_${i}`] = {
+          videoId: `bm_${i}`,
+          updatedAt: i,
+          bookmarks: [{ id: `b${i}`, timeSec: 10, label: 'x', createdAt: i }],
+        };
+      }
+      for (let i = 0; i < 20; i++) {
+        map[`h_${i}`] = { videoId: `h_${i}`, lastTimeSec: 100, updatedAt: 100 + i };
+      }
+      const pruned = pruneRecordsMap(map, 10, 3);
+      const ids = Object.keys(pruned);
+      expect(ids.filter((id) => id.startsWith('h_'))).toHaveLength(10);
+      expect(ids.filter((id) => id.startsWith('bm_')).sort()).toEqual(['bm_2', 'bm_3', 'bm_4']);
+      expect(pruned.h_0).toBeUndefined();
+      expect(pruned.h_19).toBeDefined();
+    });
+
+    test('persist honours historyLimit / bookmarkedLimit settings and sanitizes invalid values', async () => {
+      await PlaybackResumeStore.saveSettings({ historyLimit: 100, bookmarkedLimit: 9999 });
+      const s = await PlaybackResumeStore.getSettings();
+      expect(s.historyLimit).toBe(100);
+      expect(s.bookmarkedLimit).toBe(DEFAULT_RESUME_SETTINGS.bookmarkedLimit);
+
+      const seed = {};
+      seed.bm_old = {
+        videoId: 'bm_old',
+        updatedAt: 1,
+        bookmarks: [{ id: 'b1', timeSec: 5, label: 'keep', createdAt: 1 }],
+      };
+      for (let i = 0; i < 120; i++) {
+        seed[`h_${i}`] = { videoId: `h_${i}`, lastTimeSec: 100, updatedAt: 1000 + i };
+      }
+      chrome.storage.local.store[RESUME_STORAGE_KEY] = seed;
+      await PlaybackResumeStore.updateProgress('h_new', { currentTimeSec: 200, durationSec: 3600 });
+
+      const stored = chrome.storage.local.store[RESUME_STORAGE_KEY];
+      expect(stored.bm_old).toBeDefined();
+      expect(Object.keys(stored).filter((id) => id.startsWith('h_'))).toHaveLength(100);
+      expect(stored.h_new).toBeDefined();
     });
 
     test('buildCompactSyncMap caps entries at MAX_SYNC_VIDEOS and stays under byte limit', () => {
@@ -356,6 +429,52 @@ describe('PlaybackResumeStore (Phase 82)', () => {
 
       await PlaybackResumeStore.clearAllRecords();
       expect(await PlaybackResumeStore.listRecentVideos()).toEqual([]);
+    });
+
+    test('clearHistoryRecords keeps bookmarked videos and clearAllBookmarks preserves watch positions', async () => {
+      await PlaybackResumeStore.updateProgress('v_plain', {
+        title: 'Plain video',
+        currentTimeSec: 240,
+        durationSec: 1200,
+        forceSyncFlush: true,
+      });
+      await PlaybackResumeStore.updateProgress('v_bm', {
+        title: 'Bookmarked video',
+        currentTimeSec: 600,
+        durationSec: 3600,
+        forceSyncFlush: true,
+      });
+      await PlaybackResumeStore.addBookmark('v_bm', { timeSec: 600, label: 'Keep me' });
+
+      // Clear plain watch history only -> bookmarked video remains in local & sync
+      const removedHist = await PlaybackResumeStore.clearHistoryRecords();
+      expect(removedHist).toBe(1);
+      expect((await PlaybackResumeStore.getVideoRecord('v_plain')).mergedRecord).toBeNull();
+      const bmStill = (await PlaybackResumeStore.getVideoRecord('v_bm')).mergedRecord;
+      expect(bmStill).not.toBeNull();
+      expect(bmStill.bookmarks).toHaveLength(1);
+      expect(chrome.storage.sync.store[RESUME_SYNC_KEY].v_plain).toBeUndefined();
+      expect(chrome.storage.sync.store[RESUME_SYNC_KEY].v_bm).toBeDefined();
+
+      // Re-add plain video, then clearAllBookmarks -> keeps playback positions, removes bookmarks
+      await PlaybackResumeStore.updateProgress('v_plain2', {
+        title: 'Plain 2',
+        currentTimeSec: 180,
+        durationSec: 900,
+      });
+      const removedBm = await PlaybackResumeStore.clearAllBookmarks();
+      expect(removedBm).toBe(1);
+      expect(await PlaybackResumeStore.listBookmarkedVideos()).toEqual([]);
+      const vBmAfter = (await PlaybackResumeStore.getVideoRecord('v_bm')).mergedRecord;
+      expect(vBmAfter.lastTimeSec).toBe(600);
+      expect(vBmAfter.bookmarks).toEqual([]);
+
+      // Clear history when only plain records exist -> wipes local & sync maps completely
+      await PlaybackResumeStore.saveSettings({ syncEnabled: false });
+      const removedFinal = await PlaybackResumeStore.clearHistoryRecords();
+      expect(removedFinal).toBe(2);
+      expect(chrome.storage.local.store[RESUME_STORAGE_KEY]).toBeUndefined();
+      expect(chrome.storage.sync.store[RESUME_SYNC_KEY]).toBeUndefined();
     });
 
     test('getSettings and saveSettings merge defaults safely and handle storage failures gracefully', async () => {
@@ -461,6 +580,55 @@ describe('PlaybackResumeStore (Phase 82)', () => {
       expect(
         await PlaybackResumeStore.resolvePreferredSpeed('otherVid', 'Other Channel')
       ).toBeNull();
+    });
+
+    test('buildResumeTimelineModel orders Start, Checkpoints, Active, Last, Furthest chronologically and respects live fallback + toggles', () => {
+      const model = buildResumeTimelineModel(
+        {
+          durationSec: 7200,
+          lastTimeSec: 2700,
+          lastInteractionTimeSec: 2100,
+          furthestTimeSec: 5400,
+          checkpoints: [{ timeSec: 1800 }, { timeSec: 3600 }],
+        },
+        { includeQuickJumps: true, includeCheckpoints: true }
+      );
+
+      expect(model.totalDurationSec).toBe(7200);
+      expect(model.currentPct).toBe(38);
+      expect(model.watchedPct).toBe(75);
+      expect(model.nodes.map((n) => ({ kind: n.kind, timeSec: n.timeSec, pct: n.pct }))).toEqual([
+        { kind: 'start', timeSec: 0, pct: 0 },
+        { kind: 'checkpoint', timeSec: 1800, pct: 25 },
+        { kind: 'active', timeSec: 2100, pct: 29 },
+        { kind: 'last', timeSec: 2700, pct: 38 },
+        { kind: 'checkpoint', timeSec: 3600, pct: 50 },
+        { kind: 'furthest', timeSec: 5400, pct: 75 },
+      ]);
+
+      // Live currentTimeSec fallback when record hasn't flushed yet
+      const liveFallback = buildResumeTimelineModel(null, {
+        currentTimeSec: 95,
+        durationSec: 600,
+        includeQuickJumps: true,
+        includeCheckpoints: false,
+      });
+      expect(liveFallback.nodes.map((n) => n.kind)).toEqual(['start', 'last']);
+      expect(liveFallback.nodes[1].label).toBe('Current');
+
+      // Checkpoints only (when quick-jumps disabled)
+      const cpOnly = buildResumeTimelineModel(
+        { durationSec: 3600, lastTimeSec: 1200, checkpoints: [{ timeSec: 1800 }] },
+        { includeQuickJumps: false, includeCheckpoints: true }
+      );
+      expect(cpOnly.nodes.map((n) => n.kind)).toEqual(['checkpoint']);
+
+      // Both disabled -> empty
+      const none = buildResumeTimelineModel(
+        { durationSec: 3600, lastTimeSec: 1200, checkpoints: [{ timeSec: 1800 }] },
+        { includeQuickJumps: false, includeCheckpoints: false }
+      );
+      expect(none.nodes).toEqual([]);
     });
   });
 });

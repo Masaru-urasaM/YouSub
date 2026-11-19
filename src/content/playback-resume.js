@@ -1,4 +1,5 @@
-import { devLog } from '../shared/constants.js';
+import { devLog, FEATURE_TOGGLES_KEY } from '../shared/constants.js';
+import { normalizeFeatureToggles } from '../shared/feature-toggles.js';
 import { Logger } from '../shared/logger.js';
 import { escapeHtml as esc } from '../shared/utils.js';
 import {
@@ -160,10 +161,26 @@ function clearAbLoopState() {
   return buildAbLoopState();
 }
 
+function isNonPlaybackShortcutKey(event) {
+  if (!event) return false;
+  if (event.ctrlKey || event.metaKey || event.altKey) return true;
+  const key = typeof event.key === 'string' ? event.key : '';
+  return (
+    /^F\d{1,2}$/i.test(key) ||
+    key === 'Escape' ||
+    key === 'Tab' ||
+    key === 'Shift' ||
+    key === 'Control' ||
+    key === 'Alt' ||
+    key === 'Meta'
+  );
+}
+
 function persistCurrentProgressSnapshot({
   myGen = sessionGen,
   forceSyncFlush = false,
   pushWatchtime = false,
+  markInteraction = true,
   state = 'paused',
 } = {}) {
   if (myGen !== sessionGen || !activeVideoId || !activeVideoEl) return;
@@ -188,7 +205,7 @@ function persistCurrentProgressSnapshot({
     durationSec: activeDurationSec,
     title: activeTitle,
     channelName: activeChannelName,
-    isUserInteraction: hasRecentUserInteraction(),
+    isUserInteraction: markInteraction && hasRecentUserInteraction(),
     forceSyncFlush,
     syncEnabled,
   }).catch(() => {});
@@ -527,18 +544,31 @@ function performAutoSeek(videoEl, targetSec, myGen) {
   }
 }
 
-function showResumeToast(res) {
-  const actions = [
-    {
-      label: '0:00',
+function showResumeToast(res, { showQuickJumps = true } = {}) {
+  const actions = showQuickJumps
+    ? [
+        {
+          label: '0:00',
+          onClick: (closeToast) => {
+            if (closeToast) closeToast();
+            PlaybackResume.seekTo(0, { allowResetToZero: true });
+          },
+        },
+      ]
+    : [];
+
+  if (showQuickJumps && res.alternatives && res.alternatives.lastSec != null) {
+    const lastSec = res.alternatives.lastSec;
+    actions.push({
+      label: `Last ${formatTimestamp(lastSec)}`,
       onClick: (closeToast) => {
         if (closeToast) closeToast();
-        PlaybackResume.seekTo(0, { allowResetToZero: true });
+        PlaybackResume.seekTo(lastSec);
       },
-    },
-  ];
+    });
+  }
 
-  if (res.alternatives && res.alternatives.lastInteractionSec !== null) {
+  if (showQuickJumps && res.alternatives && res.alternatives.lastInteractionSec !== null) {
     const activeSec = res.alternatives.lastInteractionSec;
     actions.push({
       label: `Last Active ${formatTimestamp(activeSec)}`,
@@ -549,7 +579,7 @@ function showResumeToast(res) {
     });
   }
 
-  if (res.alternatives && res.alternatives.furthestSec !== null) {
+  if (showQuickJumps && res.alternatives && res.alternatives.furthestSec !== null) {
     const farSec = res.alternatives.furthestSec;
     actions.push({
       label: `Furthest ${formatTimestamp(farSec)}`,
@@ -614,12 +644,20 @@ function attachSessionListeners(videoEl, myGen) {
   };
 
   const onPause = () => {
-    if (!isAutoSeeking) markUserInteraction();
-    persistSnapshot({ forceSyncFlush: true, pushWatchtime: true, state: 'paused' });
+    if (myGen !== sessionGen || isAutoSeeking) return;
+    const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    if (isVisible) markUserInteraction();
+    persistSnapshot({
+      forceSyncFlush: true,
+      pushWatchtime: true,
+      markInteraction: isVisible,
+      state: 'paused',
+    });
   };
 
   const onSeeked = () => {
-    if (!isAutoSeeking) markUserInteraction();
+    if (myGen !== sessionGen || isAutoSeeking) return;
+    markUserInteraction();
     persistSnapshot({
       forceSyncFlush: true,
       pushWatchtime: true,
@@ -629,6 +667,10 @@ function attachSessionListeners(videoEl, myGen) {
 
   const onPlayOrVolume = () => {
     if (!isAutoSeeking && !isApplyingSleepFadeVolume) markUserInteraction();
+  };
+
+  const onKeyDown = (event) => {
+    if (!isNonPlaybackShortcutKey(event)) markUserInteraction();
   };
 
   const onRateChange = () => {
@@ -646,13 +688,28 @@ function attachSessionListeners(videoEl, myGen) {
   };
 
   const onVisibilityChange = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      persistSnapshot({ forceSyncFlush: true, pushWatchtime: true, state: 'paused' });
+    if (
+      typeof document !== 'undefined' &&
+      document.visibilityState === 'hidden' &&
+      !isAutoSeeking
+    ) {
+      persistSnapshot({
+        forceSyncFlush: true,
+        pushWatchtime: true,
+        markInteraction: false,
+        state: 'paused',
+      });
     }
   };
 
   const onPageHide = () => {
-    persistSnapshot({ forceSyncFlush: true, pushWatchtime: true, state: 'paused' });
+    if (isAutoSeeking) return;
+    persistSnapshot({
+      forceSyncFlush: true,
+      pushWatchtime: true,
+      markInteraction: false,
+      state: 'paused',
+    });
   };
 
   videoEl.addEventListener('timeupdate', onTimeUpdate);
@@ -665,7 +722,7 @@ function attachSessionListeners(videoEl, myGen) {
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange);
     document.addEventListener('pointerdown', markUserInteraction, { passive: true });
-    document.addEventListener('keydown', markUserInteraction, { passive: true });
+    document.addEventListener('keydown', onKeyDown, { passive: true });
     document.addEventListener('touchstart', markUserInteraction, { passive: true });
   }
   if (typeof window !== 'undefined') {
@@ -685,7 +742,7 @@ function attachSessionListeners(videoEl, myGen) {
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', onVisibilityChange);
       document.removeEventListener('pointerdown', markUserInteraction);
-      document.removeEventListener('keydown', markUserInteraction);
+      document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('touchstart', markUserInteraction);
     }
     if (typeof window !== 'undefined') {
@@ -719,10 +776,13 @@ export const PlaybackResume = {
       if (myGen !== sessionGen) return;
 
       // Arm premature 0:00 watchtime guard immediately before player sends initial ping
-      if (stored.mergedRecord && stored.mergedRecord.lastTimeSec >= 15) {
+      const initialGuardSec = stored.mergedRecord
+        ? Math.max(stored.mergedRecord.lastTimeSec || 0, stored.mergedRecord.furthestTimeSec || 0)
+        : 0;
+      if (initialGuardSec >= 15) {
         postGuardConfig({
           videoId,
-          protectedMinTimeSec: stored.mergedRecord.lastTimeSec,
+          protectedMinTimeSec: initialGuardSec,
           guardDurationMs: GUARD_DURATION_MS,
           preventCompletionReset: settings.preventCompletionReset,
           durationSec: stored.mergedRecord.durationSec,
@@ -800,8 +860,28 @@ export const PlaybackResume = {
         });
 
         if (Math.abs((videoEl.currentTime || 0) - resolution.targetSec) > 5) {
+          lastLocalSaveAt = Date.now();
           performAutoSeek(videoEl, resolution.targetSec, myGen);
-          showResumeToast(resolution);
+          let showQuickJumps = true;
+          try {
+            const storageApi =
+              typeof browser !== 'undefined' && browser.storage?.local
+                ? browser.storage.local
+                : typeof chrome !== 'undefined' && chrome.storage?.local
+                  ? chrome.storage.local
+                  : null;
+            if (storageApi) {
+              const toggleRes = await storageApi.get([FEATURE_TOGGLES_KEY]);
+              showQuickJumps =
+                normalizeFeatureToggles(toggleRes?.[FEATURE_TOGGLES_KEY]).resumeQuickJumps !==
+                false;
+            }
+          } catch {
+            showQuickJumps = true;
+          }
+          if (myGen === sessionGen) {
+            showResumeToast(resolution, { showQuickJumps });
+          }
           Logger.info('PlaybackResume', '[AUTO_RESUMED] Restored playback position', {
             videoId,
             targetSec: resolution.targetSec,

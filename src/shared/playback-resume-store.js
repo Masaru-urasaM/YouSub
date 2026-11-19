@@ -6,14 +6,17 @@ import {
   RESUME_SETTINGS_KEY,
   RESUME_CHANNEL_SPEEDS_KEY,
   DEFAULT_RESUME_SETTINGS,
+  RESUME_HISTORY_LIMIT_OPTIONS,
+  RESUME_BOOKMARKED_LIMIT_OPTIONS,
 } from './constants.js';
 import { Logger } from './logger.js';
 
-export const MAX_LOCAL_VIDEOS = 500;
+export const MAX_LOCAL_VIDEOS = DEFAULT_RESUME_SETTINGS.historyLimit;
+export const MAX_BOOKMARKED_VIDEOS = DEFAULT_RESUME_SETTINGS.bookmarkedLimit;
 export const MAX_SYNC_VIDEOS = 40;
 export const MAX_SYNC_BYTES = 7500;
-export const MAX_CHECKPOINTS = 6;
-export const CHECKPOINT_INTERVAL_SEC = 1800;
+export const MAX_CHECKPOINTS = 18;
+export const CHECKPOINT_INTERVAL_SEC = 600;
 export const MAX_BOOKMARKS_PER_VIDEO = 20;
 export const MAX_CHANNEL_SPEEDS = 200;
 export const SYNC_FLUSH_MIN_INTERVAL_MS = 60000;
@@ -134,6 +137,263 @@ export function buildQuickJumpPills(record, msgFn = (_k, fb) => fb || '') {
     });
   }
   return pills;
+}
+
+const TIMELINE_KIND_ORDER = {
+  start: 0,
+  checkpoint: 1,
+  active: 2,
+  last: 3,
+  furthest: 4,
+};
+
+/**
+ * Build a chronologically ordered linear timeline model combining quick-jump
+ * anchor points (Start 0:00, Last Active, Last / Current, Furthest) and rolling
+ * 10-minute checkpoints. Shared across Desktop Popup and Mobile In-Page Drawer.
+ *
+ * @param {object | null} record
+ * @param {object} [opts]
+ * @param {number} [opts.currentTimeSec=0]
+ * @param {number} [opts.durationSec=0]
+ * @param {boolean} [opts.includeQuickJumps=true]
+ * @param {boolean} [opts.includeCheckpoints=true]
+ * @param {(key: string, fallback?: string) => string} [opts.msgFn]
+ * @returns {{
+ *   totalDurationSec: number,
+ *   currentPct: number,
+ *   watchedPct: number,
+ *   hasQuickJumps: boolean,
+ *   hasCheckpoints: boolean,
+ *   nodes: Array<{
+ *     id: string,
+ *     kind: 'start' | 'checkpoint' | 'active' | 'last' | 'furthest',
+ *     label: string,
+ *     timeSec: number,
+ *     pct: number,
+ *     primary: boolean,
+ *     isCheckpoint: boolean,
+ *     allowResetToZero: boolean,
+ *   }>
+ * }}
+ */
+export function buildResumeTimelineModel(
+  record,
+  {
+    currentTimeSec = 0,
+    durationSec = 0,
+    includeQuickJumps = true,
+    includeCheckpoints = true,
+    msgFn = (_k, fb) => fb || '',
+  } = {}
+) {
+  const rec = record && typeof record === 'object' ? record : {};
+  const savedLastSec = Math.max(0, Math.floor(Number(rec.lastTimeSec) || 0));
+  const liveSec = Math.max(0, Math.floor(Number(currentTimeSec) || 0));
+  const lastSec = savedLastSec > 0 ? savedLastSec : liveSec >= 5 ? liveSec : 0;
+  const isLiveFallback = savedLastSec <= 0 && lastSec > 0;
+  const activeSec = Math.max(0, Math.floor(Number(rec.lastInteractionTimeSec) || 0));
+  const furthestSec = Math.max(0, Math.floor(Number(rec.furthestTimeSec) || 0));
+
+  const rawCheckpoints = Array.isArray(rec.checkpoints) ? rec.checkpoints : [];
+  const uniqueCpSecs = [];
+  const seenCpSecs = new Set();
+  for (const cp of rawCheckpoints) {
+    const sec = Math.floor(Number(cp?.timeSec));
+    if (!Number.isFinite(sec) || sec < 0 || seenCpSecs.has(sec)) continue;
+    seenCpSecs.add(sec);
+    uniqueCpSecs.push(sec);
+  }
+  uniqueCpSecs.sort((a, b) => a - b);
+
+  const qjNodes = [];
+  if (includeQuickJumps) {
+    if (lastSec > 0) {
+      qjNodes.push({
+        id: 'last',
+        kind: 'last',
+        label: isLiveFallback
+          ? msgFn('popupResumeNowLabel', 'Current')
+          : msgFn('popupResumeLastLabel', 'Last'),
+        timeSec: lastSec,
+        primary: true,
+        isCheckpoint: false,
+        allowResetToZero: false,
+      });
+    }
+    if (activeSec > 0 && Math.abs(activeSec - lastSec) >= 3) {
+      qjNodes.push({
+        id: 'active',
+        kind: 'active',
+        label: msgFn('popupResumeActiveLabel', 'Last Active'),
+        timeSec: activeSec,
+        primary: false,
+        isCheckpoint: false,
+        allowResetToZero: false,
+      });
+    }
+    if (furthestSec > 0 && Math.abs(furthestSec - lastSec) >= 3) {
+      qjNodes.push({
+        id: 'furthest',
+        kind: 'furthest',
+        label: msgFn('popupResumeFurthestLabel', 'Furthest'),
+        timeSec: furthestSec,
+        primary: false,
+        isCheckpoint: false,
+        allowResetToZero: false,
+      });
+    }
+    if (qjNodes.some((n) => n.timeSec >= 5)) {
+      qjNodes.unshift({
+        id: 'start',
+        kind: 'start',
+        label: msgFn('popupResumeStartLabel', 'Start'),
+        timeSec: 0,
+        primary: false,
+        isCheckpoint: false,
+        allowResetToZero: true,
+      });
+    }
+  }
+
+  const cpNodes = [];
+  if (includeCheckpoints) {
+    const cpLabel = msgFn('popupResumeCheckpointNodeLabel', 'Checkpoint');
+    for (const sec of uniqueCpSecs) {
+      cpNodes.push({
+        id: `cp_${sec}`,
+        kind: 'checkpoint',
+        label: cpLabel,
+        timeSec: sec,
+        primary: false,
+        isCheckpoint: true,
+        allowResetToZero: sec === 0,
+      });
+    }
+  }
+
+  const combined = [...qjNodes, ...cpNodes];
+  if (combined.length === 0) {
+    return {
+      totalDurationSec: Math.max(
+        Math.floor(Number(rec.durationSec) || 0),
+        Math.floor(Number(durationSec) || 0)
+      ),
+      currentPct: 0,
+      watchedPct: 0,
+      hasQuickJumps: false,
+      hasCheckpoints: false,
+      nodes: [],
+    };
+  }
+
+  const maxNodeSec = combined.reduce((m, n) => Math.max(m, n.timeSec), 0);
+  const totalDurationSec = Math.max(
+    Math.floor(Number(rec.durationSec) || 0),
+    Math.floor(Number(durationSec) || 0),
+    maxNodeSec
+  );
+
+  const toPct = (sec) =>
+    totalDurationSec > 0
+      ? Math.max(0, Math.min(100, Math.round((sec / totalDurationSec) * 100)))
+      : 0;
+
+  combined.sort((a, b) => {
+    if (a.timeSec !== b.timeSec) return a.timeSec - b.timeSec;
+    return (TIMELINE_KIND_ORDER[a.kind] ?? 9) - (TIMELINE_KIND_ORDER[b.kind] ?? 9);
+  });
+
+  const nodes = combined.map((n) => ({
+    ...n,
+    pct: toPct(n.timeSec),
+  }));
+
+  return {
+    totalDurationSec,
+    currentPct: toPct(lastSec),
+    watchedPct: toPct(Math.max(furthestSec, lastSec)),
+    hasQuickJumps: includeQuickJumps && qjNodes.length > 0,
+    hasCheckpoints: includeCheckpoints && cpNodes.length > 0,
+    nodes,
+  };
+}
+
+/**
+ * Render a shared linear timeline track + vertical node tree into caller containers.
+ * Used identically by Popup and Mobile/Floating Drawer with theme prefix parameterization.
+ *
+ * @param {Document} doc
+ * @param {object} opts
+ */
+export function populateResumeTimelineDom(
+  doc,
+  { trackEl, treeEl, spanEl, model, prefix = 'resume-tl', onSeek } = {}
+) {
+  if (!doc || !model) return;
+  const make = (tag, className, text) => {
+    const el = doc.createElement(tag);
+    if (className) el.className = className;
+    if (typeof text === 'string') el.textContent = text;
+    return el;
+  };
+
+  if (spanEl) {
+    spanEl.textContent =
+      model.totalDurationSec > 0 ? `0:00 — ${formatTimestamp(model.totalDurationSec)}` : '';
+  }
+
+  if (trackEl) {
+    trackEl.replaceChildren();
+    const rail = make('div', `${prefix}-rail`);
+    const watchedFill = make('div', `${prefix}-fill-furthest`);
+    watchedFill.style.width = `${model.watchedPct}%`;
+    const currentFill = make('div', `${prefix}-fill-current`);
+    currentFill.style.width = `${model.currentPct}%`;
+    rail.appendChild(watchedFill);
+    rail.appendChild(currentFill);
+
+    for (const node of model.nodes) {
+      const pin = make('button', `${prefix}-pin ${prefix}-kind-${node.kind}`);
+      pin.type = 'button';
+      pin.style.left = `${node.pct}%`;
+      pin.title = `${node.label} · ${formatTimestamp(node.timeSec)}`;
+      pin.setAttribute('aria-label', `${node.label} ${formatTimestamp(node.timeSec)}`);
+      pin.dataset.tlKind = node.kind;
+      pin.dataset.timeSec = String(node.timeSec);
+      pin.addEventListener('click', () => {
+        if (typeof onSeek === 'function') onSeek(node);
+      });
+      rail.appendChild(pin);
+    }
+    trackEl.appendChild(rail);
+  }
+
+  if (treeEl) {
+    treeEl.replaceChildren();
+    for (const node of model.nodes) {
+      const row = make('div', `${prefix}-row ${prefix}-kind-${node.kind}`);
+      row.appendChild(make('span', `${prefix}-dot`));
+
+      const btn = make(
+        'button',
+        node.primary ? `${prefix}-node ${prefix}-node-primary` : `${prefix}-node`
+      );
+      btn.type = 'button';
+      btn.dataset.tlKind = node.kind;
+      btn.dataset.timeSec = String(node.timeSec);
+      btn.appendChild(make('span', `${prefix}-time`, formatTimestamp(node.timeSec)));
+      btn.appendChild(make('span', `${prefix}-label`, node.label));
+      if (model.totalDurationSec > 0) {
+        btn.appendChild(make('span', `${prefix}-pct`, `${node.pct}%`));
+      }
+      btn.addEventListener('click', () => {
+        if (typeof onSeek === 'function') onSeek(node);
+      });
+      row.appendChild(btn);
+      treeEl.appendChild(row);
+    }
+  }
 }
 
 /**
@@ -322,6 +582,7 @@ export function resolveResumeTarget({
     source: 'none',
     mergedRecord: mergedRec,
     alternatives: {
+      lastSec: null,
       furthestSec: null,
       lastInteractionSec: null,
       accountSec: null,
@@ -337,15 +598,16 @@ export function resolveResumeTarget({
       ? Number(accountStartSec)
       : 0;
   const localSec = merged ? merged.lastTimeSec : 0;
+  const storedFurthestSec = merged ? Math.max(merged.furthestTimeSec || 0, localSec) : 0;
 
   let rawTargetSec = 0;
   let source = 'none';
 
-  if (localSec >= 5 && acct > localSec + 15) {
+  if (storedFurthestSec >= 5 && acct > storedFurthestSec + 15) {
     rawTargetSec = acct;
     source = 'youtube-account';
-  } else if (localSec >= 5) {
-    rawTargetSec = localSec;
+  } else if (storedFurthestSec >= 5) {
+    rawTargetSec = storedFurthestSec;
     if (normLocal && (!normSync || normLocal.updatedAt >= normSync.updatedAt)) {
       source = 'local';
     } else {
@@ -365,17 +627,14 @@ export function resolveResumeTarget({
   const targetSec = Math.max(0, Math.floor(rawTargetSec - safeRewind));
   const shouldResume = rawTargetSec >= 5 && targetSec >= 0;
 
-  const furthestSec =
-    merged && merged.furthestTimeSec - rawTargetSec >= 30
-      ? Math.floor(merged.furthestTimeSec)
-      : null;
+  const bestFurthestSec = Math.max(storedFurthestSec, acct);
+
+  const lastSec = localSec >= 5 ? Math.floor(localSec) : null;
+
+  const furthestSec = bestFurthestSec >= 5 ? Math.floor(bestFurthestSec) : null;
 
   const lastInteractionSec =
-    merged &&
-    merged.lastInteractionTimeSec >= 5 &&
-    rawTargetSec - merged.lastInteractionTimeSec >= 1800
-      ? Math.floor(merged.lastInteractionTimeSec)
-      : null;
+    merged && merged.lastInteractionTimeSec >= 5 ? Math.floor(merged.lastInteractionTimeSec) : null;
 
   const accountSec = acct >= 5 && Math.abs(acct - rawTargetSec) >= 15 ? Math.floor(acct) : null;
 
@@ -386,6 +645,7 @@ export function resolveResumeTarget({
     source,
     mergedRecord: merged,
     alternatives: {
+      lastSec,
       furthestSec,
       lastInteractionSec,
       accountSec,
@@ -394,24 +654,46 @@ export function resolveResumeTarget({
 }
 
 /**
- * Keep only the most recently updated records up to maxEntries.
+ * Keep only the most recently updated records.
+ *
+ * With only `maxEntries`, a single combined cap applies (used for sync).
+ * When `maxBookmarked` is provided, videos that have bookmarks live in their
+ * own pool with a separate cap, so heavy watch history never evicts bookmarks.
  * @param {Object} mapObj
- * @param {number} [maxEntries]
+ * @param {number} [maxEntries] cap for plain history (or combined cap)
+ * @param {number} [maxBookmarked] separate cap for videos with bookmarks
  * @returns {Object}
  */
-export function pruneRecordsMap(mapObj, maxEntries = MAX_LOCAL_VIDEOS) {
+export function pruneRecordsMap(mapObj, maxEntries = MAX_LOCAL_VIDEOS, maxBookmarked) {
   if (!mapObj || typeof mapObj !== 'object') return {};
   const entries = Object.entries(mapObj)
     .map(([id, rec]) => [id, normalizeVideoRecord(rec, id)])
     .filter(([, rec]) => Boolean(rec));
 
   entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
-  const kept = entries.slice(0, Math.max(0, maxEntries));
+
+  let kept;
+  if (maxBookmarked === undefined) {
+    kept = entries.slice(0, Math.max(0, maxEntries));
+  } else {
+    const bookmarked = entries.filter(([, rec]) => rec.bookmarks.length > 0);
+    const plain = entries.filter(([, rec]) => rec.bookmarks.length === 0);
+    kept = [
+      ...bookmarked.slice(0, Math.max(0, maxBookmarked)),
+      ...plain.slice(0, Math.max(0, maxEntries)),
+    ];
+  }
+
   const out = {};
   for (const [id, rec] of kept) {
     out[id] = rec;
   }
   return out;
+}
+
+function sanitizeLimit(val, allowed, fallback) {
+  const n = Number(val);
+  return allowed.includes(n) ? n : fallback;
 }
 
 /**
@@ -487,7 +769,20 @@ async function persistMaps(
   { forceSyncFlush = false, syncEnabled = true, excludeVideoId = null } = {}
 ) {
   const { local, sync } = getStorageRoots();
-  const prunedLocal = pruneRecordsMap(localMap, MAX_LOCAL_VIDEOS);
+  let historyLimit = MAX_LOCAL_VIDEOS;
+  let bookmarkedLimit = MAX_BOOKMARKED_VIDEOS;
+  try {
+    const settings = await PlaybackResumeStore.getSettings();
+    historyLimit = sanitizeLimit(settings.historyLimit, RESUME_HISTORY_LIMIT_OPTIONS, historyLimit);
+    bookmarkedLimit = sanitizeLimit(
+      settings.bookmarkedLimit,
+      RESUME_BOOKMARKED_LIMIT_OPTIONS,
+      bookmarkedLimit
+    );
+  } catch {
+    // Fall back to defaults
+  }
+  const prunedLocal = pruneRecordsMap(localMap, historyLimit, bookmarkedLimit);
 
   if (local) {
     await local.set({ [RESUME_STORAGE_KEY]: prunedLocal });
@@ -555,6 +850,16 @@ export const PlaybackResumeStore = {
     next.minDurationSec = toFiniteNonNegative(
       next.minDurationSec,
       DEFAULT_RESUME_SETTINGS.minDurationSec
+    );
+    next.historyLimit = sanitizeLimit(
+      next.historyLimit,
+      RESUME_HISTORY_LIMIT_OPTIONS,
+      DEFAULT_RESUME_SETTINGS.historyLimit
+    );
+    next.bookmarkedLimit = sanitizeLimit(
+      next.bookmarkedLimit,
+      RESUME_BOOKMARKED_LIMIT_OPTIONS,
+      DEFAULT_RESUME_SETTINGS.bookmarkedLimit
     );
 
     const { local } = getStorageRoots();
@@ -910,6 +1215,20 @@ export const PlaybackResumeStore = {
     return records.slice(0, Math.max(0, limit));
   },
 
+  /**
+   * List every video that has at least one bookmark (no limit), sorted by the
+   * most recently created bookmark first. Used by the Options "Bookmarked" tab.
+   * @returns {Promise<Object[]>}
+   */
+  async listBookmarkedVideos() {
+    const all = await this.listRecentVideos(Number.MAX_SAFE_INTEGER);
+    const latestBm = (rec) =>
+      rec.bookmarks.reduce((max, bm) => Math.max(max, bm.createdAt || 0), 0) || rec.updatedAt;
+    return all
+      .filter((rec) => Array.isArray(rec.bookmarks) && rec.bookmarks.length > 0)
+      .sort((a, b) => latestBm(b) - latestBm(a));
+  },
+
   async clearVideoRecord(videoId) {
     if (!videoId) return;
     return enqueueWrite(async () => {
@@ -921,6 +1240,72 @@ export const PlaybackResumeStore = {
         syncEnabled: true,
         excludeVideoId: videoId,
       });
+    });
+  },
+
+  /**
+   * Clear plain watch history only. Videos that have bookmarks are kept intact.
+   * @returns {Promise<number>} number of removed videos
+   */
+  async clearHistoryRecords() {
+    return enqueueWrite(async () => {
+      const [{ localMap, syncMap }, settings] = await Promise.all([readMaps(), this.getSettings()]);
+      const allIds = new Set([...Object.keys(localMap), ...Object.keys(syncMap)]);
+      const keptLocal = {};
+      const keptSync = {};
+      let removed = 0;
+      for (const id of allIds) {
+        const merged = mergeRecords(
+          normalizeVideoRecord(localMap[id], id),
+          normalizeVideoRecord(syncMap[id], id)
+        );
+        if (merged && merged.bookmarks.length > 0) {
+          keptLocal[id] = merged;
+          if (syncMap[id]) keptSync[id] = syncMap[id];
+        } else if (merged) {
+          removed++;
+        }
+      }
+      const { local, sync } = getStorageRoots();
+      if (Object.keys(keptLocal).length === 0) {
+        if (local) await local.remove([RESUME_STORAGE_KEY]).catch(() => {});
+        if (sync) await sync.remove([RESUME_SYNC_KEY]).catch(() => {});
+        lastSyncFlushAt = 0;
+      } else if (settings.syncEnabled === false) {
+        if (sync) await sync.remove([RESUME_SYNC_KEY]).catch(() => {});
+        await persistMaps(keptLocal, {}, { forceSyncFlush: false, syncEnabled: false });
+      } else {
+        await persistMaps(keptLocal, keptSync, { forceSyncFlush: true, syncEnabled: true });
+      }
+      Logger.info('ResumeStore', 'Cleared watch history (bookmarks kept)', { removed });
+      return removed;
+    });
+  },
+
+  /**
+   * Remove every bookmark. Playback positions stay in watch history.
+   * @returns {Promise<number>} number of removed bookmarks
+   */
+  async clearAllBookmarks() {
+    return enqueueWrite(async () => {
+      const { localMap, syncMap } = await readMaps();
+      let removed = 0;
+      const nextLocal = {};
+      for (const [id, raw] of Object.entries(localMap)) {
+        const rec = normalizeVideoRecord(raw, id);
+        if (!rec) continue;
+        if (rec.bookmarks.length > 0) {
+          removed += rec.bookmarks.length;
+          nextLocal[id] = { ...rec, bookmarks: [] };
+        } else {
+          nextLocal[id] = rec;
+        }
+      }
+      if (removed > 0) {
+        await persistMaps(nextLocal, syncMap, { forceSyncFlush: false, syncEnabled: false });
+      }
+      Logger.info('ResumeStore', 'Cleared all bookmarks', { removed });
+      return removed;
     });
   },
 
@@ -936,6 +1321,8 @@ export const PlaybackResumeStore = {
 
   resolveResumeTarget,
   buildQuickJumpPills,
+  buildResumeTimelineModel,
+  populateResumeTimelineDom,
   formatTimestamp,
   formatCountdown,
   SLEEP_TIMER_PRESETS,

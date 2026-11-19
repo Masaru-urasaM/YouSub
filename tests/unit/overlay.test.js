@@ -162,6 +162,19 @@ describe('Overlay Module', () => {
       expect(translated.textContent).toBe('<b>bold</b>');
       expect(translated.querySelector('b')).toBeNull();
     });
+
+    test('flattens ragged mid-sentence newlines while keeping speaker dialogue breaks', () => {
+      Overlay.renderSubtitles('First part\nof the sentence\nright here', 'Raw\ncue', true);
+      expect(document.getElementById('yousub-text-translated').textContent).toBe(
+        'First part of the sentence right here'
+      );
+      expect(document.getElementById('yousub-text-original').textContent).toBe('Raw cue');
+
+      Overlay.renderSubtitles('- Line A\n- Line B', '', false);
+      expect(document.getElementById('yousub-text-translated').textContent).toBe(
+        '- Line A\n- Line B'
+      );
+    });
   });
 
   describe('setText', () => {
@@ -251,6 +264,20 @@ describe('Overlay Module', () => {
       link.dispatchEvent(new window.Event('click', { bubbles: true }));
       expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'YOUSUB_OPEN_SETTINGS' });
     });
+
+    test('adds yousub-status-dismissible class and close button when dismissible=true', () => {
+      Overlay.showStatus('Resumed at 0:33', 'info', 6500, {
+        id: 'playback-resume',
+        dismissible: true,
+        actions: [{ label: '0:00', onClick: jest.fn() }],
+      });
+      const msg = document
+        .getElementById('yousub-status-container')
+        .querySelector('[data-status-id="playback-resume"]');
+      expect(msg).not.toBeNull();
+      expect(msg.classList.contains('yousub-status-dismissible')).toBe(true);
+      expect(msg.querySelector('.yousub-status-close')).not.toBeNull();
+    });
   });
 
   describe('applyStyles', () => {
@@ -298,17 +325,16 @@ describe('Overlay Module', () => {
   });
 
   describe('resize/move handles (Phase 62)', () => {
-    test('creates six handle elements', () => {
+    test('creates eight handle elements including w and e horizontal edge handles', () => {
       Overlay.show();
       const handles = document.getElementById('yousub-overlay').querySelectorAll('.yousub-handle');
-      expect(handles.length).toBe(6);
-      // Specific handle types exist.
-      ['nw', 'ne', 'sw', 'se', 'move', 'reset'].forEach((type) => {
+      expect(handles.length).toBe(8);
+      ['nw', 'ne', 'sw', 'se', 'w', 'e', 'move', 'reset'].forEach((type) => {
         expect(document.querySelector('.yousub-handle-' + type)).not.toBeNull();
       });
     });
 
-    test('loadLayout migrates a legacy stored custom-mode layout to bottom-anchored fit-content', async () => {
+    test('loadLayout migrates legacy custom-mode layouts to bottom-anchored left + fixed width', async () => {
       chrome.storage.local.store = {
         yousub_overlay_layout: {
           regular: { customMode: true, leftPct: 10, topPct: 20, widthPct: 30, minHeightPx: null },
@@ -318,11 +344,26 @@ describe('Overlay Module', () => {
       await flushMicrotasks();
       const container = document.getElementById('yousub-overlay');
       expect(container.classList.contains('yousub-custom-position')).toBe(true);
-      expect(container.style.left).toBe('25%'); // centerX = 10 + 30/2
+      expect(container.style.left).toBe('10%');
       expect(container.style.top).toBe('auto');
-      expect(container.style.width).toBe(''); // auto-fit width via CSS fit-content
-      expect(container.style.maxWidth).toBe('30%');
+      expect(container.style.width).toBe('30%');
+      expect(container.style.maxWidth).toBe('100%');
       expect(container.style.getPropertyValue('--yousub-custom-bottom')).toBe('68%');
+
+      // Also migrates legacy centerXPct/maxWidthPct format
+      Overlay.destroy();
+      createPlayer();
+      chrome.storage.local.store = {
+        yousub_overlay_layout: {
+          regular: { customMode: true, centerXPct: 50, bottomPct: 12, maxWidthPct: 60 },
+        },
+      };
+      Overlay.show();
+      await flushMicrotasks();
+      const migrated = document.getElementById('yousub-overlay');
+      expect(migrated.style.left).toBe('20%');
+      expect(migrated.style.width).toBe('60%');
+      expect(migrated.style.getPropertyValue('--yousub-custom-bottom')).toBe('12%');
     });
 
     test('loadLayout with no stored layout leaves the overlay in default position', async () => {
@@ -431,7 +472,7 @@ describe('Overlay Module', () => {
       el.dispatchEvent(evt);
     }
 
-    test('move handle drags overlay, anchors bottom edge, clamps bounds, and preserves auto-fit maxWidth', async () => {
+    test('move handle drags overlay, anchors bottom edge, clamps bounds, and locks fixed horizontal widthPct', async () => {
       const player = document.getElementById('movie_player');
       setupPlayerMetrics(player, { left: 0, top: 0, width: 1000, height: 500 });
       Overlay.show();
@@ -442,17 +483,15 @@ describe('Overlay Module', () => {
       const moveHandle = container.querySelector('.yousub-handle-move');
       attachPointerCaptureStubs(moveHandle);
 
-      // Start drag at (250, 320), move way beyond right/bottom edge to test clamping
+      // Start drag at (250, 320): initializes custom mode at default wide widthPct (86%)
       firePointer(moveHandle, 'pointerdown', { clientX: 250, clientY: 320, pointerId: 7 });
       expect(container.classList.contains('yousub-dragging')).toBe(true);
       expect(container.classList.contains('yousub-custom-position')).toBe(true);
-      // Moving short cue preserves 80% max-width ceiling instead of locking to current cue width
-      expect(container.style.width).toBe('');
-      expect(container.style.maxWidth).toBe('80%');
+      expect(container.style.width).toBe('86%');
 
       firePointer(moveHandle, 'pointermove', { clientX: 1500, clientY: 900, pointerId: 7 });
-      // Clamped max left = 1000 - 400 = 600 -> centerX = 800 (80%), bottom = 0%
-      expect(container.style.left).toBe('80%');
+      // Clamped max left = 1000 - 860 = 140 -> leftPct = 14%, bottom = 0%
+      expect(container.style.left).toBe('14%');
       expect(container.style.top).toBe('auto');
       expect(container.style.getPropertyValue('--yousub-custom-bottom')).toBe('0%');
 
@@ -461,13 +500,13 @@ describe('Overlay Module', () => {
       await flushMicrotasks();
       expect(chrome.storage.local.store.yousub_overlay_layout.regular).toMatchObject({
         customMode: true,
-        centerXPct: 80,
+        leftPct: 14,
+        widthPct: 86,
         bottomPct: 0,
-        maxWidthPct: 80,
       });
     });
 
-    test('nw and se resize handles adjust maxWidth ceiling + bottom anchor and toggle resizing preview', async () => {
+    test('w/e edge handles and nw/se corners adjust leftPct + widthPct while anchoring bottom edge upward', async () => {
       const player = document.getElementById('movie_player');
       setupPlayerMetrics(player, { left: 0, top: 0, width: 1000, height: 500 });
       Overlay.show();
@@ -476,27 +515,36 @@ describe('Overlay Module', () => {
       const container = document.getElementById('yousub-overlay');
       setupContainerMetrics(container, { left: 200, top: 200, width: 300, height: 80 });
 
-      // NW handle shrink past minimum (200x40)
-      const nw = container.querySelector('.yousub-handle-nw');
-      attachPointerCaptureStubs(nw);
-      firePointer(nw, 'pointerdown', { clientX: 200, clientY: 200, pointerId: 1 });
+      // West edge (w) shrink past minimum (200px) keeps rightEdge=500 & bottomPct unchanged
+      const wHandle = container.querySelector('.yousub-handle-w');
+      attachPointerCaptureStubs(wHandle);
+      firePointer(wHandle, 'pointerdown', { clientX: 200, clientY: 240, pointerId: 1 });
       expect(container.classList.contains('yousub-resizing')).toBe(true);
-      firePointer(nw, 'pointermove', { clientX: 450, clientY: 270, pointerId: 1 });
-      expect(container.style.maxWidth).toBe('20%'); // min 200 / 1000 = 20%
-      expect(container.style.minHeight).toBe('40px'); // min height 40px
-      expect(container.style.left).toBe('40%'); // box [300..500] -> center = 400 (40%)
-      expect(container.style.getPropertyValue('--yousub-custom-bottom')).toBe('44%'); // (500 - 280) / 500 = 44%
-      firePointer(nw, 'pointerup', { clientX: 450, clientY: 270, pointerId: 1 });
+      firePointer(wHandle, 'pointermove', { clientX: 450, clientY: 290, pointerId: 1 });
+      expect(container.style.width).toBe('20%'); // min 200 / 1000 = 20%
+      expect(container.style.left).toBe('30%'); // rightEdge (500) - 200 = 300 (30%)
+      expect(container.style.getPropertyValue('--yousub-custom-bottom')).toBe('44%'); // unchanged by w edge!
+      firePointer(wHandle, 'pointerup', { clientX: 450, clientY: 290, pointerId: 1 });
       expect(container.classList.contains('yousub-resizing')).toBe(false);
 
-      // SE handle expand
+      // East edge (e) expands width rightward while anchoring left edge
+      setupContainerMetrics(container, { left: 200, top: 200, width: 300, height: 80 });
+      const eHandle = container.querySelector('.yousub-handle-e');
+      attachPointerCaptureStubs(eHandle);
+      firePointer(eHandle, 'pointerdown', { clientX: 500, clientY: 240, pointerId: 4 });
+      firePointer(eHandle, 'pointermove', { clientX: 700, clientY: 240, pointerId: 4 });
+      expect(container.style.left).toBe('20%');
+      expect(container.style.width).toBe('50%'); // 500 / 1000
+      firePointer(eHandle, 'pointerup', { clientX: 700, clientY: 240, pointerId: 4 });
+
+      // SE corner adjusts width and bottomPct
       setupContainerMetrics(container, { left: 200, top: 200, width: 300, height: 80 });
       const se = container.querySelector('.yousub-handle-se');
       attachPointerCaptureStubs(se);
       firePointer(se, 'pointerdown', { clientX: 500, clientY: 280, pointerId: 2 });
       firePointer(se, 'pointermove', { clientX: 700, clientY: 380, pointerId: 2 });
-      expect(container.style.maxWidth).toBe('50%'); // 500 / 1000 = 50%
-      expect(container.style.minHeight).toBe('180px');
+      expect(container.style.width).toBe('50%'); // 500 / 1000 = 50%
+      expect(container.style.minHeight).toBe(''); // height auto grows upward cleanly
       expect(container.style.getPropertyValue('--yousub-custom-bottom')).toBe('24%'); // (500 - 380) / 500
       firePointer(se, 'pointercancel', { clientX: 700, clientY: 380, pointerId: 2 });
       expect(container.classList.contains('yousub-dragging')).toBe(false);
@@ -508,10 +556,9 @@ describe('Overlay Module', () => {
         yousub_overlay_layout: {
           regular: {
             customMode: true,
-            centerXPct: 95,
+            leftPct: 80,
             bottomPct: 92,
-            maxWidthPct: 40,
-            minHeightPx: 60,
+            widthPct: 40,
           },
         },
       };
@@ -523,13 +570,14 @@ describe('Overlay Module', () => {
       setupContainerMetrics(container, { width: 400, height: 100 });
       await flushMicrotasks();
 
-      // reclampToPlayer ran on loadLayout + runs again when ResizeObserver fires
-      expect(container.style.left).toBe('80%'); // clamped so halfW (20%) keeps right <= 100%
+      // reclampToPlayer clamps leftPct so leftPct + widthPct (40%) <= 100% -> 60%
+      expect(container.style.left).toBe('60%');
+      expect(container.style.width).toBe('40%');
       expect(container.style.getPropertyValue('--yousub-custom-bottom')).toBe('80%'); // (500 - 100) / 500
       expect(container.style.getPropertyValue('--yousub-max-bottom')).toBe('400px');
 
       lastResizeObserver.cb();
-      expect(container.style.left).toBe('80%');
+      expect(container.style.left).toBe('60%');
 
       // Storage onChanged live style update
       const onChangedFn = chrome.storage.onChanged._listeners.at(-1);
@@ -762,15 +810,14 @@ describe('Overlay Module', () => {
       expect(container.style.getPropertyValue('--yousub-bar-clearance')).toBe('86px');
     });
 
-    test('clamps edge horizontal center dynamically as cues expand and shrink around centerXPct', async () => {
+    test('keeps fixed widthPct and clamps leftPct inside player bounds when cues grow or shrink', async () => {
       chrome.storage.local.store = {
         yousub_overlay_layout: {
           regular: {
             customMode: true,
-            centerXPct: 12,
+            leftPct: 10,
             bottomPct: 10,
-            maxWidthPct: 60,
-            minHeightPx: null,
+            widthPct: 60,
           },
         },
       };
@@ -779,23 +826,25 @@ describe('Overlay Module', () => {
 
       Overlay.show();
       const container = document.getElementById('yousub-overlay');
-      setupContainerMetrics(container, { width: 100, height: 40 });
+      setupContainerMetrics(container, { width: 600, height: 40 });
       await flushMicrotasks();
 
-      // Short cue (halfW = 50px <= 120px) stays at user's preferred 12%
-      expect(container.style.left).toBe('12%');
+      expect(container.style.left).toBe('10%');
+      expect(container.style.width).toBe('60%');
       expect(container.style.getPropertyValue('--yousub-max-bottom')).toBe('460px');
 
-      // Long cue widens box to 500px (halfW = 250px > 120px) -> clamped to 25% so left >= 0
-      setupContainerMetrics(container, { width: 500, height: 110 });
+      // Multi-line cue expands height upward from bottom anchor -> max-bottom updates cleanly while left & width stay locked
+      setupContainerMetrics(container, { width: 600, height: 110 });
       Overlay.renderSubtitles('Longer translated line', 'Original', true);
-      expect(container.style.left).toBe('25%');
+      expect(container.style.left).toBe('10%');
+      expect(container.style.width).toBe('60%');
       expect(container.style.getPropertyValue('--yousub-max-bottom')).toBe('390px');
 
-      // Subsequent short cue returns smoothly to user's preferred 12%
-      setupContainerMetrics(container, { width: 80, height: 40 });
+      // Subsequent short cue keeps exact widthPct & leftPct
+      setupContainerMetrics(container, { width: 600, height: 40 });
       Overlay.renderSubtitles('OK', '', false);
-      expect(container.style.left).toBe('12%');
+      expect(container.style.left).toBe('10%');
+      expect(container.style.width).toBe('60%');
     });
 
     test('finds m.youtube.com #player-container-id and measures visible .player-controls-bottom clearance (Phase 81)', async () => {

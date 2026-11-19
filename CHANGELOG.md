@@ -6,6 +6,37 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.2.7] — 2026-11-19
+
+**Release Summary**: Categorized Features & Controls tab with live toggles & visual previews, dedicated Bookmarked Videos tab & split history/bookmark retention, `'auto'` AI-detected default Style preset, unified Linear Playback Timeline with rolling 10-minute checkpoints, `Furthest` auto-resume with full clickable quick-jump buttons & toast padding/interaction hygiene fixes, horizontal bottom-anchored subtitle overlay with `w`/`e` edge resize handles, 24-hour persistent quota model rotation with active rotated model readout, and 10 backup API keys (**802/802** tests across **54** suites, `87.75%` stmts / `72.77%` branches / `84.64%` funcs / `90.4%` lines, ESLint `0`, Prettier clean, Chrome & Firefox `v0.2.7` ZIPs `[VERIFY OK]`).
+
+### Post-M9 — UX Reorganization, Quota Resilience, Horizontal Overlay & Playback Resume Polish (2026-11-19)
+
+**Added**
+
+- `src/shared/feature-toggles.js`, `src/options/tab-features.js`, `assets/previews/*.png`, `manifest.json`: Added categorized feature toggles (`FEATURE_TOGGLES_KEY`, `yousub_feature_toggles`, 13 toggles with `300x110` visual previews in Options → Features) wired live via `storage.onChanged` across Popup (`popup.js`, `popup-resume-view.js`), Mobile Drawer (`mobile-drawer.js`), Overlay (`overlay.js`), and `main.js` without requiring page reloads. Registered `feature-toggles.js` in `web_accessible_resources` (23 entries).
+- `src/options/tab-bookmarks.js` & `src/options/options.html`: Added 6th ARIA-compliant Options tab (`Bookmarked`) showing all bookmarked videos with search by title/channel/ID/label, inline bookmark editing/deletion, `&t=...s` launch links, and Clear All support (`options-modal.js`).
+- `src/shared/model-rotation-state.js` & `src/options/translation-row.js`: Added persistent 24-hour quota model rotation tracking (`MODEL_ROTATION_STATE_KEY`, `QUOTA_ROTATION_LOCK_MS = 86400000`) plus read-only `.active-model-box` right below the `Model` selector in API key cards when `Try different models on failure` is enabled.
+- `scripts/publish.js`: Added `cancelPending` (`--cancel-pending` / `CWS_CANCEL_PENDING=true`) pre-check in `publishChrome()` to cancel an active `PENDING_REVIEW` submission cleanly before uploading a newer ZIP.
+
+**Changed**
+
+- `src/shared/constants.js`, `src/options/tab-translation.js`, `src/background/api-manager.js`, `src/background/translator-failover.js`, `src/background/translator.js`: Raised `MAX_BACKUP_KEYS` from `3` to `10` (`MAX_API_KEYS = 11`: 1 Primary + 10 Backups), kept transient RPM/TPM 429 cooldowns in RAM while persisting daily/credit quota exhaustion in 24h locks that stick to the fallback model and auto-reset after `24h`, on primary model change, or via `Reset Stats` (`MAX_LINES_PER_BATCH` untouched per Rule 12).
+- `src/shared/video-context.js`, `src/background/service-worker.js`, `src/background/translator-prompts.js`, `src/popup/popup.html`, `src/popup/popup.js`, `src/options/options.html`, `src/options/tab-translation.js`: Changed default style preset from `'natural'` to `'auto'` (`Auto (AI Detects)`), automatically inferring genre/tone/register from video/channel metadata and opening cues inside the existing `generateContextSummary()` call.
+- `src/content/overlay.js` & `src/content/overlay.css`: Switched default subtitle box sizing to horizontal `width: max-content; max-width: 90%;` with `normalizeSubtitleDisplayText()` flattening ragged mid-sentence newlines while keeping speaker dialogue breaks (`- ` / `— `), added horizontal edge resize handles (`w`, `e`) alongside corners/top/bottom, and persisted bottom-anchored fixed-width `{ customMode: true, leftPct, widthPct, bottomPct }` layouts so extra lines expand strictly upward.
+- `src/shared/playback-resume-store.js`, `src/content/playback-resume.js`, `src/popup/popup.css`, `src/popup/popup-resume-view.js`, `src/content/mobile-drawer.js`, `src/options/tab-resume.js`:
+  - Built unified Linear Playback Timeline (`buildResumeTimelineModel()`, `populateResumeTimelineDom()`) across widened `380px` Popup and Mobile Drawer.
+  - Changed rolling checkpoints from `1800s` (30m) to `600s` (10m) with `MAX_CHECKPOINTS = 18` and updated Options UI/preview/i18n.
+  - Separated `historyLimit` (`500` default) vs `bookmarkedLimit` (`1000` default) and split clear-history vs clear-bookmarks actions in Options → Playback.
+  - Updated `resolveResumeTarget()` to auto-resume to `Furthest` while always surfacing clickable `[0:00]`, `[Last]`, `[Last Active]` (hidden only if uninteracted `< 5s`), and `[Furthest]` buttons below the resume toast; guarded `F5`/`Ctrl+R`/tab-unload events (`markInteraction: false`) and synthetic `isAutoSeeking` `seeked`/`pause` events from overwriting `Last` / `Last Active`.
+- `_locales/en/messages.json` & `_locales/ja/messages.json`: Synced complete EN/JA strings for Features, Bookmarks, Auto Style, 10-Min Checkpoints, Active Model box, and History/Bookmark retention limits.
+
+**Fixed**
+
+- `src/content/overlay.js` & `src/content/overlay.css`: Added `.yousub-status-dismissible` (`padding-right: 28px`) and `.yousub-status-btn` `white-space: nowrap` so the `✕` close button never overlaps timestamps on narrow `Resumed at ...` toasts.
+
+**Tests**: Added `feature-toggles.test.js`, `model-rotation-state.test.js`, and `options-bookmarks.test.js`, updated `options-a11y.test.js` (6 tabs), and expanded `api-manager.test.js`, `mobile-drawer.test.js`, `options-resume.test.js`, `options-ui.test.js`, `overlay.test.js`, `playback-resume-store.test.js`, `playback-resume.test.js`, `popup-resume.test.js`, `popup-ui.test.js`, `publish.test.js`, `translator-translate.test.js`, and `video-context.test.js` (773 → **802 tests** across 51 → **54 suites**; ESLint `0`; Prettier clean).
+
 ## [0.2.6] — 2026-11-19
 
 **Release Summary**: Mobile In-Page Floating Pill & Glassmorphism Bottom Sheet Drawer, Smart Sleep Timer with 5s Fade-Out & `"Sleep stop"` Bookmark, Labeled Bookmark Notes + Per-Channel Speed Memory + A–B Repeat Loop, Opt-In Smart Auto-Enable, Style Presets + Custom Glossary + Video/Channel Context, 30-Second BYOK Onboarding Wizard + Token/30-Day Cache Savings Dashboard, and Store Listing Visual Media Kit (**773/773** tests across **51** suites, `87.29%` stmts / `89.85%` lines, ESLint `0`, Prettier clean, `addons-linter` 0 errors, Chrome & Firefox `v0.2.6` ZIPs `[VERIFY OK]`, Firefox AMO `v0.2.6` submitted `6731209`).

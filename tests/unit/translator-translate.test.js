@@ -449,4 +449,70 @@ describe('translate() characterization', () => {
     expect(capturedSystemPrompts[1]).toContain('stateful => có trạng thái');
     expect(capturedSystemPrompts[1]).toContain('Use neutral tone');
   });
+
+  test('prompts AI tone/register detection automatically in context summary when styleId defaults to auto', async () => {
+    seedKeys([{ provider: 'openai', apiKey: 'ctx-k2', model: 'gpt-4o-mini' }]);
+
+    const capturedSystemPrompts = [];
+    chat.mockImplementation(async (_provider, _model, _apiKey, userPrompt, chatOpts) => {
+      capturedSystemPrompts.push(String(chatOpts?.systemPrompt || ''));
+      if (!isBatchPrompt(userPrompt)) return summaryResponse;
+      return translateBatchResponse(userPrompt);
+    });
+
+    const segments = [seg('Welcome to Kubernetes deep dive.', 0)];
+    const result = await translate(segments, 'en', TGT, null, null, null, null, {
+      videoTitle: 'Kubernetes Architecture Explained',
+      channelName: 'Cloud Native Lab',
+    });
+
+    expect(result.success).toBe(true);
+    expect(capturedSystemPrompts[0]).toContain('tone/register');
+    expect(capturedSystemPrompts[0]).toContain('Kubernetes Architecture Explained');
+  });
+
+  test('persists 24h lock on daily quota 429, sticks to fallback model, and skips locked primary on next run', async () => {
+    chrome.storage.local.store = {
+      yousub_api_keys: [
+        { provider: 'google', apiKey: 'AIzaRotateDailyTest', model: 'gemini-2.5-flash' },
+      ],
+      yousub_failover_enabled: true,
+      yousub_model_rotation: true,
+      yousub_streaming_mode: false,
+    };
+
+    const modelsTried = [];
+    chat.mockImplementation(async (_provider, model, _apiKey, userPrompt) => {
+      if (!isBatchPrompt(userPrompt)) return summaryResponse;
+      modelsTried.push(model);
+      if (model === 'gemini-2.5-flash') {
+        return {
+          success: false,
+          statusCode: 429,
+          message: 'Quota exceeded for quota metric Requests per day (RPD)',
+        };
+      }
+      return translateBatchResponse(userPrompt);
+    });
+
+    const segs1 = [seg('First video line', 0)];
+    const res1 = await translate(segs1, 'en', TGT);
+    expect(res1.success).toBe(true);
+    expect(modelsTried[0]).toBe('gemini-2.5-flash');
+    expect(modelsTried.length).toBeGreaterThanOrEqual(2);
+    const activeFallback = modelsTried[1];
+
+    const storedState = chrome.storage.local.store.yousub_model_rotation_state;
+    expect(storedState).toBeDefined();
+    const stateEntry = Object.values(storedState)[0];
+    expect(stateEntry.primaryModel).toBe('gemini-2.5-flash');
+    expect(stateEntry.activeModel).toBe(activeFallback);
+    expect(stateEntry.exhaustedModels['gemini-2.5-flash'].expiresAt).toBeGreaterThan(Date.now());
+
+    // Second run on the same key must lead directly with the sticky fallback without hitting locked primary
+    modelsTried.length = 0;
+    const res2 = await translate([seg('Second video line', 0)], 'en', TGT);
+    expect(res2.success).toBe(true);
+    expect(modelsTried).toEqual([activeFallback]);
+  });
 });

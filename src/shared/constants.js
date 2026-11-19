@@ -2,7 +2,7 @@ import '../shared/libs/browser-polyfill.js';
 
 export const Constants = {
   APP_NAME: 'YouSub',
-  VERSION: '0.2.6',
+  VERSION: '0.2.7',
   IS_PRODUCTION: false, // Auto-switched to true during packaging
   BUILD_DATE: null, // Injected during packaging
   BUILD_HASH: null, // Injected during packaging (git short hash)
@@ -21,6 +21,11 @@ export const CUSTOM_PROMPT_KEY = 'yousub_custom_prompt';
 export const CUSTOM_GLOSSARY_KEY = 'yousub_custom_glossary';
 export const USAGE_STATS_KEY = 'yousub_usage_stats_v1';
 export const ONBOARDING_DISMISSED_KEY = 'yousub_onboarding_dismissed';
+export const FEATURE_TOGGLES_KEY = 'yousub_feature_toggles';
+export const MODEL_ROTATION_STATE_KEY = 'yousub_model_rotation_state';
+export const MAX_BACKUP_KEYS = 10;
+export const MAX_API_KEYS = 1 + MAX_BACKUP_KEYS;
+export const QUOTA_ROTATION_LOCK_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_RESUME_SETTINGS = Object.freeze({
   enabled: true,
   rewindSec: 3,
@@ -28,7 +33,12 @@ export const DEFAULT_RESUME_SETTINGS = Object.freeze({
   syncEnabled: true,
   preventCompletionReset: true,
   rememberPlaybackSpeed: true,
+  // Separate local quotas: plain watch history vs. videos that have bookmarks.
+  historyLimit: 500,
+  bookmarkedLimit: 1000,
 });
+export const RESUME_HISTORY_LIMIT_OPTIONS = Object.freeze([100, 250, 500, 1000]);
+export const RESUME_BOOKMARKED_LIMIT_OPTIONS = Object.freeze([250, 500, 1000, 2000]);
 
 // Message types for chrome.runtime.sendMessage between content ↔ background
 export const MSG = {

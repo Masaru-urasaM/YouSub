@@ -5,7 +5,6 @@
   "extDescription": {
     "message": "YouTube 用のリアルタイム字幕翻訳ツール"
   },
-
   "popupHealthChecking": {
     "message": "APIを確認中..."
   },
@@ -51,7 +50,6 @@
   "popupModalYes": {
     "message": "はい"
   },
-
   "popupTranslateTo": {
     "message": "$LANG$ に翻訳",
     "placeholders": {
@@ -109,7 +107,6 @@
   "popupStatsUnknownModel": {
     "message": "不明なモデル"
   },
-
   "optionsTitle": {
     "message": "YouSub 設定"
   },
@@ -314,7 +311,6 @@
   "optionsModalYesProceed": {
     "message": "はい、実行する"
   },
-
   "pipelineStageExtract": {
     "message": "1. 抽出"
   },
@@ -336,7 +332,6 @@
   "pipelineHorizonFuture": {
     "message": "次"
   },
-
   "popupResumeTitle": {
     "message": "再生位置の自動保存"
   },
@@ -389,10 +384,10 @@
     "message": "対象とする最小動画時間（秒）"
   },
   "optionsResumeClearHistory": {
-    "message": "再生履歴をすべて削除"
+    "message": "視聴履歴を削除"
   },
   "optionsResumeClearConfirmTitle": {
-    "message": "再生履歴の削除"
+    "message": "すべての再生データ・ブックマークを削除"
   },
   "optionsResumeClearConfirmMsg": {
     "message": "ローカルおよび同期ストレージに保存されたすべての再生位置・チェックポイント・ブックマークを削除しますか？"
@@ -486,6 +481,9 @@
   },
   "popupStyleAriaLabel": {
     "message": "翻訳スタイル"
+  },
+  "stylePresetAuto": {
+    "message": "自動 (AIが文脈判定)"
   },
   "stylePresetNatural": {
     "message": "自然・会話調"
@@ -591,5 +589,188 @@
   },
   "popupUsageSavingsSummary": {
     "message": "30日キャッシュ: {hits}回ヒット · 約{tokens}トークン節約"
+  },
+  "optionsTabFeatures": {
+    "message": "機能表示"
+  },
+  "optionsFeaturesTitle": {
+    "message": "機能スイッチとパネル表示"
+  },
+  "optionsFeaturesDesc": {
+    "message": "ポップアップ、モバイルドロワー、プレーヤー上に表示するツールを個別にオン・オフできます。右側のプレビューで対象パーツをすぐ確認できます。"
+  },
+  "optionsFeaturesShowAllBtn": {
+    "message": "すべて表示"
+  },
+  "optionsFeaturesEssentialsBtn": {
+    "message": "必須のみ"
+  },
+  "optionsFeatCatPopup": {
+    "message": "ポップアップ翻訳・診断ツール"
+  },
+  "optionsFeatStyleSelector": {
+    "message": "クイックスタイル切替"
+  },
+  "optionsFeatStyleSelectorDesc": {
+    "message": "ポップアップ内で翻訳スタイル（自動AI判定・自然・技術等）の選択欄を表示します。"
+  },
+  "optionsFeatClearCache": {
+    "message": "ページキャッシュ削除ボタン"
+  },
+  "optionsFeatClearCacheDesc": {
+    "message": "翻訳ボタンの下に動画ごとのキャッシュ削除ボタンを表示します。"
+  },
+  "optionsFeatDebugBtn": {
+    "message": "DEBUG ボタン"
+  },
+  "optionsFeatDebugBtnDesc": {
+    "message": "バッチ解析画面を開く DEBUG ボタンを表示します。"
+  },
+  "optionsFeatPipelineViz": {
+    "message": "リアルタイム処理フロー表示"
+  },
+  "optionsFeatPipelineVizDesc": {
+    "message": "5段階の Sparrow 翻訳パイプライン進捗図をポップアップ内に表示します。"
+  },
+  "optionsFeatExecStats": {
+    "message": "実行統計・30日節約表示"
+  },
+  "optionsFeatExecStatsDesc": {
+    "message": "前回の使用モデル・トークン数および30日キャッシュ節約サマリーを表示します。"
+  },
+  "optionsFeatCatPlayback": {
+    "message": "再生位置再開・リスニング補助"
+  },
+  "optionsFeatQuickJumps": {
+    "message": "クイックジャンプノード（Start / Active / Last / Furthest）"
+  },
+  "optionsFeatQuickJumpsDesc": {
+    "message": "タイムラインツリー上で前回の位置・アクティブ位置・最遠位置へワンタップで戻れます。"
+  },
+  "optionsFeatBookmarks": {
+    "message": "ブックマーク・メモ入力（+ Bookmark）"
+  },
+  "optionsFeatBookmarksDesc": {
+    "message": "ブックマーク追加ボタン、メモ入力欄、編集可能なチップ一覧を表示します。"
+  },
+  "optionsFeatCheckpoints": {
+    "message": "10分ごとの自動チェックポイント"
+  },
+  "optionsFeatCheckpointsDesc": {
+    "message": "長尺動画やオーディオブックの10分ごとの記録点をタイムライン上に表示します。"
+  },
+  "optionsFeatAbLoop": {
+    "message": "A–B 区間リピート（Set A / Set B）"
+  },
+  "optionsFeatAbLoopDesc": {
+    "message": "語学学習やリスニング練習向けに A 地点〜B 地点を繰り返し再生します。不要な場合はオフにしてパネルをすっきりさせられます。"
+  },
+  "optionsFeatSleepTimer": {
+    "message": "スマートスリープタイマー（15分〜60分）"
+  },
+  "optionsFeatSleepTimerDesc": {
+    "message": "5秒フェードアウト・自動一時停止・Sleep stop ブックマーク機能付きのタイマーを表示します。"
+  },
+  "optionsFeatRecentHistory": {
+    "message": "最近のオーディオ / 動画履歴"
+  },
+  "optionsFeatRecentHistoryDesc": {
+    "message": "最近再生した長尺動画と進捗バーの一覧を表示します。"
+  },
+  "optionsFeatCatPlayer": {
+    "message": "動画プレーヤー・フローティング操作"
+  },
+  "optionsTransCatLangStyle": {
+    "message": "翻訳先言語・スタイル・用語集"
+  },
+  "optionsTransCatMode": {
+    "message": "自動開始・パイプライン設定"
+  },
+  "optionsTransCatKeys": {
+    "message": "APIキー・利用統計・キャッシュ管理"
+  },
+  "optionsResumeCatCore": {
+    "message": "基本の自動再開・クロスデバイス同期"
+  },
+  "optionsResumeCatProtection": {
+    "message": "オーディオブック保護・再生速度記憶"
+  },
+  "popupResumeTimelineLabel": {
+    "message": "再生タイムライン"
+  },
+  "popupResumeStartLabel": {
+    "message": "開始"
+  },
+  "popupResumeNowLabel": {
+    "message": "現在位置"
+  },
+  "popupResumeCheckpointNodeLabel": {
+    "message": "チェックポイント"
+  },
+  "optionsRowActiveModelLabel": {
+    "message": "現在使用中のモデル:"
+  },
+  "optionsRowActivePrimary": {
+    "message": "メイン"
+  },
+  "optionsRowActiveFallback": {
+    "message": "切替中"
+  },
+  "optionsRowActiveQuotaLocked": {
+    "message": "上限待機"
+  },
+  "optionsRowActiveResetsIn": {
+    "message": "リセットまで"
+  },
+  "optionsResumeCatTiming": {
+    "message": "巻き戻し設定・履歴管理"
+  },
+  "optionsTabBookmarks": {
+    "message": "ブックマーク"
+  },
+  "optionsBookmarksHeading": {
+    "message": "ブックマークした動画"
+  },
+  "optionsBookmarksSearchPlaceholder": {
+    "message": "タイトル・チャンネル・メモで検索..."
+  },
+  "optionsBookmarksCountUnit": {
+    "message": "件のブックマーク"
+  },
+  "optionsBookmarksVideosUnit": {
+    "message": "本の動画"
+  },
+  "optionsBookmarksNoMatch": {
+    "message": "検索に一致するブックマークはありません。"
+  },
+  "optionsBookmarksEmpty": {
+    "message": "ブックマークはまだありません。動画視聴中にポップアップまたはモバイルドロワーの「+ ブックマーク」を使ってください。"
+  },
+  "optionsResumeHistoryLimit": {
+    "message": "視聴履歴の保存上限（動画数）"
+  },
+  "optionsResumeBookmarkedLimit": {
+    "message": "ブックマーク動画の保存上限（別枠）"
+  },
+  "optionsResumeLimitsDesc": {
+    "message": "ブックマークのある動画は別枠で保存されるため、他の動画を多く視聴してもブックマークが削除されることはありません。上限に達すると、最も更新が古い動画から削除されます。"
+  },
+  "optionsResumeClearHistoryConfirmTitle": {
+    "message": "視聴履歴の削除"
+  },
+  "optionsResumeClearHistoryConfirmMsg": {
+    "message": "ブックマークされていない動画の再生位置とチェックポイントを削除しますか？ブックマークは保持されます。"
+  },
+  "optionsResumeClearBookmarks": {
+    "message": "ブックマークをすべて削除"
+  },
+  "optionsResumeClearBookmarksConfirmTitle": {
+    "message": "すべてのブックマークを削除"
+  },
+  "optionsResumeClearBookmarksConfirmMsg": {
+    "message": "保存されているすべての動画ブックマークを削除しますか？視聴履歴の再生位置は保持されます。"
+  },
+  "optionsResumeClearAll": {
+    "message": "すべてのデータを削除"
   }
 }

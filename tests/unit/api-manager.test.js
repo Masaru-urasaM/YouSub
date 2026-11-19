@@ -124,4 +124,44 @@ describe('APIManager Module', () => {
     expect(new Set(models).size).toBe(models.length);
     expect(models).not.toContain('llama-3.3-70b-versatile');
   });
+
+  test('prioritizes sticky fallback model during 24h quota lock and resets back to primary after 24h', async () => {
+    const { recordQuotaExhaustion, recordRotationActiveModel, QUOTA_ROTATION_LOCK_MS } =
+      await import('../../src/shared/model-rotation-state.js').then(async (m) => ({
+        ...m,
+        QUOTA_ROTATION_LOCK_MS: (await import('../../src/shared/constants.js'))
+          .QUOTA_ROTATION_LOCK_MS,
+      }));
+
+    await chrome.storage.local.set({
+      yousub_api_keys: [{ provider: 'google', apiKey: 'AIzaStickyKey', model: 'gemini-2.5-flash' }],
+      yousub_failover_enabled: true,
+      yousub_model_rotation: true,
+    });
+
+    const now = Date.now();
+    await recordQuotaExhaustion('google', 'AIzaStickyKey', 'gemini-2.5-flash', 'gemini-2.5-flash', {
+      reason: 'Requests per day exceeded',
+      now,
+    });
+    await recordRotationActiveModel(
+      'google',
+      'AIzaStickyKey',
+      'gemini-2.5-flash',
+      'gemini-2.0-flash-lite',
+      { now: now + 500 }
+    );
+
+    const activeRotated = await APIManager.getValidKeys();
+    expect(activeRotated[0].model).toBe('gemini-2.0-flash-lite');
+    expect(activeRotated[0].isRotationClone).toBeUndefined();
+    expect(activeRotated.map((k) => k.model)).not.toContain('gemini-2.5-flash');
+
+    // Simulate 24h expiry -> next getValidKeys prunes expired lock and restores primary model first
+    const futureSpy = jest.spyOn(Date, 'now').mockReturnValue(now + QUOTA_ROTATION_LOCK_MS + 5000);
+    const restored = await APIManager.getValidKeys();
+    futureSpy.mockRestore();
+
+    expect(restored[0].model).toBe('gemini-2.5-flash');
+  });
 });

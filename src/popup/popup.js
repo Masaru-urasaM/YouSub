@@ -1,7 +1,14 @@
 import { YOUSUB_PROVIDERS } from '../shared/providers-registry.js';
-import { TRANSLATION_STYLE_KEY, USAGE_STATS_KEY, devLog, devWarn } from '../shared/constants.js';
+import {
+  TRANSLATION_STYLE_KEY,
+  USAGE_STATS_KEY,
+  FEATURE_TOGGLES_KEY,
+  devLog,
+  devWarn,
+} from '../shared/constants.js';
 import { TRANSLATION_STYLE_PRESETS } from '../shared/video-context.js';
 import { normalizeUsageStats } from '../shared/usage-stats.js';
+import { DEFAULT_FEATURE_TOGGLES, normalizeFeatureToggles } from '../shared/feature-toggles.js';
 import { applyI18n } from '../shared/i18n.js';
 import { escapeHtml as esc } from '../shared/utils.js';
 import {
@@ -58,6 +65,42 @@ document.addEventListener('DOMContentLoaded', function () {
 
   let currentLang = 'vi';
   let activeVideoId = null;
+  let currentToggles = { ...DEFAULT_FEATURE_TOGGLES };
+
+  function syncUtilityButtonsRow() {
+    const group = clearPageCacheBtn ? clearPageCacheBtn.closest('.button-group') : null;
+    if (!group) return;
+    const clearHidden =
+      clearPageCacheBtn.classList.contains('hidden') ||
+      clearPageCacheBtn.classList.contains('feature-hidden');
+    const debugHidden = !openDebugBtn || openDebugBtn.classList.contains('feature-hidden');
+    group.classList.toggle('feature-hidden', clearHidden && debugHidden);
+  }
+
+  function applyPopupFeatureToggles(rawToggles) {
+    currentToggles = normalizeFeatureToggles(rawToggles);
+    if (styleSelector) {
+      styleSelector.classList.toggle('feature-hidden', !currentToggles.popupStyleSelector);
+    }
+    if (clearPageCacheBtn) {
+      clearPageCacheBtn.classList.toggle('feature-hidden', !currentToggles.popupClearCacheBtn);
+    }
+    if (openDebugBtn) {
+      openDebugBtn.classList.toggle('feature-hidden', !currentToggles.popupDebugBtn);
+    }
+    syncUtilityButtonsRow();
+    const vizEl = document.getElementById('pipeline-visualizer');
+    if (vizEl) {
+      vizEl.classList.toggle('feature-hidden', !currentToggles.popupPipelineVisualizer);
+    }
+    const statsEl = document.getElementById('execution-stats');
+    if (statsEl) {
+      statsEl.classList.toggle('feature-hidden', !currentToggles.popupExecutionStats);
+    }
+    if (usageSavingsEl) {
+      usageSavingsEl.classList.toggle('feature-hidden', !currentToggles.popupExecutionStats);
+    }
+  }
 
   // Phase 56: Populate language selector (exclude 'auto')
   YOUSUB_PROVIDERS.languages
@@ -78,6 +121,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
   if (styleSelector) {
     const styleLabelKeys = {
+      auto: 'stylePresetAuto',
       natural: 'stylePresetNatural',
       technical: 'stylePresetTechnical',
       academic: 'stylePresetAcademic',
@@ -91,7 +135,7 @@ document.addEventListener('DOMContentLoaded', function () {
       styleSelector.appendChild(opt);
     });
     styleSelector.addEventListener('change', function () {
-      browser.storage.local.set({ [TRANSLATION_STYLE_KEY]: styleSelector.value || 'natural' });
+      browser.storage.local.set({ [TRANSLATION_STYLE_KEY]: styleSelector.value || 'auto' });
     });
   }
 
@@ -104,14 +148,16 @@ document.addEventListener('DOMContentLoaded', function () {
       'yousub_translation_enabled',
       TRANSLATION_STYLE_KEY,
       USAGE_STATS_KEY,
+      FEATURE_TOGGLES_KEY,
     ])
     .then(async function (res) {
       // 1. Immediate UI Updates (No await)
       updateLanguageUI(res.targetLang);
       if (styleSelector) {
-        styleSelector.value = res[TRANSLATION_STYLE_KEY] || 'natural';
+        styleSelector.value = res[TRANSLATION_STYLE_KEY] || 'auto';
       }
       renderUsageSavingsLine(res[USAGE_STATS_KEY]);
+      applyPopupFeatureToggles(res[FEATURE_TOGGLES_KEY]);
       dualModeToggle.checked = !!res.yousub_dual_mode;
 
       // Clear timeout as we got data
@@ -127,6 +173,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
         if (videoId) {
           clearPageCacheBtn.classList.remove('hidden');
+          syncUtilityButtonsRow();
           loadExecutionStats(videoId);
           loadPipelineFlow(videoId);
 
@@ -170,10 +217,13 @@ document.addEventListener('DOMContentLoaded', function () {
       updateLanguageUI(changes.targetLang.newValue);
     }
     if (area === 'local' && changes[TRANSLATION_STYLE_KEY] && styleSelector) {
-      styleSelector.value = changes[TRANSLATION_STYLE_KEY].newValue || 'natural';
+      styleSelector.value = changes[TRANSLATION_STYLE_KEY].newValue || 'auto';
     }
     if (area === 'local' && changes[USAGE_STATS_KEY]) {
       renderUsageSavingsLine(changes[USAGE_STATS_KEY].newValue);
+    }
+    if (area === 'local' && changes[FEATURE_TOGGLES_KEY]) {
+      applyPopupFeatureToggles(changes[FEATURE_TOGGLES_KEY].newValue);
     }
     if (!activeVideoId) return;
     const pipelineKey = `${PIPELINE_KEY_PREFIX}${activeVideoId}`;

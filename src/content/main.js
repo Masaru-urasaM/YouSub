@@ -1153,6 +1153,7 @@ if (typeof PlaybackResume?.onSleepTimerChange === 'function') {
 if (typeof MobileDrawer?.registerAddon === 'function') {
   MobileDrawer.registerAddon('sleep-timer', (host, ctx) => {
     if (!ctx?.videoId || window.location.pathname.startsWith('/shorts/')) return;
+    if (ctx?.featureToggles?.resumeSleepTimer === false) return;
     const sleep =
       typeof PlaybackResume?.getSleepTimerState === 'function'
         ? PlaybackResume.getSleepTimerState()
@@ -1196,6 +1197,7 @@ if (typeof MobileDrawer?.registerAddon === 'function') {
 
   MobileDrawer.registerAddon('ab-loop', (host, ctx) => {
     if (!ctx?.videoId || window.location.pathname.startsWith('/shorts/')) return;
+    if (ctx?.featureToggles?.resumeAbLoop === false) return;
     const loop =
       typeof PlaybackResume?.getLoopState === 'function'
         ? PlaybackResume.getLoopState()

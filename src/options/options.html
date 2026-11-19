@@ -14,7 +14,7 @@
           <img src="../../assets/icons/icon618.png" alt="YouSub Logo" class="logo" />
           <h1 data-i18n="optionsTitle">YouSub Settings</h1>
         </div>
-        <span class="version-badge" id="version-badge">v0.2.6</span>
+        <span class="version-badge" id="version-badge">v0.2.7</span>
       </header>
 
       <nav class="settings-nav">
@@ -31,6 +31,20 @@
               data-i18n="optionsTabTranslation"
             >
               Translation
+            </button>
+          </li>
+          <li>
+            <button
+              class="tab-btn"
+              data-target="tab-features"
+              role="tab"
+              id="tab-features-tab"
+              aria-controls="tab-features"
+              aria-selected="false"
+              tabindex="-1"
+              data-i18n="optionsTabFeatures"
+            >
+              Features
             </button>
           </li>
           <li>
@@ -59,6 +73,20 @@
               data-i18n="optionsTabResume"
             >
               Playback
+            </button>
+          </li>
+          <li>
+            <button
+              class="tab-btn"
+              data-target="tab-bookmarks"
+              role="tab"
+              id="tab-bookmarks-tab"
+              aria-controls="tab-bookmarks"
+              aria-selected="false"
+              tabindex="-1"
+              data-i18n="optionsTabBookmarks"
+            >
+              Bookmarked
             </button>
           </li>
           <li>
@@ -164,6 +192,10 @@
             </div>
           </div>
 
+          <h3 class="settings-category-heading" data-i18n="optionsTransCatLangStyle">
+            Language, Style &amp; Domain Glossary
+          </h3>
+
           <div class="card">
             <h3 data-i18n="optionsTargetLanguage">Target Language</h3>
             <p class="description" data-i18n="optionsTargetLanguageDesc">
@@ -195,6 +227,10 @@
               </select>
             </div>
           </div>
+
+          <h3 class="settings-category-heading" data-i18n="optionsTransCatMode">
+            Automation &amp; Pipeline Mode
+          </h3>
 
           <div class="card">
             <h3 data-i18n="optionsTranslationMode">Translation Mode</h3>
@@ -269,6 +305,7 @@
                 >Style Preset</label
               >
               <select id="translation-style">
+                <option value="auto" data-i18n="stylePresetAuto">Auto (AI Detects)</option>
                 <option value="natural" data-i18n="stylePresetNatural">
                   Natural / Conversational
                 </option>
@@ -325,6 +362,10 @@
               />
             </div>
           </div>
+
+          <h3 class="settings-category-heading" data-i18n="optionsTransCatKeys">
+            API Keys, Usage Savings &amp; Cache
+          </h3>
 
           <!-- API Configuration -->
           <div class="card" id="api-config-card">
@@ -511,6 +552,13 @@
                       ✕
                     </button>
                   </div>
+                  <div class="active-model-box hidden">
+                    <span class="active-model-label" data-i18n="optionsRowActiveModelLabel"
+                      >Active Model:</span
+                    >
+                    <span class="active-model-value">auto</span>
+                    <span class="active-model-meta"></span>
+                  </div>
                   <div class="ollama-actions" style="margin-top: 4px; display: flex; gap: 8px">
                     <button
                       class="connect-ollama-btn secondary-btn hidden"
@@ -577,6 +625,378 @@
           </template>
         </section>
 
+        <!-- Features & UI Controls Tab -->
+        <section
+          id="tab-features"
+          class="tab-pane"
+          role="tabpanel"
+          aria-labelledby="tab-features-tab"
+          tabindex="0"
+        >
+          <div class="features-header-row">
+            <div>
+              <h2 data-i18n="optionsFeaturesTitle" style="margin-bottom: 6px">
+                Features &amp; Panel Controls
+              </h2>
+              <p class="description" data-i18n="optionsFeaturesDesc" style="margin-bottom: 0">
+                Choose which tools appear in the Popup, Mobile Drawer, and Video Player. Every
+                preview thumbnail highlights the exact control affected.
+              </p>
+            </div>
+            <div class="features-preset-actions">
+              <button
+                type="button"
+                id="features-enable-all-btn"
+                class="secondary-btn"
+                data-i18n="optionsFeaturesShowAllBtn"
+              >
+                Show All
+              </button>
+              <button
+                type="button"
+                id="features-essentials-btn"
+                class="secondary-btn"
+                data-i18n="optionsFeaturesEssentialsBtn"
+              >
+                Essentials Only
+              </button>
+            </div>
+          </div>
+
+          <h3 class="settings-category-heading" data-i18n="optionsFeatCatPopup">
+            Popup Translation &amp; Diagnostics
+          </h3>
+          <div class="features-grid">
+            <div class="card feature-toggle-card" data-feature-card="popupStyleSelector">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-popup-style-selector" checked />
+                  <span class="feature-title" data-i18n="optionsFeatStyleSelector">
+                    Quick Style Selector
+                  </span>
+                  <span class="feature-scope-badge">Popup</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatStyleSelectorDesc">
+                  Show the translation tone dropdown (Auto AI Detect, Natural, Technical...)
+                  directly in the Popup.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-style-selector.png"
+                  alt="Preview: Quick Style Selector in Popup"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="popupClearCacheBtn">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-popup-clear-cache" checked />
+                  <span class="feature-title" data-i18n="optionsFeatClearCache">
+                    Clear Page Cache Button
+                  </span>
+                  <span class="feature-scope-badge">Popup</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatClearCacheDesc">
+                  Show the per-video Clear Cache button below Translate.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-clear-cache.png"
+                  alt="Preview: Clear Page Cache button in Popup"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="popupDebugBtn">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-popup-debug" checked />
+                  <span class="feature-title" data-i18n="optionsFeatDebugBtn">DEBUG Button</span>
+                  <span class="feature-scope-badge">Popup</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatDebugBtnDesc">
+                  Show the Batch Inspector shortcut button next to Clear Cache (always accessible in
+                  About).
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-debug-btn.png"
+                  alt="Preview: DEBUG button in Popup"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="popupPipelineVisualizer">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-popup-pipeline" checked />
+                  <span class="feature-title" data-i18n="optionsFeatPipelineViz">
+                    Live Pipeline Visualizer
+                  </span>
+                  <span class="feature-scope-badge">Popup</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatPipelineVizDesc">
+                  Display the 5-stage Sparrow translation progress graph inside the Popup.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-pipeline-flow.png"
+                  alt="Preview: Live Pipeline Flow Visualizer"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="popupExecutionStats">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-popup-stats" checked />
+                  <span class="feature-title" data-i18n="optionsFeatExecStats">
+                    Execution Stats &amp; Cache Savings
+                  </span>
+                  <span class="feature-scope-badge">Popup</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatExecStatsDesc">
+                  Display last model/token counts and the 30-day cache savings bar in the Popup.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-exec-stats.png"
+                  alt="Preview: Execution Stats & Cache Savings"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+          </div>
+
+          <h3 class="settings-category-heading" data-i18n="optionsFeatCatPlayback">
+            Playback Resume &amp; Listening Tools
+          </h3>
+          <div class="features-grid">
+            <div class="card feature-toggle-card" data-feature-card="resumeQuickJumps">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-resume-quick-jumps" checked />
+                  <span class="feature-title" data-i18n="optionsFeatQuickJumps">
+                    Quick-Jump Timeline Nodes (Start / Active / Last / Furthest)
+                  </span>
+                  <span class="feature-scope-badge">Popup + Mobile</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatQuickJumpsDesc">
+                  Show interactive playback nodes along the linear timeline tree to jump back where
+                  you left off or woke up.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-quick-jumps.png"
+                  alt="Preview: Quick-Jump Pills"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="resumeBookmarks">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-resume-bookmarks" checked />
+                  <span class="feature-title" data-i18n="optionsFeatBookmarks">
+                    Bookmarks &amp; Note Input (+ Bookmark)
+                  </span>
+                  <span class="feature-scope-badge">Popup + Mobile</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatBookmarksDesc">
+                  Show the + Bookmark button, optional note box, and editable bookmark chips.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-bookmarks.png"
+                  alt="Preview: Bookmarks and custom note input"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="resumeCheckpoints">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-resume-checkpoints" checked />
+                  <span class="feature-title" data-i18n="optionsFeatCheckpoints">
+                    Rolling 10-Min Checkpoints
+                  </span>
+                  <span class="feature-scope-badge">Popup + Mobile</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatCheckpointsDesc">
+                  Plot automatic 10-minute listening snapshots along the linear timeline for long
+                  videos and audiobooks.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-checkpoints.png"
+                  alt="Preview: Rolling 10-minute checkpoints"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="resumeAbLoop">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-resume-ab-loop" checked />
+                  <span class="feature-title" data-i18n="optionsFeatAbLoop">
+                    A–B Repeat Loop (Set A / Set B)
+                  </span>
+                  <span class="feature-scope-badge">Popup + Mobile</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatAbLoopDesc">
+                  Repeat any clip between Start (A) and End (B) continuously for language study or
+                  music practice. Turn off to declutter Popup &amp; Mobile Drawer.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-ab-loop.png"
+                  alt="Preview: A-B Repeat Loop Set A Set B Clear"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="resumeSleepTimer">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-resume-sleep-timer" checked />
+                  <span class="feature-title" data-i18n="optionsFeatSleepTimer">
+                    Smart Sleep Timer (15m–60m)
+                  </span>
+                  <span class="feature-scope-badge">Popup + Mobile</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatSleepTimerDesc">
+                  Show sleep countdown presets with 5-second volume fade-out, pause, and Sleep stop
+                  bookmark.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-sleep-timer.png"
+                  alt="Preview: Smart Sleep Timer controls"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="resumeRecentHistory">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="feat-resume-recent-history" checked />
+                  <span class="feature-title" data-i18n="optionsFeatRecentHistory">
+                    Recent Audio / Videos List
+                  </span>
+                  <span class="feature-scope-badge">Popup + Mobile</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsFeatRecentHistoryDesc">
+                  Show the collapsible list of recently listened long videos with progress bars.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-recent-history.png"
+                  alt="Preview: Recent Audio and Videos list"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+          </div>
+
+          <h3 class="settings-category-heading" data-i18n="optionsFeatCatPlayer">
+            On-Video Player &amp; Floating Controls
+          </h3>
+          <div class="features-grid">
+            <div class="card feature-toggle-card" data-feature-card="showStagePill">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="show-stage-pill" checked />
+                  <span class="feature-title" data-i18n="optionsShowStagePill">
+                    Show translation status pill on video
+                  </span>
+                  <span class="feature-scope-badge">Player</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsShowStagePillDesc">
+                  Displays a compact progress badge above subtitles while translating. Live flow
+                  remains visible in Popup and Debug Inspector.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-stage-pill.png"
+                  alt="Preview: On-video translation stage pill"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="showDesktopFab">
+              <div class="feature-info">
+                <label class="feature-switch-row">
+                  <input type="checkbox" id="show-desktop-fab" />
+                  <span class="feature-title" data-i18n="optionsShowDesktopFab">
+                    Always show floating control pill on Desktop
+                  </span>
+                  <span class="feature-scope-badge">Page Overlay</span>
+                </label>
+                <p class="feature-desc" data-i18n="optionsShowDesktopFabDesc">
+                  Appears automatically on mobile / touch screens (`m.youtube.com`). Enable to also
+                  show the in-page control drawer pill on Desktop browsers.
+                </p>
+              </div>
+              <div class="feature-preview-box">
+                <img
+                  src="../../assets/previews/feat-floating-pill.png"
+                  alt="Preview: Floating control pill on video edge"
+                  width="300"
+                  height="110"
+                />
+                <span class="feature-hidden-pill">Hidden</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <!-- Appearance Tab -->
         <section
           id="tab-appearance"
@@ -627,40 +1047,6 @@
                     <span class="range-val" id="pos-bottom-val">80px</span>
                   </div>
                 </div>
-
-                <div class="form-group" style="margin-top: 12px">
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="show-stage-pill" checked />
-                    <span data-i18n="optionsShowStagePill"
-                      >Show translation status pill on video</span
-                    >
-                  </label>
-                  <p
-                    class="sub-description"
-                    style="font-size: 0.85em; opacity: 0.8; margin-top: 4px"
-                    data-i18n="optionsShowStagePillDesc"
-                  >
-                    Displays a compact progress badge above subtitles while translating. Live flow
-                    remains visible in Popup and Debug Inspector.
-                  </p>
-                </div>
-
-                <div class="form-group" style="margin-top: 12px">
-                  <label class="checkbox-label">
-                    <input type="checkbox" id="show-desktop-fab" />
-                    <span data-i18n="optionsShowDesktopFab"
-                      >Always show floating control pill on Desktop</span
-                    >
-                  </label>
-                  <p
-                    class="sub-description"
-                    style="font-size: 0.85em; opacity: 0.8; margin-top: 4px"
-                    data-i18n="optionsShowDesktopFabDesc"
-                  >
-                    Appears automatically on mobile / touch screens (`m.youtube.com`). Enable to
-                    also show the in-page control drawer pill on Desktop browsers.
-                  </p>
-                </div>
               </div>
             </div>
 
@@ -706,7 +1092,10 @@
               </p>
             </div>
 
-            <div class="form-group resume-options-checks">
+            <div class="category-subheading" data-i18n="optionsResumeCatCore">
+              Core Resume &amp; Cross-Device Sync
+            </div>
+            <div class="form-group wide resume-options-checks">
               <label class="checkbox-label">
                 <input type="checkbox" id="resume-enabled" checked />
                 <span data-i18n="optionsResumeEnabled">
@@ -720,7 +1109,12 @@
                   Sync playback position via browser sync & YouTube account watchtime
                 </span>
               </label>
+            </div>
 
+            <div class="category-subheading" data-i18n="optionsResumeCatProtection">
+              Audiobook Safeguards &amp; Speed Memory
+            </div>
+            <div class="form-group wide resume-options-checks">
               <label class="checkbox-label">
                 <input type="checkbox" id="resume-prevent-reset" checked />
                 <span data-i18n="optionsResumePreventReset">
@@ -734,6 +1128,10 @@
                   Remember playback speed per video and channel
                 </span>
               </label>
+            </div>
+
+            <div class="category-subheading" data-i18n="optionsResumeCatTiming">
+              Rewind Timing &amp; History
             </div>
 
             <div class="form-group">
@@ -760,17 +1158,94 @@
               </select>
             </div>
 
-            <div class="form-group resume-danger-row">
+            <div class="form-group">
+              <label for="resume-history-limit" data-i18n="optionsResumeHistoryLimit">
+                Watch history storage limit (videos)
+              </label>
+              <select id="resume-history-limit">
+                <option value="100">100</option>
+                <option value="250">250</option>
+                <option value="500">500</option>
+                <option value="1000">1000</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="resume-bookmarked-limit" data-i18n="optionsResumeBookmarkedLimit">
+                Bookmarked videos storage limit (separate quota)
+              </label>
+              <select id="resume-bookmarked-limit">
+                <option value="250">250</option>
+                <option value="500">500</option>
+                <option value="1000">1000</option>
+                <option value="2000">2000</option>
+              </select>
+            </div>
+
+            <p class="description" data-i18n="optionsResumeLimitsDesc">
+              Videos with bookmarks use their own quota, so watching many other videos never evicts
+              your bookmarks. When a pool is full, its least recently updated video is removed.
+            </p>
+
+            <div class="resume-danger-row">
               <button
                 type="button"
                 id="clear-resume-history-btn"
                 class="secondary-btn danger-text"
                 data-i18n="optionsResumeClearHistory"
               >
-                Clear Playback History
+                Clear Watch History
+              </button>
+              <button
+                type="button"
+                id="clear-resume-bookmarks-btn"
+                class="secondary-btn danger-text"
+                data-i18n="optionsResumeClearBookmarks"
+              >
+                Clear All Bookmarks
+              </button>
+              <button
+                type="button"
+                id="clear-resume-all-btn"
+                class="secondary-btn danger-text"
+                data-i18n="optionsResumeClearAll"
+              >
+                Clear All Data
               </button>
             </div>
           </div>
+        </section>
+
+        <!-- Bookmarked Tab: full list of every bookmarked video -->
+        <section
+          id="tab-bookmarks"
+          class="tab-pane"
+          role="tabpanel"
+          aria-labelledby="tab-bookmarks-tab"
+          tabindex="0"
+        >
+          <h2 data-i18n="optionsBookmarksHeading">Bookmarked Videos</h2>
+          <div class="bm-toolbar">
+            <input
+              type="search"
+              id="bookmarks-search"
+              class="bm-search"
+              placeholder="Search title, channel, or note..."
+              data-i18n-placeholder="optionsBookmarksSearchPlaceholder"
+              aria-label="Search bookmarks"
+            />
+            <span id="bookmarks-count" class="bm-count"></span>
+            <button
+              type="button"
+              id="bookmarks-clear-all-btn"
+              class="secondary-btn danger-text bm-clear-btn"
+              data-i18n="optionsResumeClearBookmarks"
+              disabled
+            >
+              Clear All Bookmarks
+            </button>
+          </div>
+          <div id="bookmarks-list" class="bm-videos"></div>
         </section>
 
         <!-- About Tab -->
@@ -790,7 +1265,7 @@
                 class="large-logo"
               />
               <div class="about-text">
-                <h3 id="about-version">Version 0.2.6</h3>
+                <h3 id="about-version">Version 0.2.7</h3>
                 <p data-i18n="optionsAboutTagline">Real-time AI subtitle translator for YouTube</p>
               </div>
             </div>

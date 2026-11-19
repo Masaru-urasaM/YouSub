@@ -175,38 +175,53 @@ describe('PlaybackResume content controller (Phase 84)', () => {
   test('auto-seeks to targetSec, re-asserts on early 0:00 canplay reset, arms watchtime guard, and displays toast actions', async () => {
     const video = makeVisibleVideo({ currentTime: 0, duration: 36000 });
     mockStore.getVideoRecord.mockResolvedValueOnce({
-      localRecord: { videoId: 'longBook1', lastTimeSec: 14250, updatedAt: 1000 },
+      localRecord: {
+        videoId: 'longBook1',
+        lastTimeSec: 14250,
+        furthestTimeSec: 18000,
+        updatedAt: 1000,
+      },
       syncRecord: null,
-      mergedRecord: { videoId: 'longBook1', lastTimeSec: 14250, durationSec: 36000 },
+      mergedRecord: {
+        videoId: 'longBook1',
+        lastTimeSec: 14250,
+        furthestTimeSec: 18000,
+        durationSec: 36000,
+      },
     });
     mockResolveResumeTarget.mockReturnValueOnce({
       shouldResume: true,
-      targetSec: 14247,
-      rawTargetSec: 14250,
+      targetSec: 17997,
+      rawTargetSec: 18000,
       source: 'local',
-      mergedRecord: { videoId: 'longBook1', lastTimeSec: 14250 },
-      alternatives: { furthestSec: 18000, lastInteractionSec: 10000, accountSec: null },
+      mergedRecord: { videoId: 'longBook1', lastTimeSec: 14250, furthestTimeSec: 18000 },
+      alternatives: {
+        lastSec: 14250,
+        furthestSec: 18000,
+        lastInteractionSec: 10000,
+        accountSec: null,
+      },
     });
 
     await PlaybackResume.onEnter('longBook1');
     await flushAsync();
 
-    // Early guard armed + updated guard armed
+    // Early guard armed + updated guard armed with Furthest
     const guardMsgs = postMessageCalls.filter((m) => m?.type === 'YOUSUB_RESUME_SET_GUARD');
     expect(guardMsgs.length).toBeGreaterThanOrEqual(2);
-    expect(guardMsgs[0].protectedMinTimeSec).toBe(14250);
+    expect(guardMsgs[0].protectedMinTimeSec).toBe(18000);
 
-    // Seeked video to 14247
-    expect(video.currentTime).toBe(14247);
+    // Seeked video to 17997 (Furthest - rewind)
+    expect(video.currentTime).toBe(17997);
 
     // Simulate YouTube resetting video.currentTime back to 0 during canplay -> re-asserts!
     video.currentTime = 0;
     video.dispatchEvent(new Event('canplay'));
-    expect(video.currentTime).toBe(14247);
+    expect(video.currentTime).toBe(17997);
 
-    // Toast shown with 0:00, Last Active, and Furthest quick-jump actions
+    // Toast shown with 0:00, Last, Last Active, and Furthest quick-jump actions
     expect(mockOverlay.showStatus).toHaveBeenCalledWith(
-      expect.stringContaining('3:57:27'),
+      expect.stringContaining('4:59:57'),
       'info',
       6500,
       expect.objectContaining({
@@ -214,6 +229,7 @@ describe('PlaybackResume content controller (Phase 84)', () => {
         dismissible: true,
         actions: expect.arrayContaining([
           expect.objectContaining({ label: '0:00' }),
+          expect.objectContaining({ label: 'Last 3:57:30' }),
           expect.objectContaining({ label: 'Last Active 2:46:40' }),
           expect.objectContaining({ label: 'Furthest 5:00:00' }),
         ]),
@@ -232,10 +248,18 @@ describe('PlaybackResume content controller (Phase 84)', () => {
       expect.objectContaining({ currentTimeSec: 0, allowResetToZero: true, forceSyncFlush: true })
     );
 
-    // Clicking "Last Active" seeks to 10000
+    // Clicking "Last" seeks to 14250; clicking "Last Active" seeks to 10000; clicking "Furthest" seeks to 18000
     actions[1].onClick(jest.fn());
     await flushAsync();
+    expect(video.currentTime).toBe(14250);
+
+    actions[2].onClick(jest.fn());
+    await flushAsync();
     expect(video.currentTime).toBe(10000);
+
+    actions[3].onClick(jest.fn());
+    await flushAsync();
+    expect(video.currentTime).toBe(18000);
   });
 
   test('throttles timeupdate saves to 3s, detects real user interaction vs sleep, and flushes + pushes on pause/visibilitychange/pagehide', async () => {
@@ -503,5 +527,93 @@ describe('PlaybackResume content controller (Phase 84)', () => {
     PlaybackResume.clearLoop();
     expect(PlaybackResume.getLoopState()).toEqual({ active: false, pointA: null, pointB: null });
     delete window.__testProbeOverride;
+  });
+
+  test('omits quick-jump toast actions when resumeQuickJumps feature toggle is false', async () => {
+    chrome.storage.local.store = { yousub_feature_toggles: { resumeQuickJumps: false } };
+    const video = makeVisibleVideo({ currentTime: 0, duration: 7200 });
+    mockResolveResumeTarget.mockReturnValue({
+      shouldResume: true,
+      targetSec: 1800,
+      rawTargetSec: 1803,
+      source: 'local',
+      mergedRecord: { videoId: 'noQj1', lastTimeSec: 1803 },
+      alternatives: { furthestSec: 2400, lastInteractionSec: 1200, accountSec: null },
+    });
+
+    await PlaybackResume.onEnter('noQj1');
+    await flushAsync();
+
+    expect(video.currentTime).toBe(1800);
+    expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+      expect.stringContaining('30:00'),
+      'info',
+      6500,
+      expect.objectContaining({
+        id: 'playback-resume',
+        actions: [],
+      })
+    );
+    chrome.storage.local.store = {};
+  });
+
+  test('ignores reload shortcuts (F5/Ctrl+R), preserves Last Active on pagehide/visibilitychange, and skips synthetic auto-seek seeked writes', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(100000));
+    const video = makeVisibleVideo({ currentTime: 0, duration: 7200, paused: false });
+    mockResolveResumeTarget.mockReturnValueOnce({
+      shouldResume: true,
+      targetSec: 1800,
+      rawTargetSec: 1803,
+      source: 'local',
+      mergedRecord: { videoId: 'guardVid1', lastTimeSec: 600, furthestTimeSec: 1803 },
+      alternatives: {
+        lastSec: 600,
+        furthestSec: 1803,
+        lastInteractionSec: 400,
+        accountSec: null,
+      },
+    });
+
+    await PlaybackResume.onEnter('guardVid1');
+    await flushAsync();
+
+    // Synthetic seeked while isAutoSeeking=true must NOT overwrite Last with 1800
+    mockStore.updateProgress.mockClear();
+    video.dispatchEvent(new Event('seeked'));
+    expect(mockStore.updateProgress).not.toHaveBeenCalled();
+
+    // Finish auto-seek + 3s post-resume settle window
+    jest.advanceTimersByTime(3100);
+
+    // Pressing F5 / Ctrl+R followed by visibilitychange / pagehide must NOT mark interaction
+    const f5Evt = new KeyboardEvent('keydown', { key: 'F5' });
+    const ctrlREvt = new KeyboardEvent('keydown', { key: 'r', ctrlKey: true });
+    document.dispatchEvent(f5Evt);
+    document.dispatchEvent(ctrlREvt);
+
+    video.currentTime = 1804;
+    window.dispatchEvent(new Event('pagehide'));
+    expect(mockStore.updateProgress).toHaveBeenCalledWith(
+      'guardVid1',
+      expect.objectContaining({
+        currentTimeSec: 1804,
+        isUserInteraction: false,
+        forceSyncFlush: true,
+      })
+    );
+
+    // Genuine manual seeked after auto-seek settles DOES mark interaction
+    mockStore.updateProgress.mockClear();
+    video.currentTime = 950;
+    video.dispatchEvent(new Event('seeked'));
+    expect(mockStore.updateProgress).toHaveBeenCalledWith(
+      'guardVid1',
+      expect.objectContaining({
+        currentTimeSec: 950,
+        isUserInteraction: true,
+        forceSyncFlush: true,
+      })
+    );
   });
 });

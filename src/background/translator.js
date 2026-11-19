@@ -336,20 +336,24 @@ async function _translateInternal(
         sendDebugLog(tabId, `Analyzing video context (Max 10s)...`, '#3b82f6');
 
         let guidance = '';
+        let resolvedStyleId = options.styleId || 'auto';
         try {
-          let styleId = options.styleId;
           let customPrompt = options.customPrompt;
           let glossary = options.glossary;
-          if (styleId === undefined && customPrompt === undefined && glossary === undefined) {
+          if (
+            options.styleId === undefined &&
+            customPrompt === undefined &&
+            glossary === undefined
+          ) {
             const storedStyle = await browser.storage.local
               .get([TRANSLATION_STYLE_KEY, CUSTOM_PROMPT_KEY, CUSTOM_GLOSSARY_KEY])
               .catch(() => ({}));
-            styleId = storedStyle?.[TRANSLATION_STYLE_KEY] || 'natural';
+            resolvedStyleId = storedStyle?.[TRANSLATION_STYLE_KEY] || 'auto';
             customPrompt = storedStyle?.[CUSTOM_PROMPT_KEY] || '';
             glossary = storedStyle?.[CUSTOM_GLOSSARY_KEY] || {};
           }
           guidance = buildTranslationGuidanceBlock({
-            styleId: styleId || 'natural',
+            styleId: resolvedStyleId,
             customPrompt: customPrompt || '',
             glossary: glossary || {},
             videoTitle: options.videoTitle || '',
@@ -368,7 +372,11 @@ async function _translateInternal(
               tabId,
               src,
               tgt,
-              { videoTitle: options.videoTitle || '', channelName: options.channelName || '' }
+              {
+                styleId: resolvedStyleId,
+                videoTitle: options.videoTitle || '',
+                channelName: options.channelName || '',
+              }
             ),
             new Promise((_, reject) =>
               setTimeout(() => reject(new Error('ContextTimeout')), 10000)
@@ -825,11 +833,18 @@ async function generateContextSummary(texts, apiKeys, tabId, src, _tgt, meta = {
     meta.videoTitle || meta.channelName
       ? `Video title: "${meta.videoTitle || ''}". Channel: "${meta.channelName || ''}".\n`
       : '';
+  const resolvedStyle = String(meta.styleId || 'auto')
+    .trim()
+    .toLowerCase();
+  const autoStylePrompt =
+    resolvedStyle === 'auto'
+      ? 'First identify the best translation tone/register for this content (e.g., Technical / IT, Casual Vlog, Academic Lecture, Anime / Slang, or Storytelling + suggested pronoun formality), then '
+      : '';
   const fullTranscript = sampleTexts.join('\n');
   const summaryPrompt = `You are a professional content analyzer.
 ${metaHeader}Below is the FULL transcript of a video in ${src}. 
-Provide a about 200 words summary in English of the video's topic, context, and key terms to help a translator keep consistency (especially for pronouns and specialized vocabulary). 
-Return ONLY the summary.`;
+${autoStylePrompt}provide a ~200-word summary in English of the video's topic, context, and key terms to help a translator keep consistency (especially for pronouns and specialized vocabulary). 
+Return ONLY the analysis & summary.`;
 
   sendDebugLog(tabId, 'Analyzing FULL transcript for video context...', '#3b82f6');
 

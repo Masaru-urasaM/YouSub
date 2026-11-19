@@ -77,7 +77,7 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
     tabs[0].focus();
     tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     expect(tabs[1].getAttribute('aria-selected')).toBe('true');
-    expect(document.getElementById('tab-appearance').classList.contains('active')).toBe(true);
+    expect(document.getElementById('tab-features').classList.contains('active')).toBe(true);
 
     tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
@@ -216,18 +216,19 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
     row.querySelector('.toggle-disable-row-btn').click();
     expect(row.style.opacity).toBe('1');
 
-    // Add backups up to 4 max (hides + Add Backup Key)
+    // Add backups up to 10 max (1 Primary + 10 Backups = 11 total rows hides + Add Backup Key)
     const addBtn = document.getElementById('add-backup-btn');
-    addBtn.click();
-    addBtn.click();
-    addBtn.click();
-    expect(document.querySelectorAll('.api-key-row')).toHaveLength(4);
+    for (let i = 0; i < 10; i++) {
+      addBtn.click();
+    }
+    expect(document.querySelectorAll('.api-key-row')).toHaveLength(11);
     expect(addBtn.classList.contains('hidden')).toBe(true);
 
-    // Delete backup key #1
+    // Delete backup key #1 -> 10 rows remain and + Add Backup Key returns
     document.querySelector('.api-key-row[data-index="1"] .delete-row-btn').click();
     document.getElementById('modal-confirm-btn').click();
-    expect(document.querySelectorAll('.api-key-row')).toHaveLength(3);
+    expect(document.querySelectorAll('.api-key-row')).toHaveLength(10);
+    expect(addBtn.classList.contains('hidden')).toBe(false);
   });
 
   test('tab-translation.js handles Ollama permissions/models, health stats reset, clear cache, and delete all', async () => {
@@ -301,6 +302,57 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
     expect(document.querySelectorAll('.api-key-row')).toHaveLength(1);
   });
 
+  test('tab-translation.js displays Active Model box below Model, hides on rotation OFF, updates live, and resets on Reset Stats', async () => {
+    const { getRotationKeyFingerprint } = await import('../../src/shared/model-rotation-state.js');
+    const fp = getRotationKeyFingerprint('google', 'AIzaRotKey1234');
+    const futureExpiry = Date.now() + 23 * 60 * 60 * 1000;
+
+    await mountOptions({
+      yousub_api_keys: [
+        { provider: 'google', model: 'gemini-2.5-flash', apiKey: 'AIzaRotKey1234' },
+      ],
+      yousub_model_rotation: true,
+      yousub_model_rotation_state: {
+        [fp]: {
+          primaryModel: 'gemini-2.5-flash',
+          activeModel: 'gemini-2.0-flash-lite',
+          exhaustedModels: {
+            'gemini-2.5-flash': {
+              lockedAt: Date.now() - 3600 * 1000,
+              expiresAt: futureExpiry,
+              reason: 'Daily quota exhausted',
+            },
+          },
+          updatedAt: Date.now(),
+        },
+      },
+    });
+
+    const box = document.querySelector('.api-key-row[data-index="0"] .active-model-box');
+    expect(box.classList.contains('hidden')).toBe(false);
+    expect(box.classList.contains('is-rotated')).toBe(true);
+    expect(box.querySelector('.active-model-value').textContent).toBe('gemini-2.0-flash-lite');
+    expect(box.querySelector('.active-model-meta').textContent).toContain('Resets in');
+
+    // Disabling "Try different models on failure" hides Active Model box cleanly
+    const rotCb = document.getElementById('enable-rotation');
+    rotCb.checked = false;
+    rotCb.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(box.classList.contains('hidden')).toBe(true);
+
+    // Re-enabling brings it right back
+    rotCb.checked = true;
+    rotCb.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(box.classList.contains('hidden')).toBe(false);
+
+    // Clicking Reset Stats clears 24h rotation lock immediately -> restores primary display
+    document.querySelector('.api-key-row[data-index="0"] .reset-row-btn').click();
+    await flushAsync();
+    const updatedBox = document.querySelector('.api-key-row[data-index="0"] .active-model-box');
+    expect(updatedBox.classList.contains('is-primary')).toBe(true);
+    expect(updatedBox.querySelector('.active-model-value').textContent).toBe('gemini-2.5-flash');
+  });
+
   test('tab-translation.js persists Gemini video fallback checkbox setting', async () => {
     jest.useFakeTimers();
     await mountOptions({ yousub_gemini_fallback_enabled: false });
@@ -357,7 +409,7 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
     const pairsInput = document.getElementById('glossary-pairs');
     const pronounInput = document.getElementById('glossary-pronoun-rule');
 
-    expect(styleSel.value).toBe('natural');
+    expect(styleSel.value).toBe('auto');
     expect(promptGroup.classList.contains('hidden')).toBe(true);
 
     styleSel.value = 'custom';
@@ -448,5 +500,84 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
     await flushAsync(8);
     expect(document.getElementById('usage-cache-hits').textContent).toBe('0');
     expect(document.getElementById('usage-tokens-saved').textContent).toBe('0');
+  });
+
+  test('tab-features.js manages feature toggles, cropped preview assets, and quick presets', async () => {
+    await mountOptions({
+      yousub_feature_toggles: { resumeAbLoop: false },
+    });
+
+    const abInput = document.getElementById('feat-resume-ab-loop');
+    const abCard = document.querySelector('[data-feature-card="resumeAbLoop"]');
+    expect(abInput.checked).toBe(false);
+    expect(abCard.classList.contains('is-disabled')).toBe(true);
+
+    // Every preview thumbnail image referenced in #tab-features exists cleanly on disk
+    const previewImgs = document.querySelectorAll('#tab-features .feature-preview-box img');
+    expect(previewImgs.length).toBe(13);
+    previewImgs.forEach((img) => {
+      const rel = img.getAttribute('src').replace(/^\.\.\//, '');
+      const full = path.resolve(__dirname, '../../src', rel);
+      expect(fs.existsSync(full)).toBe(true);
+    });
+
+    // Toggle A-B Loop back on
+    abInput.checked = true;
+    abInput.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await flushAsync(4);
+    expect(abCard.classList.contains('is-disabled')).toBe(false);
+    expect(chrome.storage.local.store.yousub_feature_toggles.resumeAbLoop).toBe(true);
+
+    // Essentials Only preset turns off optional tools
+    document.getElementById('features-essentials-btn').click();
+    await flushAsync(4);
+    expect(document.getElementById('feat-resume-ab-loop').checked).toBe(false);
+    expect(document.getElementById('feat-popup-debug').checked).toBe(false);
+    expect(document.getElementById('feat-resume-sleep-timer').checked).toBe(true);
+
+    // Show All restores everything
+    document.getElementById('features-enable-all-btn').click();
+    await flushAsync(4);
+    expect(document.getElementById('feat-resume-ab-loop').checked).toBe(true);
+    expect(document.getElementById('feat-popup-debug').checked).toBe(true);
+
+    // Stage pill & desktop floating pill visual cards mirror appearance changes & storage sync
+    const stagePillCb = document.getElementById('show-stage-pill');
+    const desktopFabCb = document.getElementById('show-desktop-fab');
+    stagePillCb.checked = false;
+    stagePillCb.dispatchEvent(new window.Event('change', { bubbles: true }));
+    desktopFabCb.checked = true;
+    desktopFabCb.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(
+      document
+        .querySelector('[data-feature-card="showStagePill"]')
+        .classList.contains('is-disabled')
+    ).toBe(true);
+    expect(
+      document
+        .querySelector('[data-feature-card="showDesktopFab"]')
+        .classList.contains('is-disabled')
+    ).toBe(false);
+
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn(
+        {
+          yousub_feature_toggles: { newValue: { resumeAbLoop: false } },
+          yousub_appearance: { newValue: { showStagePill: true, showDesktopFab: false } },
+        },
+        'local'
+      )
+    );
+    expect(abInput.checked).toBe(false);
+    expect(
+      document
+        .querySelector('[data-feature-card="showStagePill"]')
+        .classList.contains('is-disabled')
+    ).toBe(false);
+    expect(
+      document
+        .querySelector('[data-feature-card="showDesktopFab"]')
+        .classList.contains('is-disabled')
+    ).toBe(true);
   });
 });

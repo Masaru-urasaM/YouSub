@@ -296,7 +296,7 @@ async function exchangeCwsToken(env, fetchImpl, cwd = process.cwd()) {
  * Upload and submit a package via Chrome Web Store API v2.
  */
 export async function publishChrome(
-  { env, manifest, dryRun = false, staged = false, cwd = process.cwd() },
+  { env, manifest, dryRun = false, staged = false, cancelPending = false, cwd = process.cwd() },
   { fetchImpl = globalThis.fetch, log = console.log } = {}
 ) {
   const cfg = resolveTargetConfig('chrome', env, manifest, cwd);
@@ -304,9 +304,11 @@ export async function publishChrome(
     throw new Error(`Chrome package missing: ${cfg.zipPath}. Run "npm run package" first.`);
   }
 
-  const uploadUrl = `${CWS_API_BASE}/upload/v2/publishers/${encodeURIComponent(cfg.publisherId || '<CWS_PUBLISHER_ID>')}/items/${encodeURIComponent(cfg.itemId || '<CWS_ITEM_ID>')}:upload`;
-  const statusUrl = `${CWS_API_BASE}/v2/publishers/${encodeURIComponent(cfg.publisherId || '<CWS_PUBLISHER_ID>')}/items/${encodeURIComponent(cfg.itemId || '<CWS_ITEM_ID>')}:fetchStatus`;
-  const publishUrl = `${CWS_API_BASE}/v2/publishers/${encodeURIComponent(cfg.publisherId || '<CWS_PUBLISHER_ID>')}/items/${encodeURIComponent(cfg.itemId || '<CWS_ITEM_ID>')}:publish`;
+  const itemResource = `publishers/${encodeURIComponent(cfg.publisherId || '<CWS_PUBLISHER_ID>')}/items/${encodeURIComponent(cfg.itemId || '<CWS_ITEM_ID>')}`;
+  const uploadUrl = `${CWS_API_BASE}/upload/v2/${itemResource}:upload`;
+  const statusUrl = `${CWS_API_BASE}/v2/${itemResource}:fetchStatus`;
+  const cancelUrl = `${CWS_API_BASE}/v2/${itemResource}:cancelSubmission`;
+  const publishUrl = `${CWS_API_BASE}/v2/${itemResource}:publish`;
   const publishType = staged ? 'STAGED_PUBLISH' : 'DEFAULT_PUBLISH';
 
   if (dryRun) {
@@ -332,6 +334,35 @@ export async function publishChrome(
   }
 
   const token = await exchangeCwsToken(env, fetchImpl, cwd);
+
+  if (cancelPending) {
+    const preStatusRes = await fetchImpl(statusUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (preStatusRes.ok) {
+      const preParsed = await readJsonSafe(preStatusRes);
+      const pendingState = preParsed.data?.submittedItemRevisionStatus?.state;
+      if (pendingState === 'PENDING_REVIEW') {
+        log('[Chrome] Cancelling active PENDING_REVIEW submission before re-uploading...');
+        const cancelRes = await fetchImpl(cancelUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+          },
+        });
+        const cancelParsed = await readJsonSafe(cancelRes);
+        if (!cancelRes.ok) {
+          throw new Error(
+            `Chrome cancelSubmission failed (${cancelRes.status}): ${cancelParsed.raw || cancelRes.statusText}`
+          );
+        }
+        log('[Chrome] Previous pending submission cancelled cleanly.');
+      }
+    }
+  }
+
   const zipBytes = fs.readFileSync(cfg.zipPath);
 
   log(`[Chrome] Uploading ${path.basename(cfg.zipPath)} (${zipBytes.length} bytes)...`);
@@ -512,7 +543,13 @@ export async function publishFirefox(
 }
 
 function parseCliArgs(argv) {
-  const args = { target: 'all', dryRun: false, staged: false, channel: 'listed' };
+  const args = {
+    target: 'all',
+    dryRun: false,
+    staged: false,
+    cancelPending: false,
+    channel: 'listed',
+  };
   for (const token of argv) {
     if (token.startsWith('--target=')) {
       args.target = token.slice('--target='.length).toLowerCase();
@@ -520,6 +557,8 @@ function parseCliArgs(argv) {
       args.dryRun = true;
     } else if (token === '--staged') {
       args.staged = true;
+    } else if (token === '--cancel-pending') {
+      args.cancelPending = true;
     } else if (token === '--unlisted') {
       args.channel = 'unlisted';
     }
@@ -550,7 +589,13 @@ export async function main(argv = process.argv.slice(2)) {
 
   for (const t of targets) {
     if (t === 'chrome') {
-      await publishChrome({ env, manifest, dryRun: args.dryRun, staged: args.staged });
+      await publishChrome({
+        env,
+        manifest,
+        dryRun: args.dryRun,
+        staged: args.staged,
+        cancelPending: args.cancelPending || env.CWS_CANCEL_PENDING === 'true',
+      });
     } else {
       await publishFirefox({
         env,

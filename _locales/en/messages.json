@@ -5,7 +5,6 @@
   "extDescription": {
     "message": "Real-time subtitle translator for YouTube"
   },
-
   "popupHealthChecking": {
     "message": "Checking APIs..."
   },
@@ -51,7 +50,6 @@
   "popupModalYes": {
     "message": "Yes"
   },
-
   "popupTranslateTo": {
     "message": "Translate to $LANG$",
     "placeholders": {
@@ -109,7 +107,6 @@
   "popupStatsUnknownModel": {
     "message": "Unknown model"
   },
-
   "optionsTitle": {
     "message": "YouSub Settings"
   },
@@ -314,7 +311,6 @@
   "optionsModalYesProceed": {
     "message": "Yes, Proceed"
   },
-
   "pipelineStageExtract": {
     "message": "1. Extract"
   },
@@ -336,7 +332,6 @@
   "pipelineHorizonFuture": {
     "message": "Next"
   },
-
   "popupResumeTitle": {
     "message": "Playback Resume"
   },
@@ -389,10 +384,10 @@
     "message": "Minimum video duration (seconds)"
   },
   "optionsResumeClearHistory": {
-    "message": "Clear Playback History"
+    "message": "Clear Watch History"
   },
   "optionsResumeClearConfirmTitle": {
-    "message": "Clear Playback History"
+    "message": "Clear All Playback & Bookmarks"
   },
   "optionsResumeClearConfirmMsg": {
     "message": "Delete all saved playback timestamps, checkpoints, and bookmarks across local and synced storage?"
@@ -486,6 +481,9 @@
   },
   "popupStyleAriaLabel": {
     "message": "Translation Style"
+  },
+  "stylePresetAuto": {
+    "message": "Auto (AI Detects)"
   },
   "stylePresetNatural": {
     "message": "Natural / Conversational"
@@ -591,5 +589,188 @@
   },
   "popupUsageSavingsSummary": {
     "message": "30d Cache: {hits} hits · ~{tokens} tokens saved"
+  },
+  "optionsTabFeatures": {
+    "message": "Features"
+  },
+  "optionsFeaturesTitle": {
+    "message": "Features & Panel Controls"
+  },
+  "optionsFeaturesDesc": {
+    "message": "Choose which tools appear in the Popup, Mobile Drawer, and Video Player. Every preview thumbnail highlights the exact control affected."
+  },
+  "optionsFeaturesShowAllBtn": {
+    "message": "Show All"
+  },
+  "optionsFeaturesEssentialsBtn": {
+    "message": "Essentials Only"
+  },
+  "optionsFeatCatPopup": {
+    "message": "Popup Translation & Diagnostics"
+  },
+  "optionsFeatStyleSelector": {
+    "message": "Quick Style Selector"
+  },
+  "optionsFeatStyleSelectorDesc": {
+    "message": "Show the translation tone dropdown (Auto AI Detect, Natural, Technical...) directly in the Popup."
+  },
+  "optionsFeatClearCache": {
+    "message": "Clear Page Cache Button"
+  },
+  "optionsFeatClearCacheDesc": {
+    "message": "Show the per-video Clear Cache button below Translate."
+  },
+  "optionsFeatDebugBtn": {
+    "message": "DEBUG Button"
+  },
+  "optionsFeatDebugBtnDesc": {
+    "message": "Show the Batch Inspector shortcut button next to Clear Cache (always accessible in About)."
+  },
+  "optionsFeatPipelineViz": {
+    "message": "Live Pipeline Visualizer"
+  },
+  "optionsFeatPipelineVizDesc": {
+    "message": "Display the 5-stage Sparrow translation progress graph inside the Popup."
+  },
+  "optionsFeatExecStats": {
+    "message": "Execution Stats & Cache Savings"
+  },
+  "optionsFeatExecStatsDesc": {
+    "message": "Display last model/token counts and the 30-day cache savings bar in the Popup."
+  },
+  "optionsFeatCatPlayback": {
+    "message": "Playback Resume & Listening Tools"
+  },
+  "optionsFeatQuickJumps": {
+    "message": "Quick-Jump Timeline Nodes (Start / Active / Last / Furthest)"
+  },
+  "optionsFeatQuickJumpsDesc": {
+    "message": "Show interactive playback nodes along the linear timeline tree to jump back where you left off or woke up."
+  },
+  "optionsFeatBookmarks": {
+    "message": "Bookmarks & Note Input (+ Bookmark)"
+  },
+  "optionsFeatBookmarksDesc": {
+    "message": "Show the + Bookmark button, optional note box, and editable bookmark chips."
+  },
+  "optionsFeatCheckpoints": {
+    "message": "Rolling 10-Min Checkpoints"
+  },
+  "optionsFeatCheckpointsDesc": {
+    "message": "Plot automatic 10-minute listening snapshots along the linear timeline for long videos and audiobooks."
+  },
+  "optionsFeatAbLoop": {
+    "message": "A–B Repeat Loop (Set A / Set B)"
+  },
+  "optionsFeatAbLoopDesc": {
+    "message": "Repeat any clip between Start (A) and End (B) continuously for language study or music practice. Turn off to declutter Popup & Mobile Drawer."
+  },
+  "optionsFeatSleepTimer": {
+    "message": "Smart Sleep Timer (15m–60m)"
+  },
+  "optionsFeatSleepTimerDesc": {
+    "message": "Show sleep countdown presets with 5-second volume fade-out, pause, and Sleep stop bookmark."
+  },
+  "optionsFeatRecentHistory": {
+    "message": "Recent Audio / Videos List"
+  },
+  "optionsFeatRecentHistoryDesc": {
+    "message": "Show the collapsible list of recently listened long videos with progress bars."
+  },
+  "optionsFeatCatPlayer": {
+    "message": "On-Video Player & Floating Controls"
+  },
+  "optionsTransCatLangStyle": {
+    "message": "Language, Style & Domain Glossary"
+  },
+  "optionsTransCatMode": {
+    "message": "Automation & Pipeline Mode"
+  },
+  "optionsTransCatKeys": {
+    "message": "API Keys, Usage Savings & Cache"
+  },
+  "optionsResumeCatCore": {
+    "message": "Core Resume & Cross-Device Sync"
+  },
+  "optionsResumeCatProtection": {
+    "message": "Audiobook Safeguards & Speed Memory"
+  },
+  "popupResumeTimelineLabel": {
+    "message": "Playback Timeline"
+  },
+  "popupResumeStartLabel": {
+    "message": "Start"
+  },
+  "popupResumeNowLabel": {
+    "message": "Current"
+  },
+  "popupResumeCheckpointNodeLabel": {
+    "message": "Checkpoint"
+  },
+  "optionsRowActiveModelLabel": {
+    "message": "Active Model:"
+  },
+  "optionsRowActivePrimary": {
+    "message": "Primary"
+  },
+  "optionsRowActiveFallback": {
+    "message": "Rotated"
+  },
+  "optionsRowActiveQuotaLocked": {
+    "message": "Quota locked"
+  },
+  "optionsRowActiveResetsIn": {
+    "message": "Resets in"
+  },
+  "optionsResumeCatTiming": {
+    "message": "Rewind Timing & History"
+  },
+  "optionsTabBookmarks": {
+    "message": "Bookmarked"
+  },
+  "optionsBookmarksHeading": {
+    "message": "Bookmarked Videos"
+  },
+  "optionsBookmarksSearchPlaceholder": {
+    "message": "Search title, channel, or note..."
+  },
+  "optionsBookmarksCountUnit": {
+    "message": "bookmark(s)"
+  },
+  "optionsBookmarksVideosUnit": {
+    "message": "videos"
+  },
+  "optionsBookmarksNoMatch": {
+    "message": "No bookmarks match your search."
+  },
+  "optionsBookmarksEmpty": {
+    "message": "No bookmarks yet. Use \"+ Bookmark\" in the popup or mobile drawer while watching a video."
+  },
+  "optionsResumeHistoryLimit": {
+    "message": "Watch history storage limit (videos)"
+  },
+  "optionsResumeBookmarkedLimit": {
+    "message": "Bookmarked videos storage limit (separate quota)"
+  },
+  "optionsResumeLimitsDesc": {
+    "message": "Videos with bookmarks use their own quota, so watching many other videos never evicts your bookmarks. When a pool is full, its least recently updated video is removed."
+  },
+  "optionsResumeClearHistoryConfirmTitle": {
+    "message": "Clear Watch History"
+  },
+  "optionsResumeClearHistoryConfirmMsg": {
+    "message": "Delete saved playback positions and checkpoints for non-bookmarked videos? Your bookmarks will be kept."
+  },
+  "optionsResumeClearBookmarks": {
+    "message": "Clear All Bookmarks"
+  },
+  "optionsResumeClearBookmarksConfirmTitle": {
+    "message": "Clear All Bookmarks"
+  },
+  "optionsResumeClearBookmarksConfirmMsg": {
+    "message": "Delete all saved video bookmarks? Your watch history positions will be kept."
+  },
+  "optionsResumeClearAll": {
+    "message": "Clear All Data"
   }
 }

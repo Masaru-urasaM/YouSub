@@ -64,12 +64,14 @@ describe('tab-resume.js & Options Playback Tab (Phase 85)', () => {
     PlaybackResumeStore._resetInternalForTests();
   });
 
-  test('renders 4 options tabs with Playback between Appearance and About', () => {
+  test('renders 6 options tabs with Playback and Bookmarked between Appearance and About', () => {
     const tabButtons = Array.from(document.querySelectorAll('.tab-btn'));
     expect(tabButtons.map((btn) => btn.getAttribute('data-target'))).toEqual([
       'tab-translation',
+      'tab-features',
       'tab-appearance',
       'tab-resume',
+      'tab-bookmarks',
       'tab-about',
     ]);
     const resumeTab = document.getElementById('tab-resume-tab');
@@ -144,7 +146,17 @@ describe('tab-resume.js & Options Playback Tab (Phase 85)', () => {
     minDurEl.dispatchEvent(new Event('change'));
     await flushMicrotasks();
 
-    expect(saveIndicator).toHaveBeenCalledTimes(6);
+    const histEl = document.getElementById('resume-history-limit');
+    histEl.value = '250';
+    histEl.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+
+    const bmLimitEl = document.getElementById('resume-bookmarked-limit');
+    bmLimitEl.value = '2000';
+    bmLimitEl.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+
+    expect(saveIndicator).toHaveBeenCalledTimes(8);
     const saved = await PlaybackResumeStore.getSettings();
     expect(saved).toEqual({
       enabled: false,
@@ -153,43 +165,75 @@ describe('tab-resume.js & Options Playback Tab (Phase 85)', () => {
       rememberPlaybackSpeed: false,
       rewindSec: 10,
       minDurationSec: 600,
+      historyLimit: 250,
+      bookmarkedLimit: 2000,
     });
   });
 
-  test('Clear Playback History opens confirm modal; cancel preserves data and confirm wipes local + sync', async () => {
-    await PlaybackResumeStore.updateProgress('v_clear_1', {
-      title: 'Story 1',
+  test('separate clear buttons delete only watch history, only bookmarks, or all data after modal confirmation', async () => {
+    await PlaybackResumeStore.updateProgress('v_hist', {
+      title: 'History Only',
+      currentTimeSec: 400,
+      durationSec: 3600,
+      forceSyncFlush: true,
+    });
+    await PlaybackResumeStore.updateProgress('v_bm', {
+      title: 'Has Bookmark',
       currentTimeSec: 1200,
       durationSec: 3600,
       forceSyncFlush: true,
     });
+    await PlaybackResumeStore.addBookmark('v_bm', { timeSec: 1200, label: 'Chapter 2' });
 
     controller = await initResumeTab(saveIndicator);
 
-    const clearBtn = document.getElementById('clear-resume-history-btn');
+    const clearHistoryBtn = document.getElementById('clear-resume-history-btn');
+    const clearBookmarksBtn = document.getElementById('clear-resume-bookmarks-btn');
+    const clearAllBtn = document.getElementById('clear-resume-all-btn');
     const modal = document.getElementById('confirm-modal');
     const modalTitle = document.getElementById('modal-title');
     const modalMsg = document.getElementById('modal-message');
 
-    // Open and cancel
-    clearBtn.click();
+    // 1. Clear Watch History: cancel preserves, confirm removes v_hist but keeps v_bm + bookmark
+    clearHistoryBtn.click();
     expect(modal.classList.contains('hidden')).toBe(false);
-    expect(modalTitle.textContent).toBe('Clear Playback History');
-    expect(modalMsg.textContent).toContain('timestamps, checkpoints, and bookmarks');
-
+    expect(modalTitle.textContent).toBe('Clear Watch History');
+    expect(modalMsg.textContent).toContain('bookmarks will be kept');
     document.getElementById('modal-cancel-btn').click();
     expect(modal.classList.contains('hidden')).toBe(true);
-    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_clear_1).toBeDefined();
+    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_hist).toBeDefined();
 
-    // Open again and confirm
-    clearBtn.click();
+    clearHistoryBtn.click();
     document.getElementById('modal-confirm-btn').click();
     await flushMicrotasks();
+    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_hist).toBeUndefined();
+    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_bm.bookmarks).toHaveLength(1);
+    expect(saveIndicator).toHaveBeenCalledTimes(1);
 
+    // 2. Clear All Bookmarks: cancel preserves, confirm wipes bookmarks but keeps watch position
+    clearBookmarksBtn.click();
+    expect(modalTitle.textContent).toBe('Clear All Bookmarks');
+    expect(modalMsg.textContent).toContain('watch history positions will be kept');
+    document.getElementById('modal-cancel-btn').click();
+    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_bm.bookmarks).toHaveLength(1);
+
+    clearBookmarksBtn.click();
+    document.getElementById('modal-confirm-btn').click();
+    await flushMicrotasks();
+    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_bm.bookmarks).toEqual([]);
+    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_bm.lastTimeSec).toBe(1200);
+    expect(saveIndicator).toHaveBeenCalledTimes(2);
+
+    // 3. Clear All Data: wipes local and synced storage completely
+    clearAllBtn.click();
+    expect(modalTitle.textContent).toBe('Clear All Playback & Bookmarks');
+    expect(modalMsg.textContent).toContain('timestamps, checkpoints, and bookmarks');
+    document.getElementById('modal-confirm-btn').click();
+    await flushMicrotasks();
     expect(modal.classList.contains('hidden')).toBe(true);
     expect(chrome.storage.local.store[RESUME_STORAGE_KEY]).toBeUndefined();
     expect(chrome.storage.sync.store[RESUME_SYNC_KEY]).toBeUndefined();
-    expect(saveIndicator).toHaveBeenCalled();
+    expect(saveIndicator).toHaveBeenCalledTimes(3);
   });
 
   test('reloads form when storage.onChanged fires for RESUME_SETTINGS_KEY', async () => {

@@ -1,5 +1,10 @@
 import { Logger } from '../shared/logger.js';
 import { YOUSUB_PROVIDERS } from '../shared/providers-registry.js';
+import {
+  isDailyQuotaExhausted,
+  recordQuotaExhaustion,
+  recordRotationActiveModel,
+} from '../shared/model-rotation-state.js';
 import { Providers } from './providers.js';
 import { HealthManager } from './health.js';
 import '../shared/libs/browser-polyfill.js';
@@ -24,6 +29,7 @@ export const SWEEP_MAX_WAIT_MS = 15000; // cap on waiting for key cooldowns befo
 export const MAX_RECURSION_DEPTH = 3; // Stop infinite 413 splits
 export const KEY_COOLDOWN_MS = 10000; // 10s per-key cooldown after 429
 export const keyCooldowns = new Map(); // apiKey::model -> cooldown expiry timestamp
+export const consecutive429Counts = new Map(); // apiKey::model -> consecutive 429 count
 
 // Phase 55: Periodic cleanup for keyCooldowns to prevent unbounded growth
 setInterval(() => {
@@ -236,7 +242,14 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
           );
           const threshold = Math.max(1, Math.floor(segments.length * 0.1));
           if (jsonResult.validCount >= threshold || isLastKey) {
+            consecutive429Counts.delete(getCooldownKey(key.apiKey, key.model));
             HealthManager.report(key.provider, key.apiKey, true, duration);
+            await recordRotationActiveModel(
+              key.provider,
+              key.apiKey,
+              key.primaryModel || key.model,
+              key.model
+            ).catch(() => {});
             return await finalizeSuccessfulBatch(
               jsonResult.lines,
               segments,
@@ -283,7 +296,14 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
       );
 
       if (validLinesCount >= threshold || isLastKey) {
+        consecutive429Counts.delete(getCooldownKey(key.apiKey, key.model));
         HealthManager.report(key.provider, key.apiKey, true, duration);
+        await recordRotationActiveModel(
+          key.provider,
+          key.apiKey,
+          key.primaryModel || key.model,
+          key.model
+        ).catch(() => {});
         return await finalizeSuccessfulBatch(
           resultLines,
           segments,
@@ -307,8 +327,29 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
       HealthManager.report(key.provider, key.apiKey, false, duration);
       return { status: '413', message: result.message };
     } else if (result.statusCode === 429) {
+      const cdKey = getCooldownKey(key.apiKey, key.model);
+      const consecutive429 = (consecutive429Counts.get(cdKey) || 0) + 1;
+      consecutive429Counts.set(cdKey, consecutive429);
       const cooldown = Math.max(KEY_COOLDOWN_MS, result.retryAfterMs || 0);
-      keyCooldowns.set(getCooldownKey(key.apiKey, key.model), Date.now() + cooldown);
+      keyCooldowns.set(cdKey, Date.now() + cooldown);
+
+      if (
+        isDailyQuotaExhausted({
+          statusCode: 429,
+          message: result.message,
+          retryAfterMs: result.retryAfterMs,
+          consecutive429,
+        })
+      ) {
+        await recordQuotaExhaustion(
+          key.provider,
+          key.apiKey,
+          key.primaryModel || key.model,
+          key.model,
+          { reason: result.message }
+        ).catch(() => {});
+      }
+
       Logger.warn(
         'Translator',
         `Rate limited (429) by ${key.provider}/${key.model}. Cooldown ${cooldown}ms.`
@@ -316,6 +357,20 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
       HealthManager.report(key.provider, key.apiKey, false, duration, { isTransient: true });
       return { status: '429', cooldown, message: result.message };
     } else {
+      if (
+        isDailyQuotaExhausted({
+          statusCode: result.statusCode || 0,
+          message: result.message,
+        })
+      ) {
+        await recordQuotaExhaustion(
+          key.provider,
+          key.apiKey,
+          key.primaryModel || key.model,
+          key.model,
+          { reason: result.message }
+        ).catch(() => {});
+      }
       Logger.warn('Translator', `${key.provider} returned error: ${result.message}`);
       HealthManager.report(key.provider, key.apiKey, false, duration);
       return { status: 'error', message: result.message };

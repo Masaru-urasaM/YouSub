@@ -6,6 +6,8 @@ import {
   CUSTOM_GLOSSARY_KEY,
   USAGE_STATS_KEY,
   ONBOARDING_DISMISSED_KEY,
+  MODEL_ROTATION_STATE_KEY,
+  MAX_API_KEYS,
 } from '../shared/constants.js';
 import { YOUSUB_PROVIDERS } from '../shared/providers-registry.js';
 import { normalizeUsageStats, resetUsageStats } from '../shared/usage-stats.js';
@@ -14,6 +16,7 @@ import {
   sanitizeKey,
   applyRowStatusText,
   applyRowHealthBadge,
+  applyRowActiveModelBox,
   renderSingleRow,
 } from './translation-row.js';
 
@@ -31,6 +34,7 @@ function i18n(key, fallback) {
 let apiKeys = [];
 let failoverEnabled = true;
 let modelRotation = false;
+let modelRotationStateMap = {};
 let customModelsRegistry = {};
 let hiddenModelsRegistry = {};
 let onboardingDismissed = false;
@@ -122,11 +126,17 @@ export function initTranslationTab(saveIndicatorCallback) {
 
   if (typeof browser !== 'undefined' && browser.storage) {
     browser.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && (changes.yousub_api_keys || changes.yousub_health_stats)) {
+      if (
+        area === 'local' &&
+        (changes.yousub_api_keys ||
+          changes.yousub_health_stats ||
+          changes[MODEL_ROTATION_STATE_KEY] ||
+          changes.yousub_model_rotation)
+      ) {
         updateRealtimeStatuses();
       }
       if (area === 'local' && changes[TRANSLATION_STYLE_KEY] && translationStyleSelect) {
-        translationStyleSelect.value = changes[TRANSLATION_STYLE_KEY].newValue || 'natural';
+        translationStyleSelect.value = changes[TRANSLATION_STYLE_KEY].newValue || 'auto';
         syncCustomPromptVisibility();
       }
       if (area === 'local' && changes[USAGE_STATS_KEY]) {
@@ -182,6 +192,7 @@ function loadSettings() {
       'yousub_custom_models',
       'yousub_hidden_models',
       'yousub_health_stats',
+      MODEL_ROTATION_STATE_KEY,
     ])
     .then((items) => {
       targetLangSelect.value = items.targetLang || 'vi';
@@ -193,6 +204,7 @@ function loadSettings() {
 
       failoverEnabled = items.yousub_failover_enabled !== false;
       modelRotation = items.yousub_model_rotation !== false;
+      modelRotationStateMap = items[MODEL_ROTATION_STATE_KEY] || {};
       onboardingDismissed = Boolean(items[ONBOARDING_DISMISSED_KEY]);
       customModelsRegistry = items.yousub_custom_models || {};
       hiddenModelsRegistry = items.yousub_hidden_models || {};
@@ -206,7 +218,7 @@ function loadSettings() {
         skipMusicCheckbox.checked = items[SKIP_MUSIC_VIDEOS_KEY] !== false;
       }
       if (translationStyleSelect) {
-        translationStyleSelect.value = items[TRANSLATION_STYLE_KEY] || 'natural';
+        translationStyleSelect.value = items[TRANSLATION_STYLE_KEY] || 'auto';
         syncCustomPromptVisibility();
       }
       if (customPromptInput) {
@@ -230,7 +242,7 @@ function loadSettings() {
       }
 
       renderUsageStatsUI(items[USAGE_STATS_KEY]);
-      renderKeysUI(items.yousub_health_stats || {});
+      renderKeysUI(items.yousub_health_stats || {}, modelRotationStateMap);
     })
     .catch(() => {});
 }
@@ -250,7 +262,10 @@ function showModal(title, message, onConfirm) {
   showConfirmModal(modalEls, title, message, onConfirm);
 }
 
-function renderKeysUI(healthStats = {}) {
+function renderKeysUI(healthStats = {}, rotationStateMapArg = modelRotationStateMap) {
+  if (rotationStateMapArg && typeof rotationStateMapArg === 'object') {
+    modelRotationStateMap = rotationStateMapArg;
+  }
   container.innerHTML = '';
   let validKeyCount = 0;
 
@@ -259,6 +274,8 @@ function renderKeysUI(healthStats = {}) {
     getApiKeys: () => apiKeys,
     getCustomModels: () => customModelsRegistry,
     getHiddenModels: () => hiddenModelsRegistry,
+    isRotationEnabled: () => modelRotation,
+    getRotationStateMap: () => modelRotationStateMap,
     noKeysAlert,
     showModal,
     debouncedSave,
@@ -275,7 +292,7 @@ function renderKeysUI(healthStats = {}) {
 
   noKeysAlert.classList.toggle('hidden', validKeyCount > 0);
   syncOnboardingVisibility(validKeyCount);
-  addBackupBtn.classList.toggle('hidden', apiKeys.length >= 4);
+  addBackupBtn.classList.toggle('hidden', apiKeys.length >= MAX_API_KEYS);
 }
 
 /**
@@ -284,10 +301,23 @@ function renderKeysUI(healthStats = {}) {
  */
 function updateRealtimeStatuses() {
   browser.storage.local
-    .get(['yousub_api_keys', 'yousub_health_stats'])
+    .get([
+      'yousub_api_keys',
+      'yousub_health_stats',
+      'yousub_model_rotation',
+      MODEL_ROTATION_STATE_KEY,
+    ])
     .then((items) => {
       const keys = items.yousub_api_keys || [];
       const healthStats = items.yousub_health_stats || {};
+      if (items[MODEL_ROTATION_STATE_KEY] !== undefined) {
+        modelRotationStateMap = items[MODEL_ROTATION_STATE_KEY] || {};
+      } else {
+        modelRotationStateMap = {};
+      }
+      if (items.yousub_model_rotation !== undefined) {
+        modelRotation = items.yousub_model_rotation !== false;
+      }
 
       keys.forEach((keyData, index) => {
         const row = container.querySelector(`.api-key-row[data-index="${index}"]`);
@@ -296,6 +326,7 @@ function updateRealtimeStatuses() {
         const statusText = row.querySelector('.status-text');
         const healthIndicator = row.querySelector('.health-indicator');
         const healthStatsText = row.querySelector('.health-stats');
+        const activeModelBox = row.querySelector('.active-model-box');
         const cleanKey = sanitizeKey(keyData.apiKey);
         const keyHash = `${keyData.provider}_${cleanKey.slice(-6)}`;
         const stats = healthStats[keyHash];
@@ -309,6 +340,11 @@ function updateRealtimeStatuses() {
 
         applyRowStatusText(statusText, keyData, i18n, true);
         applyRowHealthBadge(healthIndicator, healthStatsText, stats, true);
+        applyRowActiveModelBox(activeModelBox, keyData, {
+          rotationEnabled: modelRotation,
+          rotationStateMap: modelRotationStateMap,
+          i18n,
+        });
       });
 
       if (!(
@@ -324,7 +360,7 @@ function updateRealtimeStatuses() {
 function attachEventListeners() {
   targetLangSelect.addEventListener('change', debouncedSave);
   addBackupBtn.addEventListener('click', () => {
-    if (apiKeys.length < 4) {
+    if (apiKeys.length < MAX_API_KEYS) {
       apiKeys.push(createEmptyKey());
       renderKeysUI();
       debouncedSave();
@@ -347,6 +383,16 @@ function attachEventListeners() {
   });
   rotationCheckbox.addEventListener('change', () => {
     modelRotation = rotationCheckbox.checked;
+    const rows = container ? container.querySelectorAll('.api-key-row') : [];
+    rows.forEach((row) => {
+      const idx = parseInt(row.getAttribute('data-index'), 10);
+      const box = row.querySelector('.active-model-box');
+      applyRowActiveModelBox(box, apiKeys[idx], {
+        rotationEnabled: modelRotation,
+        rotationStateMap: modelRotationStateMap,
+        i18n,
+      });
+    });
     debouncedSave();
   });
   if (activationModeSelect) {
@@ -436,7 +482,7 @@ function attachEventListeners() {
             const emptyIdx = apiKeys.findIndex((k) => !k.apiKey || k.apiKey.trim() === '');
             if (emptyIdx !== -1) {
               apiKeys[emptyIdx] = slot;
-            } else if (apiKeys.length < 4) {
+            } else if (apiKeys.length < MAX_API_KEYS) {
               apiKeys.push(slot);
             } else {
               apiKeys[0] = slot;
@@ -529,7 +575,7 @@ function performSave() {
     yousub_model_rotation: modelRotation,
     [TRANSLATION_ACTIVATION_KEY]: activationModeSelect ? activationModeSelect.value : 'manual',
     [SKIP_MUSIC_VIDEOS_KEY]: skipMusicCheckbox ? skipMusicCheckbox.checked : true,
-    [TRANSLATION_STYLE_KEY]: translationStyleSelect ? translationStyleSelect.value : 'natural',
+    [TRANSLATION_STYLE_KEY]: translationStyleSelect ? translationStyleSelect.value : 'auto',
     [CUSTOM_PROMPT_KEY]: customPromptInput ? customPromptInput.value.trim() : '',
     [CUSTOM_GLOSSARY_KEY]: {
       keepTermsText: glossaryKeepTermsInput ? glossaryKeepTermsInput.value : '',

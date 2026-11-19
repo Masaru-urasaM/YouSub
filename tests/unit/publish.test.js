@@ -132,6 +132,46 @@ CWS_PUBLISHER_ID='pub-123'
     );
   });
 
+  test('publishChrome cancels active PENDING_REVIEW submission when cancelPending is true', async () => {
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce(
+        makeJsonResponse(200, {
+          submittedItemRevisionStatus: {
+            state: 'PENDING_REVIEW',
+            distributionChannels: [{ crxVersion: '0.2.5' }],
+          },
+        })
+      )
+      .mockResolvedValueOnce(makeJsonResponse(200, {}))
+      .mockResolvedValueOnce(
+        makeJsonResponse(200, { uploadState: 'SUCCEEDED', crxVersion: '0.2.6' })
+      )
+      .mockResolvedValueOnce(makeJsonResponse(200, { itemId: 'jlpgmjpekhnlncfdkmddoienleiljehk' }))
+      .mockResolvedValueOnce(makeJsonResponse(200, { state: 'PENDING_REVIEW' }));
+
+    const res = await publishChrome(
+      {
+        env: {
+          CWS_PUBLISHER_ID: 'pub-cancel',
+          CWS_ITEM_ID: 'jlpgmjpekhnlncfdkmddoienleiljehk',
+          CWS_ACCESS_TOKEN: 'raw_tok',
+        },
+        manifest: MANIFEST,
+        cancelPending: true,
+        cwd: tempDir,
+      },
+      { fetchImpl: fetchMock, log: jest.fn() }
+    );
+
+    expect(res.ok).toBe(true);
+    expect(fetchMock.mock.calls[0][0]).toContain(':fetchStatus');
+    expect(fetchMock.mock.calls[1][0]).toContain(':cancelSubmission');
+    expect(fetchMock.mock.calls[1][1].method).toBe('POST');
+    expect(fetchMock.mock.calls[2][0]).toContain(':upload');
+    expect(fetchMock.mock.calls[4][0]).toContain(':publish');
+  });
+
   test('buildAmoVersionPayload formats initial add-on creation vs subsequent version update', () => {
     const initial = buildAmoVersionPayload('uuid-1', AMO_META, true, 'Policy prose');
     expect(initial.name).toEqual(AMO_META.name);

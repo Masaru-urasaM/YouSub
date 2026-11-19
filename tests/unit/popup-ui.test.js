@@ -331,6 +331,10 @@ describe('popup.js UI & interactions (T10)', () => {
   });
 
   test('populates style-selector, persists selection, and syncs live storage changes (Phase 90)', async () => {
+    await mountPopup({ targetLang: 'vi' });
+    const defaultSel = document.getElementById('style-selector');
+    expect(defaultSel.value).toBe('auto');
+
     await mountPopup({ targetLang: 'vi', yousub_translation_style: 'anime' });
 
     const styleSel = document.getElementById('style-selector');
@@ -372,6 +376,54 @@ describe('popup.js UI & interactions (T10)', () => {
     });
     expect(document.getElementById('popup-setup-wizard-btn').classList.contains('hidden')).toBe(
       true
+    );
+  });
+
+  test('hides popup elements immediately when disabled via yousub_feature_toggles and syncs live', async () => {
+    await mountPopup({
+      yousub_feature_toggles: {
+        popupStyleSelector: false,
+        popupClearCacheBtn: false,
+        popupDebugBtn: false,
+        popupPipelineVisualizer: false,
+        popupExecutionStats: false,
+      },
+    });
+
+    expect(document.getElementById('style-selector').classList.contains('feature-hidden')).toBe(
+      true
+    );
+    expect(document.getElementById('open-debug-btn').classList.contains('feature-hidden')).toBe(
+      true
+    );
+    expect(
+      document.getElementById('clear-page-cache-btn').classList.contains('feature-hidden')
+    ).toBe(true);
+    expect(document.querySelector('.button-group').classList.contains('feature-hidden')).toBe(true);
+    expect(
+      document.getElementById('pipeline-visualizer').classList.contains('feature-hidden')
+    ).toBe(true);
+    expect(document.getElementById('execution-stats').classList.contains('feature-hidden')).toBe(
+      true
+    );
+
+    const onChanged = chrome.storage.onChanged._listeners[0];
+    onChanged(
+      {
+        yousub_feature_toggles: {
+          newValue: { popupStyleSelector: true, popupDebugBtn: true },
+        },
+      },
+      'local'
+    );
+    expect(document.getElementById('style-selector').classList.contains('feature-hidden')).toBe(
+      false
+    );
+    expect(document.getElementById('open-debug-btn').classList.contains('feature-hidden')).toBe(
+      false
+    );
+    expect(document.querySelector('.button-group').classList.contains('feature-hidden')).toBe(
+      false
     );
   });
 });
