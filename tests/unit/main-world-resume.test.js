@@ -376,4 +376,91 @@ describe('main-world-resume MAIN-world guard & bridge (Phase 83)', () => {
       expect(addSpy).not.toHaveBeenCalled();
     });
   });
+
+  describe('Shorts quality switcher bridge (Phase 94)', () => {
+    test('pickBestShortsQuality selects exact match, clamps to highest available <= requested, and handles auto', async () => {
+      const { helpers } = await loadMainWorldResume();
+      expect(helpers.pickBestShortsQuality('auto', ['hd1080', 'hd720'])).toBe('auto');
+      expect(helpers.pickBestShortsQuality('hd720', ['hd1080', 'hd720', 'large'])).toBe('hd720');
+      expect(helpers.pickBestShortsQuality('hd2160', ['hd1080', 'hd720', 'large'])).toBe('hd1080');
+      expect(helpers.pickBestShortsQuality('small', ['hd1080', 'hd720'])).toBe('hd720');
+      expect(helpers.pickBestShortsQuality('hd1080', [])).toBe('hd1080');
+    });
+
+    test('YOUSUB_SHORTS_APPLY_QUALITY invokes #shorts-player quality APIs and returns YOUSUB_SHORTS_QUALITY_RESULT', async () => {
+      const shortsPlayer = document.createElement('div');
+      shortsPlayer.id = 'shorts-player';
+      shortsPlayer.getAvailableQualityLevels = jest.fn(() => ['hd1080', 'hd720', 'large', 'auto']);
+      shortsPlayer.setPlaybackQualityRange = jest.fn();
+      shortsPlayer.setPlaybackQuality = jest.fn();
+      shortsPlayer.getPlaybackQuality = jest.fn(() => 'hd1080');
+      document.body.appendChild(shortsPlayer);
+
+      const { handler } = await loadMainWorldResume();
+      handler({
+        source: window,
+        data: {
+          type: 'YOUSUB_SHORTS_APPLY_QUALITY',
+          quality: 'hd2160',
+          requestId: 'sq-1',
+        },
+      });
+      await flushMicrotasks();
+
+      expect(shortsPlayer.setPlaybackQualityRange).toHaveBeenCalledWith('hd1080', 'hd1080');
+      expect(shortsPlayer.setPlaybackQuality).toHaveBeenCalledWith('hd1080');
+
+      const reply = postSpy.mock.calls
+        .map((c) => c[0])
+        .find((m) => m && m.type === 'YOUSUB_SHORTS_QUALITY_RESULT' && m.requestId === 'sq-1');
+      expect(reply).toEqual(
+        expect.objectContaining({
+          supported: true,
+          requestedQuality: 'hd2160',
+          appliedQuality: 'hd1080',
+          currentQuality: 'hd1080',
+          availableLevels: ['hd1080', 'hd720', 'large'],
+        })
+      );
+    });
+
+    test('YOUSUB_RESUME_PROBE_PLAYER selects nested .html5-video-player inside #player-container-id on m.youtube.com without XHR fallback', async () => {
+      const mobileOuter = document.createElement('div');
+      mobileOuter.id = 'player-container-id'; // outer MWEB wrapper without getPlayerResponse()
+      const innerPlayer = document.createElement('div');
+      innerPlayer.className = 'html5-video-player';
+      innerPlayer.getPlayerResponse = () => ({
+        videoDetails: {
+          videoId: 'mwebNested1',
+          lengthSeconds: '10722',
+          title: 'Mobile Audiobook',
+          author: 'TV Audiocv',
+          isLive: false,
+        },
+        playerConfig: { playbackStartConfig: { startSeconds: 3874 } },
+      });
+      mobileOuter.appendChild(innerPlayer);
+      document.body.appendChild(mobileOuter);
+
+      const { handler } = await loadMainWorldResume();
+      handler({
+        source: window,
+        data: { type: 'YOUSUB_RESUME_PROBE_PLAYER', videoId: 'mwebNested1', requestId: 'mweb-1' },
+      });
+      await flushMicrotasks();
+
+      expect(xhrInstances).toHaveLength(0);
+      const reply = postSpy.mock.calls
+        .map((c) => c[0])
+        .find((m) => m && m.type === 'YOUSUB_RESUME_PLAYER_DATA' && m.requestId === 'mweb-1');
+      expect(reply).toEqual(
+        expect.objectContaining({
+          videoId: 'mwebNested1',
+          durationSec: 10722,
+          accountStartSec: 3874,
+          channelName: 'TV Audiocv',
+        })
+      );
+    });
+  });
 });

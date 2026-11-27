@@ -426,4 +426,95 @@ describe('popup.js UI & interactions (T10)', () => {
       false
     );
   });
+
+  test('supports 3-mode source selector, Shorts controls, UI theme sync, and section reorder (Phase 96)', async () => {
+    await mountPopup(
+      {
+        targetLang: 'vi',
+        yousub_appearance: { uiTheme: 'light' },
+        yousub_api_keys: [{ provider: 'google', model: 'gemini-2.5-flash', apiKey: 'AIzaValid' }],
+        yousub_panel_order_popup: [
+          'shorts',
+          'translation',
+          'resume',
+          'tools',
+          'recent',
+          'diagnostics',
+        ],
+      },
+      {
+        tabUrl: 'https://www.youtube.com/shorts/short999',
+        tabTitle: 'Cool Short - YouTube',
+      }
+    );
+
+    // Theme synced from yousub_appearance.uiTheme
+    expect(document.documentElement.getAttribute('data-ys-theme')).toBe('light');
+
+    // Persisted section order applied + reset restores default order
+    const host = document.getElementById('popup-sections-host');
+    expect(host.firstElementChild.dataset.ysSection).toBe('shorts');
+    document.getElementById('popup-reset-order-btn').click();
+    await flushAsync();
+    expect(host.firstElementChild.dataset.ysSection).toBe('translation');
+
+    // Source mode selector: transcript_only persists; ai_video is ephemeral & forwards to content script
+    const srcSel = document.getElementById('source-mode-selector');
+    const aiOpt = srcSel.querySelector('option[value="ai_video"]');
+    expect(aiOpt.disabled).toBe(false);
+
+    srcSel.value = 'transcript_only';
+    srcSel.dispatchEvent(new Event('change'));
+    await flushAsync();
+    expect(chrome.storage.local.store.yousub_source_mode).toBe('transcript_only');
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(1, {
+      type: 'YOUSUB_SET_SOURCE_MODE',
+      sourceMode: 'transcript_only',
+    });
+
+    srcSel.value = 'ai_video';
+    srcSel.dispatchEvent(new Event('change'));
+    await flushAsync();
+    expect(chrome.storage.local.store.yousub_source_mode).toBe('transcript_only');
+    expect(document.getElementById('source-mode-hint').classList.contains('hidden')).toBe(false);
+
+    // Shorts controls: hide toggle, quality select, and /watch fallback button visible on /shorts/
+    const hideToggle = document.getElementById('popup-hide-shorts-toggle');
+    hideToggle.checked = true;
+    hideToggle.dispatchEvent(new Event('change'));
+    expect(chrome.storage.local.store.yousub_hide_shorts).toBe(true);
+
+    const qualitySel = document.getElementById('popup-shorts-quality');
+    qualitySel.value = 'hd1080';
+    qualitySel.dispatchEvent(new Event('change'));
+    await flushAsync();
+    expect(chrome.storage.local.store.yousub_shorts_quality).toBe('hd1080');
+    expect(chrome.tabs.sendMessage).toHaveBeenCalledWith(1, {
+      type: 'YOUSUB_SHORTS_SET_QUALITY',
+      quality: 'hd1080',
+    });
+
+    const openWatchBtn = document.getElementById('popup-shorts-open-watch-btn');
+    expect(openWatchBtn.classList.contains('hidden')).toBe(false);
+    openWatchBtn.click();
+    expect(chrome.tabs.create).toHaveBeenCalledWith({
+      url: 'https://www.youtube.com/watch?v=short999',
+    });
+
+    // Diagnostics summary updates on live telemetry
+    const onChanged = chrome.storage.onChanged._listeners[0];
+    onChanged(
+      {
+        yousub_pipeline_short999: {
+          newValue: {
+            stage: 'COMPLETE',
+            mode: 'cache',
+            sink: { syncedCues: 20, totalCues: 20 },
+          },
+        },
+      },
+      'session'
+    );
+    expect(document.getElementById('popup-diag-summary').textContent).toBe('Loaded from cache');
+  });
 });

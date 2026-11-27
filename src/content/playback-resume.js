@@ -1,4 +1,9 @@
-import { devLog, FEATURE_TOGGLES_KEY } from '../shared/constants.js';
+import {
+  devLog,
+  FEATURE_TOGGLES_KEY,
+  RESUME_SETTINGS_KEY,
+  DEFAULT_RESUME_SETTINGS,
+} from '../shared/constants.js';
 import { normalizeFeatureToggles } from '../shared/feature-toggles.js';
 import { Logger } from '../shared/logger.js';
 import { escapeHtml as esc } from '../shared/utils.js';
@@ -15,7 +20,7 @@ const WATCHTIME_PUSH_INTERVAL_MS = 30000;
 const USER_INTERACTION_WINDOW_MS = 5000;
 const GUARD_DURATION_MS = 15000;
 const PROBE_TIMEOUT_MS = 4000;
-const VIDEO_WAIT_TIMEOUT_MS = 10000;
+const VIDEO_WAIT_TIMEOUT_MS = 2500;
 const SLEEP_FADE_DURATION_MS = 5000;
 const SLEEP_FADE_STEPS = 10;
 
@@ -25,6 +30,15 @@ const VIDEO_SELECTORS = [
   'video.html5-main-video',
   '#movie_player video',
   'video',
+];
+
+const PRIMARY_PLAYER_VIDEO_SELECTORS = [
+  '#player-container-id video.html5-main-video',
+  '#player-container-id video',
+  'ytm-player video',
+  '#movie_player video.html5-main-video',
+  '#movie_player video',
+  'video.html5-main-video',
 ];
 
 let sessionGen = 0;
@@ -49,11 +63,15 @@ let loopEnabled = false;
 
 let activeObserver = null;
 let activeVideoTimeout = null;
+let activeVideoPollTimer = null;
 let autoSeekTimer = null;
 let earlyResetCleanupTimer = null;
 let cleanupProbe = null;
 let cleanupVideoListeners = null;
 let cleanupGlobalListeners = null;
+let cleanupDeferredActivation = null;
+let cleanupSettingsListener = null;
+let rebindCurrentVideoFn = null;
 let logBridgeRegistered = false;
 
 let sleepEndAt = 0;
@@ -176,6 +194,20 @@ function isNonPlaybackShortcutKey(event) {
   );
 }
 
+function isContextInvalidated(err) {
+  const msg = typeof err === 'string' ? err : err?.message || '';
+  if (/Extension context invalidated/i.test(msg)) return true;
+  const root =
+    typeof browser !== 'undefined' ? browser : typeof chrome !== 'undefined' ? chrome : null;
+  return Boolean(root && root.runtime && !root.runtime.id);
+}
+
+function handleContextInvalidation(err) {
+  if (!isContextInvalidated(err)) return false;
+  PlaybackResume.onLeave();
+  return true;
+}
+
 function persistCurrentProgressSnapshot({
   myGen = sessionGen,
   forceSyncFlush = false,
@@ -183,14 +215,21 @@ function persistCurrentProgressSnapshot({
   markInteraction = true,
   state = 'paused',
 } = {}) {
-  if (myGen !== sessionGen || !activeVideoId || !activeVideoEl) return;
+  if (myGen !== sessionGen || !activeVideoId) return;
+  if (currentSettings?.enabled === false) return;
+  if (isContextInvalidated()) {
+    PlaybackResume.onLeave();
+    return;
+  }
+  ensureLiveVideoRef();
+  if (!activeVideoEl) return;
 
   const currentSec = Number(activeVideoEl.currentTime);
   if (!Number.isFinite(currentSec) || currentSec < 0) return;
 
   const measuredDur = Number(activeVideoEl.duration);
   if (Number.isFinite(measuredDur) && measuredDur > 0) {
-    activeDurationSec = Math.max(activeDurationSec, measuredDur);
+    activeDurationSec = measuredDur;
   }
 
   const minDur = currentSettings?.minDurationSec ?? 60;
@@ -208,7 +247,9 @@ function persistCurrentProgressSnapshot({
     isUserInteraction: markInteraction && hasRecentUserInteraction(),
     forceSyncFlush,
     syncEnabled,
-  }).catch(() => {});
+  }).catch((err) => {
+    handleContextInvalidation(err);
+  });
 
   if (pushWatchtime && syncEnabled && currentSec >= 5) {
     lastWatchtimePushAt = now;
@@ -320,7 +361,7 @@ function isVideoVisible(el) {
   );
 }
 
-function findActiveVideoElement() {
+function findActiveVideoElement({ allowHiddenPrimary = false } = {}) {
   for (let i = 0; i < VIDEO_SELECTORS.length; i++) {
     const el = document.querySelector(VIDEO_SELECTORS[i]);
     if (el && el.tagName === 'VIDEO' && isVideoVisible(el)) {
@@ -330,6 +371,15 @@ function findActiveVideoElement() {
   const allVideos = document.querySelectorAll('video');
   for (let j = 0; j < allVideos.length; j++) {
     if (isVideoVisible(allVideos[j])) return allVideos[j];
+  }
+  const isDocHidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  if (allowHiddenPrimary || isDocHidden) {
+    for (let k = 0; k < PRIMARY_PLAYER_VIDEO_SELECTORS.length; k++) {
+      const el = document.querySelector(PRIMARY_PLAYER_VIDEO_SELECTORS[k]);
+      if (el && el.tagName === 'VIDEO' && el.isConnected !== false) {
+        return el;
+      }
+    }
   }
   return null;
 }
@@ -354,6 +404,10 @@ function waitForActiveVideo(myGen) {
         clearTimeout(activeVideoTimeout);
         activeVideoTimeout = null;
       }
+      if (activeVideoPollTimer) {
+        clearInterval(activeVideoPollTimer);
+        activeVideoPollTimer = null;
+      }
       resolve(video || null);
     };
 
@@ -368,11 +422,32 @@ function waitForActiveVideo(myGen) {
       });
       const target = document.body || document.documentElement;
       if (target) {
-        activeObserver.observe(target, { childList: true, subtree: true });
+        activeObserver.observe(target, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['src', 'class', 'style'],
+        });
       }
     }
 
-    activeVideoTimeout = setTimeout(() => finish(null), VIDEO_WAIT_TIMEOUT_MS);
+    activeVideoPollTimer = setInterval(() => {
+      if (myGen !== sessionGen) {
+        finish(null);
+        return;
+      }
+      const v = findActiveVideoElement();
+      if (v) finish(v);
+    }, 500);
+    if (activeVideoPollTimer && typeof activeVideoPollTimer.unref === 'function') {
+      activeVideoPollTimer.unref();
+    }
+
+    activeVideoTimeout = setTimeout(() => {
+      const fallbackVideo =
+        myGen === sessionGen ? findActiveVideoElement({ allowHiddenPrimary: true }) : null;
+      finish(fallbackVideo);
+    }, VIDEO_WAIT_TIMEOUT_MS);
   });
 }
 
@@ -487,6 +562,61 @@ function ensureMainWorldLogBridge() {
   });
 }
 
+function attachResumeSettingsListener(videoId, myGen) {
+  if (cleanupSettingsListener) {
+    cleanupSettingsListener();
+    cleanupSettingsListener = null;
+  }
+  const storageRoot =
+    typeof browser !== 'undefined' && browser.storage?.onChanged
+      ? browser.storage
+      : typeof chrome !== 'undefined' && chrome.storage?.onChanged
+        ? chrome.storage
+        : null;
+  if (!storageRoot?.onChanged?.addListener) return;
+
+  const onStorageChanged = (changes, area) => {
+    if (myGen !== sessionGen || area !== 'local' || !changes || !(RESUME_SETTINGS_KEY in changes)) {
+      return;
+    }
+    const nextRaw = changes[RESUME_SETTINGS_KEY]?.newValue;
+    const nextSettings = {
+      ...DEFAULT_RESUME_SETTINGS,
+      ...(nextRaw && typeof nextRaw === 'object' ? nextRaw : {}),
+    };
+    currentSettings = nextSettings;
+    if (
+      nextSettings.enabled !== false &&
+      activeVideoId === videoId &&
+      !cleanupVideoListeners &&
+      !cleanupDeferredActivation &&
+      !isShortsPath()
+    ) {
+      PlaybackResume.onEnter(videoId);
+    }
+  };
+
+  storageRoot.onChanged.addListener(onStorageChanged);
+  cleanupSettingsListener = () => {
+    try {
+      storageRoot.onChanged.removeListener(onStorageChanged);
+    } catch {
+      /* ignore */
+    }
+  };
+}
+
+function ensureLiveVideoRef() {
+  if (rebindCurrentVideoFn) {
+    rebindCurrentVideoFn();
+  }
+  if (activeVideoId && (!activeVideoEl || activeVideoEl.isConnected === false)) {
+    const found = findActiveVideoElement({ allowHiddenPrimary: true });
+    if (found) activeVideoEl = found;
+  }
+  return activeVideoEl;
+}
+
 function hasRecentUserInteraction() {
   return Date.now() - lastInteractionEventAt <= USER_INTERACTION_WINDOW_MS;
 }
@@ -598,7 +728,25 @@ function showResumeToast(res, { showQuickJumps = true } = {}) {
   });
 }
 
-function attachSessionListeners(videoEl, myGen) {
+function applyPlaybackSpeedSafely(videoEl, savedSpeed, videoId) {
+  if (!videoEl || !savedSpeed) return;
+  if (Math.abs((Number(videoEl.playbackRate) || 1) - savedSpeed) < 0.01) return;
+  isApplyingSavedSpeed = true;
+  try {
+    videoEl.playbackRate = savedSpeed;
+    Logger.info('PlaybackResume', '[SPEED_RESTORED] Applied saved playback speed', {
+      videoId,
+      channelName: activeChannelName,
+      playbackRate: savedSpeed,
+    });
+  } catch {
+    /* ignore read-only playbackRate */
+  } finally {
+    isApplyingSavedSpeed = false;
+  }
+}
+
+function attachSessionListeners(videoEl, myGen, preferredSpeed = null) {
   if (!videoEl || typeof videoEl.addEventListener !== 'function') return;
 
   const markUserInteraction = () => {
@@ -669,12 +817,24 @@ function attachSessionListeners(videoEl, myGen) {
     if (!isAutoSeeking && !isApplyingSleepFadeVolume) markUserInteraction();
   };
 
+  const onMetadataOrDuration = () => {
+    if (myGen !== sessionGen || !activeVideoEl) return;
+    const measured = Number(activeVideoEl.duration);
+    if (Number.isFinite(measured) && measured > 0) {
+      activeDurationSec = measured;
+    }
+  };
+
   const onKeyDown = (event) => {
     if (!isNonPlaybackShortcutKey(event)) markUserInteraction();
   };
 
   const onRateChange = () => {
     if (isApplyingSavedSpeed || myGen !== sessionGen || !activeVideoId || !activeVideoEl) return;
+    if (isContextInvalidated()) {
+      PlaybackResume.onLeave();
+      return;
+    }
     if (currentSettings?.rememberPlaybackSpeed === false) return;
     if (typeof PlaybackResumeStore?.savePlaybackSpeed !== 'function') return;
     const rate = Number(activeVideoEl.playbackRate);
@@ -684,10 +844,97 @@ function attachSessionListeners(videoEl, myGen) {
       channelName: activeChannelName,
       title: activeTitle,
       durationSec: activeDurationSec,
-    }).catch(() => {});
+    }).catch((err) => {
+      handleContextInvalidation(err);
+    });
+  };
+
+  const bindToVideoElement = (targetEl) => {
+    if (!targetEl || typeof targetEl.addEventListener !== 'function') return;
+    if (cleanupVideoListeners) {
+      cleanupVideoListeners();
+      cleanupVideoListeners = null;
+    }
+    activeVideoEl = targetEl;
+    targetEl.addEventListener('timeupdate', onTimeUpdate);
+    targetEl.addEventListener('pause', onPause);
+    targetEl.addEventListener('seeked', onSeeked);
+    targetEl.addEventListener('play', onPlayOrVolume);
+    targetEl.addEventListener('volumechange', onPlayOrVolume);
+    targetEl.addEventListener('ratechange', onRateChange);
+    targetEl.addEventListener('loadedmetadata', onMetadataOrDuration);
+    targetEl.addEventListener('durationchange', onMetadataOrDuration);
+
+    cleanupVideoListeners = () => {
+      targetEl.removeEventListener('timeupdate', onTimeUpdate);
+      targetEl.removeEventListener('pause', onPause);
+      targetEl.removeEventListener('seeked', onSeeked);
+      targetEl.removeEventListener('play', onPlayOrVolume);
+      targetEl.removeEventListener('volumechange', onPlayOrVolume);
+      targetEl.removeEventListener('ratechange', onRateChange);
+      targetEl.removeEventListener('loadedmetadata', onMetadataOrDuration);
+      targetEl.removeEventListener('durationchange', onMetadataOrDuration);
+    };
+  };
+
+  const maybeRebindVideo = (candidateHint = null) => {
+    if (myGen !== sessionGen || !activeVideoId) return activeVideoEl;
+    const isDisconnected = !activeVideoEl || activeVideoEl.isConnected === false;
+    let nextVideo = null;
+
+    if (isDisconnected) {
+      nextVideo =
+        candidateHint &&
+        candidateHint.tagName === 'VIDEO' &&
+        candidateHint.isConnected !== false &&
+        isVideoVisible(candidateHint)
+          ? candidateHint
+          : findActiveVideoElement({ allowHiddenPrimary: true });
+    } else if (
+      candidateHint &&
+      candidateHint.tagName === 'VIDEO' &&
+      candidateHint !== activeVideoEl &&
+      candidateHint.isConnected !== false
+    ) {
+      const primary = findActiveVideoElement();
+      if (primary && primary !== activeVideoEl) {
+        nextVideo = primary;
+      }
+    }
+
+    if (nextVideo && nextVideo !== activeVideoEl) {
+      const prevRate = Number(activeVideoEl?.playbackRate);
+      const speedToCarry =
+        preferredSpeed ||
+        (Number.isFinite(prevRate) && Math.abs(prevRate - 1) >= 0.01 ? prevRate : null);
+      bindToVideoElement(nextVideo);
+      const measured = Number(nextVideo.duration);
+      if (Number.isFinite(measured) && measured > 0) {
+        activeDurationSec = measured;
+      }
+      if (currentSettings?.rememberPlaybackSpeed !== false && speedToCarry) {
+        applyPlaybackSpeedSafely(nextVideo, speedToCarry, activeVideoId);
+      }
+      Logger.info(
+        'PlaybackResume',
+        '[VIDEO_REBOUND] Re-attached listeners to replaced video element',
+        { videoId: activeVideoId }
+      );
+    }
+    return activeVideoEl;
+  };
+
+  const onDocMediaCapture = (event) => {
+    if (myGen !== sessionGen) return;
+    const target = event?.target;
+    if (target && target.tagName === 'VIDEO' && target !== activeVideoEl) {
+      maybeRebindVideo(target);
+    }
   };
 
   const onVisibilityChange = () => {
+    if (myGen !== sessionGen) return;
+    maybeRebindVideo();
     if (
       typeof document !== 'undefined' &&
       document.visibilityState === 'hidden' &&
@@ -704,6 +951,7 @@ function attachSessionListeners(videoEl, myGen) {
 
   const onPageHide = () => {
     if (isAutoSeeking) return;
+    maybeRebindVideo();
     persistSnapshot({
       forceSyncFlush: true,
       pushWatchtime: true,
@@ -712,31 +960,22 @@ function attachSessionListeners(videoEl, myGen) {
     });
   };
 
-  videoEl.addEventListener('timeupdate', onTimeUpdate);
-  videoEl.addEventListener('pause', onPause);
-  videoEl.addEventListener('seeked', onSeeked);
-  videoEl.addEventListener('play', onPlayOrVolume);
-  videoEl.addEventListener('volumechange', onPlayOrVolume);
-  videoEl.addEventListener('ratechange', onRateChange);
+  bindToVideoElement(videoEl);
+  rebindCurrentVideoFn = () => maybeRebindVideo();
 
+  const CAPTURE_MEDIA_EVENTS = ['loadedmetadata', 'playing', 'play', 'seeked'];
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', onVisibilityChange);
     document.addEventListener('pointerdown', markUserInteraction, { passive: true });
     document.addEventListener('keydown', onKeyDown, { passive: true });
     document.addEventListener('touchstart', markUserInteraction, { passive: true });
+    for (const evt of CAPTURE_MEDIA_EVENTS) {
+      document.addEventListener(evt, onDocMediaCapture, true);
+    }
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('pagehide', onPageHide);
   }
-
-  cleanupVideoListeners = () => {
-    videoEl.removeEventListener('timeupdate', onTimeUpdate);
-    videoEl.removeEventListener('pause', onPause);
-    videoEl.removeEventListener('seeked', onSeeked);
-    videoEl.removeEventListener('play', onPlayOrVolume);
-    videoEl.removeEventListener('volumechange', onPlayOrVolume);
-    videoEl.removeEventListener('ratechange', onRateChange);
-  };
 
   cleanupGlobalListeners = () => {
     if (typeof document !== 'undefined') {
@@ -744,11 +983,203 @@ function attachSessionListeners(videoEl, myGen) {
       document.removeEventListener('pointerdown', markUserInteraction);
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('touchstart', markUserInteraction);
+      for (const evt of CAPTURE_MEDIA_EVENTS) {
+        document.removeEventListener(evt, onDocMediaCapture, true);
+      }
     }
     if (typeof window !== 'undefined') {
       window.removeEventListener('pagehide', onPageHide);
     }
   };
+}
+
+async function activateVideoSession(videoEl, myGen, { videoId, settings, stored, playerData }) {
+  if (myGen !== sessionGen || !videoEl) return;
+
+  activeVideoEl = videoEl;
+  const authoritativeDur = Number(playerData?.durationSec) || 0;
+  const storedDur = Number(stored?.mergedRecord?.durationSec) || 0;
+  const measuredDur = Number(videoEl.duration) || 0;
+  activeDurationSec =
+    authoritativeDur > 0
+      ? Math.max(authoritativeDur, measuredDur)
+      : Math.max(activeDurationSec, storedDur, measuredDur);
+
+  let preferredSpeed = null;
+  if (
+    settings.rememberPlaybackSpeed !== false &&
+    typeof PlaybackResumeStore?.resolvePreferredSpeed === 'function'
+  ) {
+    preferredSpeed = await PlaybackResumeStore.resolvePreferredSpeed(
+      videoId,
+      activeChannelName
+    ).catch(() => null);
+    if (myGen !== sessionGen) return;
+    applyPlaybackSpeedSafely(videoEl, preferredSpeed, videoId);
+  }
+
+  // Attach listeners BEFORE auto-seek / toast UI so toast or storage errors
+  // can never abort progress tracking, and so MWEB playlist transitions stay tracked.
+  attachSessionListeners(videoEl, myGen, preferredSpeed);
+
+  if (activeDurationSec > 0 && activeDurationSec < settings.minDurationSec) {
+    Logger.debug('PlaybackResume', 'Deferring resume until duration meets minDurationSec', {
+      videoId,
+      durationSec: activeDurationSec,
+      minDurationSec: settings.minDurationSec,
+    });
+    return;
+  }
+
+  const resolution = resolveWithSettings(stored, playerData, activeDurationSec, settings);
+  if (resolution.shouldResume) {
+    postGuardConfig({
+      videoId,
+      protectedMinTimeSec: resolution.rawTargetSec,
+      guardDurationMs: GUARD_DURATION_MS,
+      preventCompletionReset: settings.preventCompletionReset,
+      durationSec: activeDurationSec,
+    });
+
+    const liveVideo = activeVideoEl || videoEl;
+    if (Math.abs((liveVideo.currentTime || 0) - resolution.targetSec) > 5) {
+      lastLocalSaveAt = Date.now();
+      performAutoSeek(liveVideo, resolution.targetSec, myGen);
+      let showQuickJumps = true;
+      try {
+        const storageApi =
+          typeof browser !== 'undefined' && browser.storage?.local
+            ? browser.storage.local
+            : typeof chrome !== 'undefined' && chrome.storage?.local
+              ? chrome.storage.local
+              : null;
+        if (storageApi) {
+          const toggleRes = await storageApi.get([FEATURE_TOGGLES_KEY]);
+          showQuickJumps =
+            normalizeFeatureToggles(toggleRes?.[FEATURE_TOGGLES_KEY]).resumeQuickJumps !== false;
+        }
+      } catch {
+        showQuickJumps = true;
+      }
+      if (myGen === sessionGen) {
+        try {
+          showResumeToast(resolution, { showQuickJumps });
+        } catch (toastErr) {
+          Logger.warn('PlaybackResume', 'Failed showing resume toast (tracking continues)', {
+            videoId,
+            error: toastErr?.message,
+          });
+        }
+      }
+      Logger.info('PlaybackResume', '[AUTO_RESUMED] Restored playback position', {
+        videoId,
+        targetSec: resolution.targetSec,
+        rawTargetSec: resolution.rawTargetSec,
+        source: resolution.source,
+        accountStartSec: playerData?.accountStartSec || 0,
+      });
+    }
+  } else if (settings.preventCompletionReset && activeDurationSec >= 600) {
+    postGuardConfig({
+      videoId,
+      protectedMinTimeSec: 0,
+      guardDurationMs: 0,
+      preventCompletionReset: true,
+      durationSec: activeDurationSec,
+    });
+  }
+}
+
+function armDeferredVideoActivation(myGen, { videoId, playerData }) {
+  if (cleanupDeferredActivation) {
+    cleanupDeferredActivation();
+    cleanupDeferredActivation = null;
+  }
+
+  let triggered = false;
+  let deferredObs = null;
+  const DEFERRED_EVENTS = ['loadedmetadata', 'playing', 'play', 'timeupdate', 'canplay'];
+
+  const detach = () => {
+    if (deferredObs) {
+      deferredObs.disconnect();
+      deferredObs = null;
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', checkNow);
+      for (const evt of DEFERRED_EVENTS) {
+        document.removeEventListener(evt, onMediaCapture, true);
+      }
+    }
+    if (cleanupDeferredActivation === detach) {
+      cleanupDeferredActivation = null;
+    }
+  };
+
+  const triggerWithVideo = async (foundVideo) => {
+    if (triggered || myGen !== sessionGen || !foundVideo) return;
+    triggered = true;
+    detach();
+    try {
+      const [latestSettings, latestStored] = await Promise.all([
+        PlaybackResumeStore.getSettings(),
+        PlaybackResumeStore.getVideoRecord(videoId),
+      ]);
+      if (myGen !== sessionGen) return;
+      currentSettings = latestSettings;
+      if (!latestSettings.enabled) return;
+      Logger.info('PlaybackResume', '[LATE_VIDEO_BOUND] Activated resume on late-mounted video', {
+        videoId,
+      });
+      await activateVideoSession(foundVideo, myGen, {
+        videoId,
+        settings: latestSettings,
+        stored: latestStored,
+        playerData,
+      });
+    } catch (err) {
+      handleContextInvalidation(err);
+    }
+  };
+
+  function checkNow() {
+    if (triggered || myGen !== sessionGen) {
+      detach();
+      return;
+    }
+    const v = findActiveVideoElement({ allowHiddenPrimary: true });
+    if (v) {
+      triggerWithVideo(v);
+    }
+  }
+
+  function onMediaCapture(event) {
+    if (triggered || myGen !== sessionGen) {
+      detach();
+      return;
+    }
+    const target = event?.target;
+    if (target && target.tagName === 'VIDEO' && target.isConnected !== false) {
+      const primary = findActiveVideoElement({ allowHiddenPrimary: true }) || target;
+      triggerWithVideo(primary);
+    }
+  }
+
+  if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+    const root = document.body || document.documentElement;
+    if (root) {
+      deferredObs = new MutationObserver(checkNow);
+      deferredObs.observe(root, { childList: true, subtree: true });
+    }
+  }
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', checkNow);
+    for (const evt of DEFERRED_EVENTS) {
+      document.addEventListener(evt, onMediaCapture, true);
+    }
+  }
+
+  cleanupDeferredActivation = detach;
 }
 
 export const PlaybackResume = {
@@ -764,6 +1195,8 @@ export const PlaybackResume = {
 
     const myGen = sessionGen;
     activeVideoId = videoId;
+    ensureLiveVideoRef();
+    attachResumeSettingsListener(videoId, myGen);
     devLog('[YouSub] PlaybackResume: Entering watch page:', videoId);
 
     try {
@@ -789,22 +1222,28 @@ export const PlaybackResume = {
         });
       }
 
+      const immediateVideo = ensureLiveVideoRef();
       const [playerData, videoEl] = await Promise.all([
         probePlayerData(videoId, myGen),
-        waitForActiveVideo(myGen),
+        immediateVideo ? Promise.resolve(immediateVideo) : waitForActiveVideo(myGen),
       ]);
 
-      if (myGen !== sessionGen || !videoEl) return;
+      if (myGen !== sessionGen) return;
       if (playerData && playerData.isLive) {
         Logger.debug('PlaybackResume', 'Skipping live stream', { videoId });
         return;
       }
 
-      activeVideoEl = videoEl;
-      activeDurationSec = Math.max(
-        Number(videoEl.duration) || 0,
-        Number(playerData?.durationSec) || 0
-      );
+      const authoritativeDur = Number(playerData?.durationSec) || 0;
+      if (authoritativeDur > 0 && authoritativeDur < settings.minDurationSec) {
+        Logger.debug('PlaybackResume', 'Skipping short video below minDurationSec', {
+          videoId,
+          durationSec: authoritativeDur,
+          minDurationSec: settings.minDurationSec,
+        });
+        return;
+      }
+
       activeTitle = String(
         playerData?.title || (typeof document !== 'undefined' ? document.title : '') || ''
       )
@@ -813,95 +1252,30 @@ export const PlaybackResume = {
       activeChannelName = String(playerData?.channelName || '')
         .trim()
         .slice(0, 100);
+      const storedDur = Number(stored?.mergedRecord?.durationSec) || 0;
+      activeDurationSec = Math.max(authoritativeDur, storedDur, Number(videoEl?.duration) || 0);
 
-      if (activeDurationSec > 0 && activeDurationSec < settings.minDurationSec) {
-        Logger.debug('PlaybackResume', 'Skipping short video below minDurationSec', {
-          videoId,
-          durationSec: activeDurationSec,
-          minDurationSec: settings.minDurationSec,
-        });
+      if (!videoEl) {
+        // Firefox Mobile autoplay-blocked poster or background tab: keep watching without timeout!
+        Logger.debug(
+          'PlaybackResume',
+          'Video element not mounted yet; arming deferred activation',
+          {
+            videoId,
+          }
+        );
+        armDeferredVideoActivation(myGen, { videoId, playerData });
         return;
       }
 
-      if (
-        settings.rememberPlaybackSpeed !== false &&
-        typeof PlaybackResumeStore?.resolvePreferredSpeed === 'function'
-      ) {
-        const savedSpeed = await PlaybackResumeStore.resolvePreferredSpeed(
-          videoId,
-          activeChannelName
-        ).catch(() => null);
-        if (myGen !== sessionGen) return;
-        if (savedSpeed && Math.abs((Number(videoEl.playbackRate) || 1) - savedSpeed) >= 0.01) {
-          isApplyingSavedSpeed = true;
-          try {
-            videoEl.playbackRate = savedSpeed;
-            Logger.info('PlaybackResume', '[SPEED_RESTORED] Applied saved playback speed', {
-              videoId,
-              channelName: activeChannelName,
-              playbackRate: savedSpeed,
-            });
-          } catch {
-            /* ignore read-only playbackRate */
-          } finally {
-            isApplyingSavedSpeed = false;
-          }
-        }
-      }
-
-      const resolution = resolveWithSettings(stored, playerData, activeDurationSec, settings);
-      if (resolution.shouldResume) {
-        postGuardConfig({
-          videoId,
-          protectedMinTimeSec: resolution.rawTargetSec,
-          guardDurationMs: GUARD_DURATION_MS,
-          preventCompletionReset: settings.preventCompletionReset,
-          durationSec: activeDurationSec,
-        });
-
-        if (Math.abs((videoEl.currentTime || 0) - resolution.targetSec) > 5) {
-          lastLocalSaveAt = Date.now();
-          performAutoSeek(videoEl, resolution.targetSec, myGen);
-          let showQuickJumps = true;
-          try {
-            const storageApi =
-              typeof browser !== 'undefined' && browser.storage?.local
-                ? browser.storage.local
-                : typeof chrome !== 'undefined' && chrome.storage?.local
-                  ? chrome.storage.local
-                  : null;
-            if (storageApi) {
-              const toggleRes = await storageApi.get([FEATURE_TOGGLES_KEY]);
-              showQuickJumps =
-                normalizeFeatureToggles(toggleRes?.[FEATURE_TOGGLES_KEY]).resumeQuickJumps !==
-                false;
-            }
-          } catch {
-            showQuickJumps = true;
-          }
-          if (myGen === sessionGen) {
-            showResumeToast(resolution, { showQuickJumps });
-          }
-          Logger.info('PlaybackResume', '[AUTO_RESUMED] Restored playback position', {
-            videoId,
-            targetSec: resolution.targetSec,
-            rawTargetSec: resolution.rawTargetSec,
-            source: resolution.source,
-            accountStartSec: playerData?.accountStartSec || 0,
-          });
-        }
-      } else if (settings.preventCompletionReset && activeDurationSec >= 600) {
-        postGuardConfig({
-          videoId,
-          protectedMinTimeSec: 0,
-          guardDurationMs: 0,
-          preventCompletionReset: true,
-          durationSec: activeDurationSec,
-        });
-      }
-
-      attachSessionListeners(videoEl, myGen);
+      await activateVideoSession(videoEl, myGen, {
+        videoId,
+        settings,
+        stored,
+        playerData,
+      });
     } catch (err) {
+      if (handleContextInvalidation(err)) return;
       Logger.error('PlaybackResume', 'onEnter initialization failed', {
         videoId,
         error: err?.message,
@@ -919,6 +1293,10 @@ export const PlaybackResume = {
     if (activeVideoTimeout) {
       clearTimeout(activeVideoTimeout);
       activeVideoTimeout = null;
+    }
+    if (activeVideoPollTimer) {
+      clearInterval(activeVideoPollTimer);
+      activeVideoPollTimer = null;
     }
     if (autoSeekTimer) {
       clearTimeout(autoSeekTimer);
@@ -940,6 +1318,15 @@ export const PlaybackResume = {
       cleanupGlobalListeners();
       cleanupGlobalListeners = null;
     }
+    if (cleanupDeferredActivation) {
+      cleanupDeferredActivation();
+      cleanupDeferredActivation = null;
+    }
+    if (cleanupSettingsListener) {
+      cleanupSettingsListener();
+      cleanupSettingsListener = null;
+    }
+    rebindCurrentVideoFn = null;
 
     activeVideoId = null;
     activeVideoEl = null;
@@ -960,6 +1347,7 @@ export const PlaybackResume = {
   },
 
   seekTo: async function (timeSec, { allowResetToZero = false } = {}) {
+    ensureLiveVideoRef();
     if (!activeVideoId || !activeVideoEl) return false;
     const safeSec = Math.max(0, Number(timeSec) || 0);
     isAutoSeeking = true;
@@ -999,6 +1387,7 @@ export const PlaybackResume = {
   },
 
   addCurrentBookmark: async function (label = '') {
+    ensureLiveVideoRef();
     if (!activeVideoId) return null;
     const timeSec = activeVideoEl ? Number(activeVideoEl.currentTime) || 0 : 0;
     const dur = Math.max(activeDurationSec, Number(activeVideoEl?.duration) || 0);
@@ -1012,6 +1401,7 @@ export const PlaybackResume = {
   },
 
   setLoopPointA: function (timeSec) {
+    ensureLiveVideoRef();
     if (!activeVideoId || !activeVideoEl || isShortsPath()) return buildAbLoopState();
     const raw = timeSec !== undefined ? Number(timeSec) : Number(activeVideoEl.currentTime) || 0;
     loopPointA = Math.max(0, Math.floor(Number.isFinite(raw) ? raw : 0));
@@ -1025,6 +1415,7 @@ export const PlaybackResume = {
   },
 
   setLoopPointB: function (timeSec) {
+    ensureLiveVideoRef();
     if (!activeVideoId || !activeVideoEl || isShortsPath()) return buildAbLoopState();
     const raw = timeSec !== undefined ? Number(timeSec) : Number(activeVideoEl.currentTime) || 0;
     let b = Math.max(0, Math.floor(Number.isFinite(raw) ? raw : 0));
@@ -1053,16 +1444,54 @@ export const PlaybackResume = {
   },
 
   getCurrentState: async function () {
+    ensureLiveVideoRef();
     const settings = await PlaybackResumeStore.getSettings();
     const stored = activeVideoId ? await PlaybackResumeStore.getVideoRecord(activeVideoId) : null;
+    let record = stored ? stored.mergedRecord : null;
+
+    const rawCurrent = activeVideoEl ? Number(activeVideoEl.currentTime) : 0;
+    const currentTimeSec =
+      Number.isFinite(rawCurrent) && rawCurrent > 0 ? Math.floor(rawCurrent) : 0;
+    const durationSec = Math.max(activeDurationSec, Number(activeVideoEl?.duration) || 0);
+
+    if (
+      activeVideoId &&
+      activeVideoEl &&
+      settings.enabled !== false &&
+      !isAutoSeeking &&
+      !isContextInvalidated() &&
+      currentTimeSec >= 5 &&
+      (durationSec === 0 || durationSec >= (settings.minDurationSec ?? 60))
+    ) {
+      const savedLast = Number(record?.lastTimeSec) || 0;
+      if (Math.abs(currentTimeSec - savedLast) >= 3) {
+        lastLocalSaveAt = Date.now();
+        const flushed = await PlaybackResumeStore.updateProgress(activeVideoId, {
+          currentTimeSec: rawCurrent,
+          durationSec,
+          title: activeTitle,
+          channelName: activeChannelName,
+          isUserInteraction: false,
+          forceSyncFlush: false,
+          syncEnabled: settings.syncEnabled !== false,
+        }).catch((err) => {
+          handleContextInvalidation(err);
+          return null;
+        });
+        if (flushed && typeof flushed === 'object' && 'lastTimeSec' in flushed) {
+          record = flushed;
+        }
+      }
+    }
+
     return {
       videoId: activeVideoId,
       title: activeTitle,
       channelName: activeChannelName,
-      currentTimeSec: activeVideoEl ? Math.floor(Number(activeVideoEl.currentTime) || 0) : 0,
-      durationSec: Math.max(activeDurationSec, Number(activeVideoEl?.duration) || 0),
+      currentTimeSec,
+      durationSec,
       playbackRate: activeVideoEl ? Number(activeVideoEl.playbackRate) || 1 : 1,
-      record: stored ? stored.mergedRecord : null,
+      record,
       settings,
       sleepTimer: buildSleepState(),
       abLoop: buildAbLoopState(),
@@ -1074,6 +1503,7 @@ export const PlaybackResume = {
     if (!Number.isFinite(mins) || mins <= 0) {
       return cancelSleepTimerInternal();
     }
+    ensureLiveVideoRef();
     if (!activeVideoId || !activeVideoEl || isShortsPath()) {
       return cancelSleepTimerInternal();
     }

@@ -2,8 +2,15 @@ import '../shared/libs/browser-polyfill.js';
 import {
   RESUME_SETTINGS_KEY,
   RESUME_STORAGE_KEY,
+  RESUME_VIDEO_KEY_PREFIX,
+  RESUME_INDEX_KEY,
   RESUME_SYNC_KEY,
   FEATURE_TOGGLES_KEY,
+  TRANSLATION_SOURCE_MODE_KEY,
+  HIDE_SHORTS_KEY,
+  SHORTS_QUALITY_KEY,
+  SHORTS_QUALITY_OPTIONS,
+  PANEL_ORDER_DRAWER_KEY,
 } from '../shared/constants.js';
 import { DEFAULT_FEATURE_TOGGLES, normalizeFeatureToggles } from '../shared/feature-toggles.js';
 import { YOUSUB_PROVIDERS } from '../shared/providers-registry.js';
@@ -13,21 +20,29 @@ import {
   populateResumeTimelineDom,
   formatTimestamp,
 } from '../shared/playback-resume-store.js';
+import { createIcon } from '../shared/ui-icons.js';
+import { initSectionReorder } from '../shared/section-reorder.js';
+import { DarkReaderShield } from './dark-reader-shield.js';
+import { ShortsController, getWatchFallbackUrl } from './shorts-controller.js';
 import { Overlay } from './overlay.js';
 import { PlaybackResume } from './playback-resume.js';
 
 export const MOBILE_FAB_POS_KEY = 'yousub_mobile_fab_pos';
 const FAB_DIM_DELAY_MS = 3500;
+const DRAWER_LIVE_SYNC_MS = 1500;
 const FAB_MIN_TOP_PCT = 12;
 const FAB_MAX_TOP_PCT = 82;
 const DEFAULT_FAB_TOP_PCT = 62;
 const DRAG_THRESHOLD_PX = 8;
+
+const DRAWER_DEFAULT_SECTION_ORDER = ['subs', 'shorts', 'resume', 'tools', 'recent'];
 
 const DEFAULT_APPEARANCE = {
   fontSize: 1.5,
   fontColor: '#ffffff',
   bgOpacity: 0.25,
   posBottom: 20,
+  uiTheme: 'dark',
 };
 
 function msg(key, fallback) {
@@ -60,6 +75,61 @@ function getStorageApi() {
   if (typeof browser !== 'undefined' && browser.storage?.local) return browser.storage;
   if (typeof chrome !== 'undefined' && chrome.storage?.local) return chrome.storage;
   return null;
+}
+
+function hasActiveGeminiKey(keys) {
+  if (!Array.isArray(keys)) return false;
+  return keys.some(
+    (k) => k && k.provider === 'google' && !k.disabled && String(k.apiKey || '').trim()
+  );
+}
+
+function buildSwitch(id, checked, ariaLabel) {
+  const wrap = makeEl('label', 'ys-switch ys-switch-sm');
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.id = id;
+  input.checked = Boolean(checked);
+  if (ariaLabel) input.setAttribute('aria-label', ariaLabel);
+  const track = makeEl('span', 'ys-switch-track');
+  wrap.appendChild(input);
+  wrap.appendChild(track);
+  return { wrap, input };
+}
+
+function createSectionShell({ id, sectionKey, iconName, titleText, extraRightEl = null }) {
+  const card = makeEl('section', 'ys-section-card yousub-drawer-card');
+  if (id) card.id = id;
+  card.dataset.ysSection = sectionKey;
+
+  const header = makeEl('div', 'ys-section-header');
+  header.tabIndex = 0;
+
+  const left = makeEl('div', 'ys-section-header-left');
+  const iconSlot = makeEl('span', 'ys-section-icon');
+  iconSlot.appendChild(createIcon(iconName, { size: 15 }));
+  const titleEl = makeEl('span', 'ys-section-title yousub-drawer-section-title', titleText);
+  left.appendChild(iconSlot);
+  left.appendChild(titleEl);
+
+  const right = makeEl('div', 'ys-section-header-right');
+  if (extraRightEl) right.appendChild(extraRightEl);
+  const collapseBtn = makeEl('button', 'ys-collapse-btn');
+  collapseBtn.type = 'button';
+  collapseBtn.dataset.ysCollapseToggle = 'true';
+  collapseBtn.setAttribute('aria-expanded', 'true');
+  collapseBtn.setAttribute('aria-label', `Toggle ${titleText}`);
+  collapseBtn.appendChild(createIcon('chevronDown', { size: 15 }));
+  right.appendChild(collapseBtn);
+
+  header.appendChild(left);
+  header.appendChild(right);
+
+  const body = makeEl('div', 'ys-section-body');
+  card.appendChild(header);
+  card.appendChild(body);
+
+  return { card, header, titleEl, right, body };
 }
 
 /**
@@ -104,6 +174,11 @@ let activeVideoId = null;
 let isTranslationActive = false;
 let isDualMode = false;
 let currentTargetLang = 'vi';
+let currentSourceMode = 'auto';
+let geminiKeyAvailable = false;
+let currentHideShorts = false;
+let currentShortsQuality = 'auto';
+let currentResumeEnabled = true;
 let currentAppearance = { ...DEFAULT_APPEARANCE };
 let currentFeatureToggles = { ...DEFAULT_FEATURE_TOGGLES };
 let fabTopPct = DEFAULT_FAB_TOP_PCT;
@@ -116,7 +191,10 @@ let fabBtn = null;
 let badgeEl = null;
 let backdropEl = null;
 let drawerEl = null;
+let drawerRefs = null;
+let reorderController = null;
 let dimTimer = null;
+let openLiveTimer = null;
 let lastPointerHandledAt = 0;
 
 let storageListener = null;
@@ -124,10 +202,36 @@ let fullscreenListener = null;
 let resizeListener = null;
 let keydownListener = null;
 
+let renderGen = 0;
+let lastBookmarksSig = '';
+let lastRecentsSig = '';
+let lastResumeCurrentTimeSec = 0;
+
 function clearDimTimer() {
   if (dimTimer) {
     clearTimeout(dimTimer);
     dimTimer = null;
+  }
+}
+
+function clearOpenLiveTimer() {
+  if (openLiveTimer) {
+    clearInterval(openLiveTimer);
+    openLiveTimer = null;
+  }
+}
+
+function startOpenLiveTimer() {
+  clearOpenLiveTimer();
+  openLiveTimer = setInterval(() => {
+    if (!isDrawerOpen || !drawerEl) {
+      clearOpenLiveTimer();
+      return;
+    }
+    syncDrawerContent().catch(() => {});
+  }, DRAWER_LIVE_SYNC_MS);
+  if (openLiveTimer && typeof openLiveTimer.unref === 'function') {
+    openLiveTimer.unref();
   }
 }
 
@@ -158,6 +262,7 @@ function syncMountHost() {
   const host = getMountHost();
   if (host && rootEl.parentNode !== host) {
     host.appendChild(rootEl);
+    DarkReaderShield.refresh();
   }
 }
 
@@ -221,55 +326,78 @@ function navigateToVideo(videoId, timeSec) {
   window.location.assign(url);
 }
 
-async function renderDrawerContent() {
-  if (!drawerEl || !isDrawerOpen) return;
+function openSettingsPage() {
+  if (typeof callbacks.onOpenSettings === 'function') {
+    callbacks.onOpenSettings();
+    return;
+  }
+  try {
+    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+      chrome.runtime.sendMessage({ type: 'YOUSUB_OPEN_SETTINGS' });
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Mount the Drawer's persistent section cards ONCE per drawer lifecycle.
+ * Subsequent updates patch nodes in place so 3s playback ticks never wipe focus,
+ * scroll offset, range slider drags, or active 2s reorder drags.
+ */
+function mountDrawerStructure() {
+  if (!drawerEl || drawerRefs) return;
   drawerEl.replaceChildren();
+  lastBookmarksSig = '';
+  lastRecentsSig = '';
 
   drawerEl.appendChild(makeEl('div', 'yousub-drawer-grab'));
 
-  // Header
+  // Sticky Header
   const header = makeEl('div', 'yousub-drawer-header');
   header.appendChild(makeEl('h3', 'yousub-drawer-title', 'YouSub'));
   const hdrActions = makeEl('div', 'yousub-drawer-header-actions');
 
-  const settingsIconBtn = makeEl(
-    'button',
-    'yousub-drawer-icon-btn',
-    msg('popupSettingsBtn', 'Settings')
-  );
+  const resetOrderBtn = makeEl('button', 'ys-icon-btn yousub-drawer-icon-btn');
+  resetOrderBtn.type = 'button';
+  resetOrderBtn.id = 'ys-drawer-reset-order-btn';
+  resetOrderBtn.setAttribute('aria-label', msg('popupResetOrderTitle', 'Reset section order'));
+  resetOrderBtn.title = msg('popupResetOrderTitle', 'Reset section order');
+  resetOrderBtn.appendChild(createIcon('rotateCcw', { size: 15 }));
+
+  const settingsIconBtn = makeEl('button', 'ys-icon-btn yousub-drawer-icon-btn');
   settingsIconBtn.type = 'button';
   settingsIconBtn.id = 'ys-drawer-settings-btn';
-  settingsIconBtn.addEventListener('click', () => {
-    openSettingsPage();
-  });
+  settingsIconBtn.setAttribute('aria-label', msg('popupSettingsBtn', 'Settings'));
+  settingsIconBtn.title = msg('popupSettingsBtn', 'Settings');
+  settingsIconBtn.appendChild(createIcon('settings', { size: 16 }));
+  settingsIconBtn.addEventListener('click', () => openSettingsPage());
 
-  const closeBtn = makeEl('button', 'yousub-drawer-icon-btn', '✕');
+  const closeBtn = makeEl('button', 'ys-icon-btn yousub-drawer-icon-btn');
   closeBtn.type = 'button';
   closeBtn.id = 'ys-drawer-close-btn';
   closeBtn.setAttribute('aria-label', msg('mobileDrawerClose', 'Close controls'));
+  closeBtn.appendChild(createIcon('close', { size: 16 }));
   closeBtn.addEventListener('click', () => MobileDrawer.close());
 
+  hdrActions.appendChild(resetOrderBtn);
   hdrActions.appendChild(settingsIconBtn);
   hdrActions.appendChild(closeBtn);
   header.appendChild(hdrActions);
   drawerEl.appendChild(header);
 
-  // Card 1: Subtitle Controls
-  const subCard = makeEl('div', 'yousub-drawer-card');
-  subCard.id = 'ys-drawer-subs';
-  subCard.appendChild(
-    makeEl('div', 'yousub-drawer-section-title', msg('mobileDrawerSubtitlesTitle', 'Subtitles'))
-  );
+  const sectionsHost = makeEl('div', 'yousub-drawer-sections');
+  sectionsHost.id = 'ys-drawer-sections-host';
 
-  const langObj = YOUSUB_PROVIDERS.languages.find((l) => l.code === currentTargetLang);
-  const langName = langObj ? langObj.name : currentTargetLang.toUpperCase();
-  const translateBtn = makeEl(
-    'button',
-    `yousub-drawer-primary-btn${isTranslationActive ? ' yousub-btn-active' : ''}`,
-    isTranslationActive
-      ? msg('mobileDrawerStopTranslation', 'Stop Subtitles')
-      : msg('popupTranslateTo', `Translate to ${langName}`)
-  );
+  // --- Card 1: Subtitles ---
+  const subsShell = createSectionShell({
+    id: 'ys-drawer-subs',
+    sectionKey: 'subs',
+    iconName: 'translate',
+    titleText: msg('mobileDrawerSubtitlesTitle', 'Subtitles'),
+  });
+
+  const translateBtn = makeEl('button', 'ys-btn ys-btn-primary yousub-drawer-primary-btn', '');
   translateBtn.type = 'button';
   translateBtn.id = 'ys-drawer-translate-btn';
   translateBtn.addEventListener('click', () => {
@@ -277,21 +405,20 @@ async function renderDrawerContent() {
     isTranslationActive = nextState;
     updateFabVisualState();
     if (typeof callbacks.onToggleTranslation === 'function') {
-      callbacks.onToggleTranslation(nextState, currentTargetLang, activeVideoId);
+      if (currentSourceMode === 'ai_video') {
+        callbacks.onToggleTranslation(nextState, currentTargetLang, activeVideoId, 'ai_video');
+      } else {
+        callbacks.onToggleTranslation(nextState, currentTargetLang, activeVideoId);
+      }
     }
-    renderDrawerContent().catch(() => {});
+    syncSubtitleSection();
   });
-  subCard.appendChild(translateBtn);
+  subsShell.body.appendChild(translateBtn);
 
   const rowModeLang = makeEl('div', 'yousub-drawer-row');
-  const dualBtn = makeEl(
-    'button',
-    `yousub-drawer-btn${isDualMode ? ' yousub-btn-on' : ''}`,
-    `${msg('popupDualSubtitles', 'Dual Subtitles')}: ${isDualMode ? 'ON' : 'OFF'}`
-  );
+  const dualBtn = makeEl('button', 'yousub-drawer-btn', '');
   dualBtn.type = 'button';
   dualBtn.id = 'ys-drawer-dual-btn';
-  dualBtn.setAttribute('aria-pressed', isDualMode ? 'true' : 'false');
   dualBtn.addEventListener('click', () => {
     isDualMode = !isDualMode;
     const storage = getStorageApi();
@@ -301,10 +428,10 @@ async function renderDrawerContent() {
     if (typeof callbacks.onToggleDualMode === 'function') {
       callbacks.onToggleDualMode(isDualMode);
     }
-    renderDrawerContent().catch(() => {});
+    syncSubtitleSection();
   });
 
-  const langSelect = makeEl('select', 'yousub-drawer-select');
+  const langSelect = makeEl('select', 'ys-select yousub-drawer-select');
   langSelect.id = 'ys-drawer-lang-select';
   langSelect.setAttribute('aria-label', msg('optionsTargetLanguage', 'Target Language'));
   YOUSUB_PROVIDERS.languages
@@ -315,7 +442,6 @@ async function renderDrawerContent() {
       opt.textContent = l.name;
       langSelect.appendChild(opt);
     });
-  langSelect.value = currentTargetLang;
   langSelect.addEventListener('change', () => {
     currentTargetLang = langSelect.value;
     const storage = getStorageApi();
@@ -325,48 +451,89 @@ async function renderDrawerContent() {
     if (typeof callbacks.onChangeTargetLang === 'function') {
       callbacks.onChangeTargetLang(currentTargetLang);
     }
-    renderDrawerContent().catch(() => {});
+    syncSubtitleSection();
   });
 
   rowModeLang.appendChild(dualBtn);
   rowModeLang.appendChild(langSelect);
-  subCard.appendChild(rowModeLang);
+  subsShell.body.appendChild(rowModeLang);
 
-  // Font size controls
+  // Source Mode Selector row (Phase 94/97)
+  const sourceRow = makeEl('div', 'yousub-drawer-row');
+  sourceRow.appendChild(makeEl('span', 'yousub-drawer-label', msg('popupFieldSource', 'Source')));
+  const sourceSelect = makeEl('select', 'ys-select yousub-drawer-select');
+  sourceSelect.id = 'ys-drawer-source-select';
+  sourceSelect.setAttribute('aria-label', msg('popupSourceAriaLabel', 'Translation Source'));
+  [
+    { val: 'auto', text: msg('sourceModeAuto', 'Auto (Transcript → AI)') },
+    { val: 'transcript_only', text: msg('sourceModeTranscriptOnly', 'Transcript only') },
+    { val: 'ai_video', text: msg('sourceModeAiVideo', 'AI Audio/Video (this video)') },
+  ].forEach(({ val, text }) => {
+    const opt = document.createElement('option');
+    opt.value = val;
+    opt.textContent = text;
+    sourceSelect.appendChild(opt);
+  });
+  sourceSelect.addEventListener('change', () => {
+    const nextMode = sourceSelect.value || 'auto';
+    if (nextMode === 'ai_video' && !geminiKeyAvailable) {
+      syncSubtitleSection();
+      return;
+    }
+    currentSourceMode = nextMode;
+    if (nextMode === 'auto' || nextMode === 'transcript_only') {
+      const storage = getStorageApi();
+      if (storage) {
+        Promise.resolve(storage.local.set({ [TRANSLATION_SOURCE_MODE_KEY]: nextMode })).catch(
+          () => {}
+        );
+      }
+    }
+    if (typeof callbacks.onChangeSourceMode === 'function') {
+      callbacks.onChangeSourceMode(nextMode);
+    }
+    syncSubtitleSection();
+  });
+  sourceRow.appendChild(sourceSelect);
+  subsShell.body.appendChild(sourceRow);
+
+  // Font size row
   const fontRow = makeEl('div', 'yousub-drawer-row');
-  const fontVal = Number(currentAppearance.fontSize) || 1.5;
-  fontRow.appendChild(makeEl('span', '', msg('optionsFontSize', 'Font Size')));
+  fontRow.appendChild(makeEl('span', 'yousub-drawer-label', msg('optionsFontSize', 'Font Size')));
   const fontControls = makeEl('div', 'yousub-drawer-chips');
   const fontDec = makeEl('button', 'yousub-drawer-btn', 'A-');
   fontDec.type = 'button';
   fontDec.id = 'ys-drawer-font-dec';
-  const fontBadge = makeEl('span', 'yousub-drawer-btn', `${fontVal.toFixed(1)}em`);
+  const fontBadge = makeEl('span', 'yousub-drawer-btn yousub-drawer-metric', '1.5em');
   fontBadge.id = 'ys-drawer-font-val';
   const fontInc = makeEl('button', 'yousub-drawer-btn', 'A+');
   fontInc.type = 'button';
   fontInc.id = 'ys-drawer-font-inc';
 
   fontDec.addEventListener('click', async () => {
-    const nextSize = Math.round(clamp(fontVal - 0.1, 1.0, 3.0) * 10) / 10;
+    const curSize = Number(currentAppearance.fontSize) || 1.5;
+    const nextSize = Math.round(clamp(curSize - 0.1, 1.0, 3.0) * 10) / 10;
     await updateAppearancePatch({ fontSize: nextSize });
-    renderDrawerContent().catch(() => {});
+    syncSubtitleSection();
   });
   fontInc.addEventListener('click', async () => {
-    const nextSize = Math.round(clamp(fontVal + 0.1, 1.0, 3.0) * 10) / 10;
+    const curSize = Number(currentAppearance.fontSize) || 1.5;
+    const nextSize = Math.round(clamp(curSize + 0.1, 1.0, 3.0) * 10) / 10;
     await updateAppearancePatch({ fontSize: nextSize });
-    renderDrawerContent().catch(() => {});
+    syncSubtitleSection();
   });
 
   fontControls.appendChild(fontDec);
   fontControls.appendChild(fontBadge);
   fontControls.appendChild(fontInc);
   fontRow.appendChild(fontControls);
-  subCard.appendChild(fontRow);
+  subsShell.body.appendChild(fontRow);
 
-  // Position & touch drag controls
+  // Position & drag handles row
   const posRow = makeEl('div', 'yousub-drawer-row');
-  const curBottom = Number(currentAppearance.posBottom) || 20;
-  posRow.appendChild(makeEl('span', '', msg('mobileDrawerPosition', 'Position')));
+  posRow.appendChild(
+    makeEl('span', 'yousub-drawer-label', msg('mobileDrawerPosition', 'Position'))
+  );
   const posSlider = document.createElement('input');
   posSlider.type = 'range';
   posSlider.id = 'ys-drawer-pos-slider';
@@ -374,19 +541,15 @@ async function renderDrawerContent() {
   posSlider.min = '20';
   posSlider.max = '400';
   posSlider.step = '10';
-  posSlider.value = String(clamp(curBottom, 20, 400));
+  posSlider.value = String(clamp(Number(currentAppearance.posBottom) || 20, 20, 400));
   posSlider.addEventListener('input', () => {
     updateAppearancePatch({ posBottom: parseInt(posSlider.value, 10) }).catch(() => {});
   });
   posRow.appendChild(posSlider);
 
-  const handlesVisible =
-    typeof Overlay?.areTouchHandlesVisible === 'function'
-      ? Overlay.areTouchHandlesVisible()
-      : false;
   const dragToggleBtn = makeEl(
     'button',
-    `yousub-drawer-btn${handlesVisible ? ' yousub-btn-on' : ''}`,
+    'yousub-drawer-btn',
     msg('mobileDrawerDragHandles', 'Drag Handles')
   );
   dragToggleBtn.type = 'button';
@@ -395,7 +558,7 @@ async function renderDrawerContent() {
     if (typeof Overlay?.setTouchHandlesVisible === 'function') {
       Overlay.setTouchHandlesVisible(!Overlay.areTouchHandlesVisible());
     }
-    renderDrawerContent().catch(() => {});
+    syncSubtitleSection();
   });
 
   const resetPosBtn = makeEl(
@@ -413,274 +576,147 @@ async function renderDrawerContent() {
       Overlay.setTouchHandlesVisible(false);
     }
     updateAppearancePatch({ posBottom: DEFAULT_APPEARANCE.posBottom }).catch(() => {});
-    renderDrawerContent().catch(() => {});
+    syncSubtitleSection();
   });
 
   posRow.appendChild(dragToggleBtn);
   posRow.appendChild(resetPosBtn);
-  subCard.appendChild(posRow);
-  drawerEl.appendChild(subCard);
+  subsShell.body.appendChild(posRow);
 
-  // Card 2: Playback & Auto-Resume
-  const resumeCard = makeEl('div', 'yousub-drawer-card');
-  resumeCard.id = 'ys-drawer-resume';
+  // --- Card 2: YouTube Shorts (Phase 94/97) ---
+  const shortsShell = createSectionShell({
+    id: 'ys-drawer-shorts',
+    sectionKey: 'shorts',
+    iconName: 'shorts',
+    titleText: msg('popupSectionShorts', 'YouTube Shorts'),
+  });
 
-  const storageForToggles = getStorageApi();
-  const [resumeState, freshToggleRes] = await Promise.all([
-    Promise.resolve(PlaybackResume?.getCurrentState?.()).catch(() => null),
-    storageForToggles?.local?.get
-      ? Promise.resolve(storageForToggles.local.get([FEATURE_TOGGLES_KEY])).catch(() => null)
-      : Promise.resolve(null),
-  ]);
-  if (freshToggleRes && FEATURE_TOGGLES_KEY in freshToggleRes) {
-    currentFeatureToggles = normalizeFeatureToggles(freshToggleRes[FEATURE_TOGGLES_KEY]);
-  }
-  const resumeEnabled = resumeState?.settings?.enabled !== false;
-  const record = resumeState?.record || null;
-
-  const resumeHeader = makeEl('div', 'yousub-drawer-row');
-  resumeHeader.appendChild(
-    makeEl('div', 'yousub-drawer-section-title', msg('popupResumeTitle', 'Playback Resume'))
+  const hideShortsRow = makeEl('div', 'yousub-drawer-row');
+  const hideShortsLabel = makeEl(
+    'label',
+    'yousub-drawer-label',
+    msg('shortsHideAllLabel', 'Hide All Shorts')
   );
+  hideShortsLabel.setAttribute('for', 'ys-drawer-hide-shorts-toggle');
+  const hideShortsSwitch = buildSwitch(
+    'ys-drawer-hide-shorts-toggle',
+    currentHideShorts,
+    msg('shortsHideAllLabel', 'Hide All Shorts')
+  );
+  hideShortsSwitch.input.addEventListener('change', () => {
+    currentHideShorts = Boolean(hideShortsSwitch.input.checked);
+    const storage = getStorageApi();
+    if (storage) {
+      Promise.resolve(storage.local.set({ [HIDE_SHORTS_KEY]: currentHideShorts })).catch(() => {});
+    }
+    if (typeof ShortsController?.setHideShorts === 'function') {
+      ShortsController.setHideShorts(currentHideShorts);
+    }
+  });
+  hideShortsRow.appendChild(hideShortsLabel);
+  hideShortsRow.appendChild(hideShortsSwitch.wrap);
+  shortsShell.body.appendChild(hideShortsRow);
 
-  const resumeHdrBtns = makeEl('div', 'yousub-drawer-chips');
-  const resumeToggleBtn = makeEl(
+  const shortsQualityRow = makeEl('div', 'yousub-drawer-row');
+  shortsQualityRow.appendChild(
+    makeEl('span', 'yousub-drawer-label', msg('shortsQualityLabel', 'Shorts Quality'))
+  );
+  const shortsQualitySelect = makeEl('select', 'ys-select yousub-drawer-select');
+  shortsQualitySelect.id = 'ys-drawer-shorts-quality-select';
+  shortsQualitySelect.setAttribute('aria-label', msg('shortsQualityLabel', 'Shorts Quality'));
+  SHORTS_QUALITY_OPTIONS.forEach((optCfg) => {
+    const opt = document.createElement('option');
+    opt.value = optCfg.id;
+    opt.textContent = optCfg.label;
+    shortsQualitySelect.appendChild(opt);
+  });
+  shortsQualitySelect.addEventListener('change', () => {
+    currentShortsQuality = shortsQualitySelect.value || 'auto';
+    const storage = getStorageApi();
+    if (storage) {
+      Promise.resolve(storage.local.set({ [SHORTS_QUALITY_KEY]: currentShortsQuality })).catch(
+        () => {}
+      );
+    }
+    if (typeof ShortsController?.applyQuality === 'function') {
+      ShortsController.applyQuality(currentShortsQuality, { persist: true }).catch(() => {});
+    }
+  });
+  shortsQualityRow.appendChild(shortsQualitySelect);
+  shortsShell.body.appendChild(shortsQualityRow);
+
+  const openWatchBtn = makeEl(
     'button',
-    `yousub-drawer-btn${resumeEnabled ? ' yousub-btn-on' : ''}`,
-    resumeEnabled ? 'Auto: ON' : 'Auto: OFF'
+    'ys-btn ys-btn-sm yousub-drawer-watch-btn hidden',
+    msg('shortsOpenAsWatchBtn', 'Open as standard video (/watch)')
   );
+  openWatchBtn.type = 'button';
+  openWatchBtn.id = 'ys-drawer-shorts-open-watch-btn';
+  openWatchBtn.addEventListener('click', () => {
+    if (!activeVideoId) return;
+    const url = getWatchFallbackUrl(activeVideoId, lastResumeCurrentTimeSec);
+    if (url && typeof window !== 'undefined') {
+      window.location.assign(url);
+    }
+  });
+  shortsShell.body.appendChild(openWatchBtn);
+
+  // --- Card 3: Playback Resume ---
+  const resumeToggleBtn = makeEl('button', 'yousub-drawer-btn', 'Auto: ON');
   resumeToggleBtn.type = 'button';
   resumeToggleBtn.id = 'ys-drawer-resume-toggle';
   resumeToggleBtn.addEventListener('click', async () => {
-    await PlaybackResumeStore.saveSettings({ enabled: !resumeEnabled });
-    renderDrawerContent().catch(() => {});
+    currentResumeEnabled = !currentResumeEnabled;
+    await PlaybackResumeStore.saveSettings({ enabled: currentResumeEnabled });
+    syncDrawerContent().catch(() => {});
   });
-  resumeHdrBtns.appendChild(resumeToggleBtn);
 
-  if (!isShortsPath() && activeVideoId && currentFeatureToggles.resumeBookmarks !== false) {
-    const noteInput = document.createElement('input');
-    noteInput.type = 'text';
-    noteInput.id = 'ys-drawer-bookmark-note';
-    noteInput.className = 'yousub-drawer-select';
-    noteInput.maxLength = 80;
-    noteInput.placeholder = msg('popupResumeBookmarkNotePlaceholder', 'Note (optional)...');
-    resumeHdrBtns.appendChild(noteInput);
+  const resumeShell = createSectionShell({
+    id: 'ys-drawer-resume',
+    sectionKey: 'resume',
+    iconName: 'bookmark',
+    titleText: msg('popupResumeTitle', 'Playback Resume'),
+    extraRightEl: resumeToggleBtn,
+  });
 
-    const bookmarkBtn = makeEl(
-      'button',
-      'yousub-drawer-btn yousub-pill-primary',
-      msg('popupResumeBookmarkBtn', '+ Bookmark')
-    );
-    bookmarkBtn.type = 'button';
-    bookmarkBtn.id = 'ys-drawer-bookmark-btn';
-    bookmarkBtn.addEventListener('click', async () => {
-      const customNote = (noteInput.value || '').trim();
-      await PlaybackResume.addCurrentBookmark(customNote);
-      noteInput.value = '';
-      renderDrawerContent().catch(() => {});
-    });
-    resumeHdrBtns.appendChild(bookmarkBtn);
-  }
-  resumeHeader.appendChild(resumeHdrBtns);
-  resumeCard.appendChild(resumeHeader);
+  const bookmarkControlsHost = makeEl('div', 'yousub-drawer-row yousub-drawer-bookmark-row');
+  const speedRow = makeEl('div', 'yousub-drawer-chips hidden');
+  const timelineSlot = makeEl('div', 'yousub-drawer-slot');
+  const bookmarksSlot = makeEl('div', 'yousub-drawer-slot');
+  resumeShell.body.appendChild(bookmarkControlsHost);
+  resumeShell.body.appendChild(speedRow);
+  resumeShell.body.appendChild(timelineSlot);
+  resumeShell.body.appendChild(bookmarksSlot);
 
-  if (!isShortsPath() && activeVideoId) {
-    if (resumeState?.playbackRate && Math.abs(resumeState.playbackRate - 1) >= 0.01) {
-      resumeCard.appendChild(
-        makeEl(
-          'div',
-          'yousub-drawer-chips',
-          `${msg('popupResumeSpeedLabel', 'Speed')}: ${resumeState.playbackRate}x`
-        )
-      );
-    }
-    const timelineModel = buildResumeTimelineModel(record, {
-      currentTimeSec: resumeState?.currentTimeSec || 0,
-      durationSec: resumeState?.durationSec || 0,
-      includeQuickJumps: currentFeatureToggles.resumeQuickJumps !== false,
-      includeCheckpoints: currentFeatureToggles.resumeCheckpoints !== false,
-      msgFn: msg,
-    });
-    if (timelineModel.nodes.length > 0) {
-      const tlWrap = makeEl('div', 'yousub-drawer-timeline');
-      tlWrap.id = 'ys-drawer-timeline';
-      const tlHdr = makeEl('div', 'yousub-drawer-tl-header');
-      tlHdr.appendChild(
-        makeEl(
-          'span',
-          'yousub-drawer-section-title',
-          msg('popupResumeTimelineLabel', 'Playback Timeline')
-        )
-      );
-      const tlSpan = makeEl('span', 'yousub-drawer-tl-span');
-      tlHdr.appendChild(tlSpan);
-      const tlTrack = makeEl('div', 'yousub-tl-track');
-      tlTrack.id = 'ys-drawer-timeline-track';
-      const tlTree = makeEl('div', 'yousub-tl-tree');
-      tlTree.id = 'ys-drawer-timeline-tree';
+  // --- Card 4: Listening Tools (Addons: Sleep Timer & A-B Loop) ---
+  const toolsShell = createSectionShell({
+    id: 'ys-drawer-tools',
+    sectionKey: 'tools',
+    iconName: 'clock',
+    titleText: msg('popupSectionTools', 'Listening Tools'),
+  });
+  const addonHost = makeEl('div', 'yousub-drawer-row');
+  addonHost.id = 'ys-drawer-addons';
+  toolsShell.body.appendChild(addonHost);
 
-      tlWrap.appendChild(tlHdr);
-      tlWrap.appendChild(tlTrack);
-      tlWrap.appendChild(tlTree);
-      populateResumeTimelineDom(document, {
-        trackEl: tlTrack,
-        treeEl: tlTree,
-        spanEl: tlSpan,
-        model: timelineModel,
-        prefix: 'yousub-tl',
-        onSeek: async (node) => {
-          await PlaybackResume.seekTo(node.timeSec, {
-            allowResetToZero: Boolean(node.allowResetToZero),
-          });
-          renderDrawerContent().catch(() => {});
-        },
-      });
-      resumeCard.appendChild(tlWrap);
-    }
+  // --- Card 5: Recent Videos ---
+  const recentCountBadge = makeEl('span', 'ys-badge', '0');
+  const recentShell = createSectionShell({
+    id: 'ys-drawer-recent',
+    sectionKey: 'recent',
+    iconName: 'history',
+    titleText: msg('popupResumeRecentTitle', 'Recent Audio / Videos'),
+    extraRightEl: recentCountBadge,
+  });
+  const recentListHost = makeEl('div', 'yousub-drawer-recent-list');
+  recentShell.body.appendChild(recentListHost);
 
-    const bookmarks = Array.isArray(record?.bookmarks) ? record.bookmarks : [];
-    if (bookmarks.length > 0 && currentFeatureToggles.resumeBookmarks !== false) {
-      const bmRow = makeEl('div', 'yousub-drawer-chips');
-      bmRow.id = 'ys-drawer-bookmarks';
-      bookmarks.forEach((bm) => {
-        const chip = makeEl('span', 'yousub-drawer-bookmark-chip');
-        const jumpBtn = makeEl(
-          'button',
-          'yousub-drawer-bookmark-jump',
-          `${formatTimestamp(bm.timeSec)} ${bm.label || ''}`.trim()
-        );
-        jumpBtn.type = 'button';
-        jumpBtn.addEventListener('click', async () => {
-          await PlaybackResume.seekTo(bm.timeSec);
-          renderDrawerContent().catch(() => {});
-        });
-        const editBtn = makeEl('button', 'yousub-drawer-bookmark-jump', '✎');
-        editBtn.type = 'button';
-        editBtn.setAttribute('aria-label', `Edit bookmark ${bm.label || ''}`.trim());
-        editBtn.addEventListener('click', () => {
-          const inp = document.createElement('input');
-          inp.type = 'text';
-          inp.className = 'yousub-drawer-select';
-          inp.maxLength = 80;
-          inp.value = bm.label || '';
-          const saveEdit = async () => {
-            await PlaybackResumeStore.updateBookmarkLabel(activeVideoId, bm.id, inp.value);
-            renderDrawerContent().catch(() => {});
-          };
-          inp.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') saveEdit();
-          });
-          const saveBtn = makeEl('button', 'yousub-drawer-bookmark-jump', '✓');
-          saveBtn.type = 'button';
-          saveBtn.addEventListener('click', saveEdit);
-          chip.replaceChildren(inp, saveBtn);
-          inp.focus();
-        });
-
-        const delBtn = makeEl('button', 'yousub-drawer-bookmark-del', '×');
-        delBtn.type = 'button';
-        delBtn.setAttribute('aria-label', `Remove bookmark ${bm.label || ''}`.trim());
-        delBtn.addEventListener('click', async () => {
-          await PlaybackResumeStore.removeBookmark(activeVideoId, bm.id);
-          renderDrawerContent().catch(() => {});
-        });
-        chip.appendChild(jumpBtn);
-        chip.appendChild(editBtn);
-        chip.appendChild(delBtn);
-        bmRow.appendChild(chip);
-      });
-      resumeCard.appendChild(bmRow);
-    }
-  }
-
-  // Extension slot for subsequent Audiobook/Mobile addons (Phases 87–88)
-  if (addons.size > 0) {
-    const addonHost = makeEl('div', 'yousub-drawer-row');
-    addonHost.id = 'ys-drawer-addons';
-    for (const renderFn of addons.values()) {
-      try {
-        await Promise.resolve(
-          renderFn(addonHost, {
-            videoId: activeVideoId,
-            record,
-            featureToggles: { ...currentFeatureToggles },
-            refresh: () => renderDrawerContent().catch(() => {}),
-          })
-        );
-      } catch {
-        /* isolate addon errors */
-      }
-    }
-    if (addonHost.children.length > 0) {
-      resumeCard.appendChild(addonHost);
-    }
-  }
-
-  // Recent Audio/Videos list
-  if (currentFeatureToggles.resumeRecentHistory !== false) {
-    const recents = await PlaybackResumeStore.listRecentVideos(6);
-    const recentHeader = makeEl('div', 'yousub-drawer-row');
-    recentHeader.appendChild(
-      makeEl(
-        'span',
-        'yousub-drawer-section-title',
-        `${msg('popupResumeRecentTitle', 'Recent Audio / Videos')} (${recents.length})`
-      )
-    );
-    resumeCard.appendChild(recentHeader);
-
-    if (recents.length === 0) {
-      resumeCard.appendChild(
-        makeEl('div', '', msg('popupResumeNoRecent', 'No saved playback positions yet.'))
-      );
-    } else {
-      recents.forEach((rec) => {
-        const row = makeEl('div', 'yousub-drawer-recent-row');
-        const mainBtn = makeEl('button', 'yousub-drawer-recent-main');
-        mainBtn.type = 'button';
-        mainBtn.appendChild(makeEl('div', 'yousub-drawer-recent-title', rec.title || rec.videoId));
-        const curSec = Math.floor(Number(rec.lastTimeSec || rec.furthestTimeSec) || 0);
-        const durSec = Math.floor(Number(rec.durationSec) || 0);
-        mainBtn.appendChild(
-          makeEl(
-            'div',
-            'yousub-drawer-recent-meta',
-            durSec > 0
-              ? `${formatTimestamp(curSec)} / ${formatTimestamp(durSec)}`
-              : formatTimestamp(curSec)
-          )
-        );
-        if (durSec > 0) {
-          const bar = makeEl('div', 'yousub-drawer-progress');
-          const fill = makeEl('div', 'yousub-drawer-progress-fill');
-          fill.style.width = `${clamp(Math.round((curSec / durSec) * 100), 0, 100)}%`;
-          bar.appendChild(fill);
-          mainBtn.appendChild(bar);
-        }
-        mainBtn.addEventListener('click', () => {
-          if (rec.videoId === activeVideoId) {
-            PlaybackResume.seekTo(curSec).then(() => renderDrawerContent().catch(() => {}));
-          } else {
-            navigateToVideo(rec.videoId, curSec);
-          }
-        });
-
-        const delBtn = makeEl('button', 'yousub-drawer-bookmark-del', '×');
-        delBtn.type = 'button';
-        delBtn.setAttribute('aria-label', `Remove ${rec.title || rec.videoId}`);
-        delBtn.addEventListener('click', async () => {
-          await PlaybackResumeStore.clearVideoRecord(rec.videoId);
-          renderDrawerContent().catch(() => {});
-        });
-
-        row.appendChild(mainBtn);
-        row.appendChild(delBtn);
-        resumeCard.appendChild(row);
-      });
-    }
-  }
-
-  drawerEl.appendChild(resumeCard);
+  sectionsHost.appendChild(subsShell.card);
+  sectionsHost.appendChild(shortsShell.card);
+  sectionsHost.appendChild(resumeShell.card);
+  sectionsHost.appendChild(toolsShell.card);
+  sectionsHost.appendChild(recentShell.card);
+  drawerEl.appendChild(sectionsHost);
 
   // Footer
   const footer = makeEl('div', 'yousub-drawer-footer');
@@ -709,20 +745,459 @@ async function renderDrawerContent() {
   footer.appendChild(hideBtn);
   footer.appendChild(fullOptBtn);
   drawerEl.appendChild(footer);
+
+  reorderController = initSectionReorder(sectionsHost, {
+    surfaceId: 'drawer',
+    storageKey: PANEL_ORDER_DRAWER_KEY,
+    defaultOrder: DRAWER_DEFAULT_SECTION_ORDER,
+  });
+  resetOrderBtn.addEventListener('click', () => {
+    reorderController?.resetOrder().catch(() => {});
+  });
+
+  drawerRefs = {
+    sectionsHost,
+    translateBtn,
+    dualBtn,
+    langSelect,
+    sourceRow,
+    sourceSelect,
+    fontBadge,
+    posSlider,
+    dragToggleBtn,
+    shortsCard: shortsShell.card,
+    hideShortsInput: hideShortsSwitch.input,
+    shortsQualitySelect,
+    openWatchBtn,
+    resumeToggleBtn,
+    bookmarkControlsHost,
+    speedRow,
+    timelineSlot,
+    bookmarksSlot,
+    toolsCard: toolsShell.card,
+    addonHost,
+    recentCard: recentShell.card,
+    recentCountBadge,
+    recentListHost,
+  };
 }
 
-function openSettingsPage() {
-  if (typeof callbacks.onOpenSettings === 'function') {
-    callbacks.onOpenSettings();
+function syncSubtitleSection() {
+  if (!drawerRefs) return;
+  const langObj = YOUSUB_PROVIDERS.languages.find((l) => l.code === currentTargetLang);
+  const langName = langObj ? langObj.name : currentTargetLang.toUpperCase();
+
+  drawerRefs.translateBtn.classList.toggle('yousub-btn-active', Boolean(isTranslationActive));
+  drawerRefs.translateBtn.textContent = isTranslationActive
+    ? msg('mobileDrawerStopTranslation', 'Stop Subtitles')
+    : msg('popupTranslateTo', `Translate to ${langName}`);
+
+  drawerRefs.dualBtn.classList.toggle('yousub-btn-on', Boolean(isDualMode));
+  drawerRefs.dualBtn.setAttribute('aria-pressed', isDualMode ? 'true' : 'false');
+  drawerRefs.dualBtn.textContent = `${msg('popupDualSubtitles', 'Dual Subtitles')}: ${isDualMode ? 'ON' : 'OFF'}`;
+
+  if (drawerRefs.langSelect.value !== currentTargetLang) {
+    drawerRefs.langSelect.value = currentTargetLang;
+  }
+
+  drawerRefs.sourceRow.classList.toggle(
+    'hidden',
+    currentFeatureToggles.popupSourceSelector === false
+  );
+  const aiOpt = drawerRefs.sourceSelect.querySelector('option[value="ai_video"]');
+  if (aiOpt) {
+    aiOpt.disabled = !geminiKeyAvailable;
+    aiOpt.textContent = geminiKeyAvailable
+      ? msg('sourceModeAiVideo', 'AI Audio/Video (this video)')
+      : msg('sourceModeAiVideoNeedsKey', 'AI Audio/Video (Gemini key required)');
+  }
+  if (drawerRefs.sourceSelect.value !== currentSourceMode) {
+    drawerRefs.sourceSelect.value = currentSourceMode;
+  }
+
+  const fontVal = Number(currentAppearance.fontSize) || 1.5;
+  drawerRefs.fontBadge.textContent = `${fontVal.toFixed(1)}em`;
+
+  if (document.activeElement !== drawerRefs.posSlider) {
+    drawerRefs.posSlider.value = String(clamp(Number(currentAppearance.posBottom) || 20, 20, 400));
+  }
+
+  const handlesVisible =
+    typeof Overlay?.areTouchHandlesVisible === 'function'
+      ? Overlay.areTouchHandlesVisible()
+      : false;
+  drawerRefs.dragToggleBtn.classList.toggle('yousub-btn-on', Boolean(handlesVisible));
+}
+
+function syncShortsSection() {
+  if (!drawerRefs) return;
+  const enabled = currentFeatureToggles.shortsControls !== false;
+  drawerRefs.shortsCard.classList.toggle('hidden', !enabled);
+  drawerRefs.hideShortsInput.checked = Boolean(currentHideShorts);
+  if (drawerRefs.shortsQualitySelect.value !== currentShortsQuality) {
+    drawerRefs.shortsQualitySelect.value = currentShortsQuality;
+  }
+  const onShorts = isShortsPath() && Boolean(activeVideoId);
+  drawerRefs.openWatchBtn.classList.toggle('hidden', !onShorts);
+}
+
+function ensureBookmarkControlsMounted(showBookmarks) {
+  if (!drawerRefs) return;
+  const host = drawerRefs.bookmarkControlsHost;
+  if (!showBookmarks) {
+    if (host.children.length > 0) host.replaceChildren();
+    host.classList.add('hidden');
     return;
   }
-  try {
-    if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-      chrome.runtime.sendMessage({ type: 'YOUSUB_OPEN_SETTINGS' });
-    }
-  } catch {
-    /* ignore */
+  host.classList.remove('hidden');
+  // Never recreate the input/button if already mounted so user typing & focus survive 3s ticks!
+  if (host.querySelector('#ys-drawer-bookmark-btn')) return;
+
+  const noteInput = document.createElement('input');
+  noteInput.type = 'text';
+  noteInput.id = 'ys-drawer-bookmark-note';
+  noteInput.className = 'ys-input yousub-drawer-note-input';
+  noteInput.maxLength = 80;
+  noteInput.placeholder = msg('popupResumeBookmarkNotePlaceholder', 'Note (optional)...');
+
+  const bookmarkBtn = makeEl(
+    'button',
+    'yousub-drawer-btn yousub-pill-primary',
+    msg('popupResumeBookmarkBtn', '+ Bookmark')
+  );
+  bookmarkBtn.type = 'button';
+  bookmarkBtn.id = 'ys-drawer-bookmark-btn';
+  bookmarkBtn.addEventListener('click', async () => {
+    const customNote = (noteInput.value || '').trim();
+    await PlaybackResume.addCurrentBookmark(customNote);
+    noteInput.value = '';
+    syncDrawerContent().catch(() => {});
+  });
+
+  host.appendChild(noteInput);
+  host.appendChild(bookmarkBtn);
+}
+
+function syncResumeSection(resumeState) {
+  if (!drawerRefs) return;
+  currentResumeEnabled = resumeState?.settings?.enabled !== false;
+  const record = resumeState?.record || null;
+  lastResumeCurrentTimeSec = Number(resumeState?.currentTimeSec) || 0;
+
+  drawerRefs.resumeToggleBtn.classList.toggle('yousub-btn-on', currentResumeEnabled);
+  drawerRefs.resumeToggleBtn.textContent = currentResumeEnabled ? 'Auto: ON' : 'Auto: OFF';
+
+  const onWatch = !isShortsPath() && Boolean(activeVideoId);
+  const showBookmarks = onWatch && currentFeatureToggles.resumeBookmarks !== false;
+  ensureBookmarkControlsMounted(showBookmarks);
+
+  if (onWatch && resumeState?.playbackRate && Math.abs(resumeState.playbackRate - 1) >= 0.01) {
+    drawerRefs.speedRow.textContent = `${msg('popupResumeSpeedLabel', 'Speed')}: ${resumeState.playbackRate}x`;
+    drawerRefs.speedRow.classList.remove('hidden');
+  } else {
+    drawerRefs.speedRow.classList.add('hidden');
   }
+
+  // Linear Timeline
+  if (onWatch) {
+    const timelineModel = buildResumeTimelineModel(record, {
+      currentTimeSec: resumeState?.currentTimeSec || 0,
+      durationSec: resumeState?.durationSec || 0,
+      includeQuickJumps: currentFeatureToggles.resumeQuickJumps !== false,
+      includeCheckpoints: currentFeatureToggles.resumeCheckpoints !== false,
+      msgFn: msg,
+    });
+    if (timelineModel.nodes.length > 0) {
+      let tlWrap = drawerRefs.timelineSlot.querySelector('#ys-drawer-timeline');
+      let tlTrack;
+      let tlTree;
+      let tlSpan;
+      if (!tlWrap) {
+        tlWrap = makeEl('div', 'yousub-drawer-timeline');
+        tlWrap.id = 'ys-drawer-timeline';
+        const tlHdr = makeEl('div', 'yousub-drawer-tl-header');
+        tlHdr.appendChild(
+          makeEl(
+            'span',
+            'yousub-drawer-section-title',
+            msg('popupResumeTimelineLabel', 'Playback Timeline')
+          )
+        );
+        tlSpan = makeEl('span', 'yousub-drawer-tl-span');
+        tlHdr.appendChild(tlSpan);
+        tlTrack = makeEl('div', 'yousub-tl-track');
+        tlTrack.id = 'ys-drawer-timeline-track';
+        tlTree = makeEl('div', 'yousub-tl-tree');
+        tlTree.id = 'ys-drawer-timeline-tree';
+        tlWrap.appendChild(tlHdr);
+        tlWrap.appendChild(tlTrack);
+        tlWrap.appendChild(tlTree);
+        drawerRefs.timelineSlot.replaceChildren(tlWrap);
+      } else {
+        tlSpan = tlWrap.querySelector('.yousub-drawer-tl-span');
+        tlTrack = tlWrap.querySelector('#ys-drawer-timeline-track');
+        tlTree = tlWrap.querySelector('#ys-drawer-timeline-tree');
+      }
+      populateResumeTimelineDom(document, {
+        trackEl: tlTrack,
+        treeEl: tlTree,
+        spanEl: tlSpan,
+        model: timelineModel,
+        prefix: 'yousub-tl',
+        onSeek: async (node) => {
+          await PlaybackResume.seekTo(node.timeSec, {
+            allowResetToZero: Boolean(node.allowResetToZero),
+          });
+          syncDrawerContent().catch(() => {});
+        },
+      });
+    } else if (drawerRefs.timelineSlot.children.length > 0) {
+      drawerRefs.timelineSlot.replaceChildren();
+    }
+  } else if (drawerRefs.timelineSlot.children.length > 0) {
+    drawerRefs.timelineSlot.replaceChildren();
+  }
+
+  // Bookmarks chips — only rebuild when signature changes so active inline rename isn't disrupted!
+  const bookmarks =
+    onWatch && showBookmarks && Array.isArray(record?.bookmarks) ? record.bookmarks : [];
+  if (bookmarks.length === 0) {
+    if (drawerRefs.bookmarksSlot.children.length > 0) {
+      drawerRefs.bookmarksSlot.replaceChildren();
+    }
+    lastBookmarksSig = '';
+    return;
+  }
+
+  const nextSig = bookmarks.map((b) => `${b.id}:${b.timeSec}:${b.label || ''}`).join('|');
+  if (
+    nextSig === lastBookmarksSig &&
+    drawerRefs.bookmarksSlot.querySelector('#ys-drawer-bookmarks')
+  ) {
+    return;
+  }
+  lastBookmarksSig = nextSig;
+
+  const bmRow = makeEl('div', 'yousub-drawer-chips');
+  bmRow.id = 'ys-drawer-bookmarks';
+  bookmarks.forEach((bm) => {
+    const chip = makeEl('span', 'yousub-drawer-bookmark-chip');
+    const jumpBtn = makeEl(
+      'button',
+      'yousub-drawer-bookmark-jump',
+      `${formatTimestamp(bm.timeSec)} ${bm.label || ''}`.trim()
+    );
+    jumpBtn.type = 'button';
+    jumpBtn.addEventListener('click', async () => {
+      await PlaybackResume.seekTo(bm.timeSec);
+      syncDrawerContent().catch(() => {});
+    });
+
+    const editBtn = makeEl('button', 'yousub-drawer-bookmark-jump');
+    editBtn.type = 'button';
+    editBtn.setAttribute('aria-label', `Edit bookmark ${bm.label || ''}`.trim());
+    editBtn.appendChild(createIcon('edit', { size: 12 }));
+    editBtn.addEventListener('click', () => {
+      const inp = document.createElement('input');
+      inp.type = 'text';
+      inp.className = 'ys-input yousub-drawer-select';
+      inp.maxLength = 80;
+      inp.value = bm.label || '';
+      const saveEdit = async () => {
+        await PlaybackResumeStore.updateBookmarkLabel(activeVideoId, bm.id, inp.value);
+        lastBookmarksSig = '';
+        syncDrawerContent().catch(() => {});
+      };
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') saveEdit();
+      });
+      const saveBtn = makeEl('button', 'yousub-drawer-bookmark-jump');
+      saveBtn.type = 'button';
+      saveBtn.setAttribute('aria-label', 'Save bookmark');
+      saveBtn.appendChild(createIcon('check', { size: 12 }));
+      saveBtn.addEventListener('click', saveEdit);
+      chip.replaceChildren(inp, saveBtn);
+      inp.focus();
+    });
+
+    const delBtn = makeEl('button', 'yousub-drawer-bookmark-del');
+    delBtn.type = 'button';
+    delBtn.setAttribute('aria-label', `Remove bookmark ${bm.label || ''}`.trim());
+    delBtn.appendChild(createIcon('close', { size: 12 }));
+    delBtn.addEventListener('click', async () => {
+      await PlaybackResumeStore.removeBookmark(activeVideoId, bm.id);
+      lastBookmarksSig = '';
+      syncDrawerContent().catch(() => {});
+    });
+
+    chip.appendChild(jumpBtn);
+    chip.appendChild(editBtn);
+    chip.appendChild(delBtn);
+    bmRow.appendChild(chip);
+  });
+  drawerRefs.bookmarksSlot.replaceChildren(bmRow);
+}
+
+async function syncToolsSection(record, myRenderGen, targetDrawer) {
+  if (!drawerRefs) return;
+  const host = drawerRefs.addonHost;
+  host.replaceChildren();
+  if (addons.size === 0) {
+    drawerRefs.toolsCard.classList.add('hidden');
+    return;
+  }
+  for (const renderFn of addons.values()) {
+    try {
+      await Promise.resolve(
+        renderFn(host, {
+          videoId: activeVideoId,
+          record,
+          featureToggles: { ...currentFeatureToggles },
+          refresh: () => syncDrawerContent().catch(() => {}),
+        })
+      );
+    } catch {
+      /* isolate addon errors */
+    }
+    if (myRenderGen !== renderGen || drawerEl !== targetDrawer || !isDrawerOpen) return;
+  }
+  drawerRefs.toolsCard.classList.toggle('hidden', host.children.length === 0);
+}
+
+async function syncRecentsSection(myRenderGen, targetDrawer) {
+  if (!drawerRefs) return;
+  if (currentFeatureToggles.resumeRecentHistory === false) {
+    drawerRefs.recentCard.classList.add('hidden');
+    if (drawerRefs.recentListHost.children.length > 0) {
+      drawerRefs.recentListHost.replaceChildren();
+    }
+    lastRecentsSig = '';
+    return;
+  }
+
+  drawerRefs.recentCard.classList.remove('hidden');
+  const recents = await PlaybackResumeStore.listRecentVideos(6);
+  if (myRenderGen !== renderGen || drawerEl !== targetDrawer || !isDrawerOpen) return;
+
+  drawerRefs.recentCountBadge.textContent = String(recents.length);
+  const sig = recents
+    .map(
+      (r) => `${r.videoId}:${Math.floor(r.lastTimeSec || r.furthestTimeSec || 0)}:${r.title || ''}`
+    )
+    .join('|');
+  if (sig === lastRecentsSig && drawerRefs.recentListHost.children.length > 0) {
+    return;
+  }
+  lastRecentsSig = sig;
+  drawerRefs.recentListHost.replaceChildren();
+
+  if (recents.length === 0) {
+    drawerRefs.recentListHost.appendChild(
+      makeEl(
+        'div',
+        'yousub-drawer-empty',
+        msg('popupResumeNoRecent', 'No saved playback positions yet.')
+      )
+    );
+    return;
+  }
+
+  recents.forEach((rec) => {
+    const row = makeEl('div', 'yousub-drawer-recent-row');
+    const mainBtn = makeEl('button', 'yousub-drawer-recent-main');
+    mainBtn.type = 'button';
+    mainBtn.appendChild(makeEl('div', 'yousub-drawer-recent-title', rec.title || rec.videoId));
+    const curSec = Math.floor(Number(rec.lastTimeSec || rec.furthestTimeSec) || 0);
+    const durSec = Math.floor(Number(rec.durationSec) || 0);
+    mainBtn.appendChild(
+      makeEl(
+        'div',
+        'yousub-drawer-recent-meta',
+        durSec > 0
+          ? `${formatTimestamp(curSec)} / ${formatTimestamp(durSec)}`
+          : formatTimestamp(curSec)
+      )
+    );
+    if (durSec > 0) {
+      const bar = makeEl('div', 'yousub-drawer-progress');
+      const fill = makeEl('div', 'yousub-drawer-progress-fill');
+      fill.style.width = `${clamp(Math.round((curSec / durSec) * 100), 0, 100)}%`;
+      bar.appendChild(fill);
+      mainBtn.appendChild(bar);
+    }
+    mainBtn.addEventListener('click', () => {
+      if (rec.videoId === activeVideoId) {
+        PlaybackResume.seekTo(curSec).then(() => syncDrawerContent().catch(() => {}));
+      } else {
+        navigateToVideo(rec.videoId, curSec);
+      }
+    });
+
+    const delBtn = makeEl('button', 'yousub-drawer-bookmark-del');
+    delBtn.type = 'button';
+    delBtn.setAttribute('aria-label', `Remove ${rec.title || rec.videoId}`);
+    delBtn.appendChild(createIcon('close', { size: 13 }));
+    delBtn.addEventListener('click', async () => {
+      await PlaybackResumeStore.clearVideoRecord(rec.videoId);
+      lastRecentsSig = '';
+      syncDrawerContent().catch(() => {});
+    });
+
+    row.appendChild(mainBtn);
+    row.appendChild(delBtn);
+    drawerRefs.recentListHost.appendChild(row);
+  });
+}
+
+async function syncDrawerContent() {
+  if (!drawerEl || !isDrawerOpen) return;
+  if (reorderController?.isDragging?.()) return;
+  if (!drawerRefs) mountDrawerStructure();
+
+  const myRenderGen = ++renderGen;
+  const targetDrawer = drawerEl;
+
+  // Immediate synchronous patches for Subtitle & Shorts sections
+  syncSubtitleSection();
+  syncShortsSection();
+
+  const storage = getStorageApi();
+  const [resumeState, freshRes] = await Promise.all([
+    Promise.resolve(PlaybackResume?.getCurrentState?.()).catch(() => null),
+    storage?.local?.get
+      ? Promise.resolve(
+          storage.local.get([
+            FEATURE_TOGGLES_KEY,
+            HIDE_SHORTS_KEY,
+            SHORTS_QUALITY_KEY,
+            'yousub_api_keys',
+          ])
+        ).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  if (myRenderGen !== renderGen || drawerEl !== targetDrawer || !isDrawerOpen) return;
+
+  if (freshRes) {
+    if (FEATURE_TOGGLES_KEY in freshRes) {
+      currentFeatureToggles = normalizeFeatureToggles(freshRes[FEATURE_TOGGLES_KEY]);
+    }
+    if (HIDE_SHORTS_KEY in freshRes) {
+      currentHideShorts = Boolean(freshRes[HIDE_SHORTS_KEY]);
+    }
+    if (SHORTS_QUALITY_KEY in freshRes) {
+      currentShortsQuality = freshRes[SHORTS_QUALITY_KEY] || 'auto';
+    }
+    if ('yousub_api_keys' in freshRes) {
+      geminiKeyAvailable = hasActiveGeminiKey(freshRes.yousub_api_keys);
+    }
+  }
+
+  syncSubtitleSection();
+  syncShortsSection();
+  syncResumeSection(resumeState);
+  await syncToolsSection(resumeState?.record || null, myRenderGen, targetDrawer);
+  if (myRenderGen !== renderGen || drawerEl !== targetDrawer || !isDrawerOpen) return;
+  await syncRecentsSection(myRenderGen, targetDrawer);
 }
 
 function attachFabPointerHandlers(btn) {
@@ -785,8 +1260,6 @@ function attachFabPointerHandlers(btn) {
 
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    // Avoid double-toggling after pointerup already handled the tap, while
-    // supporting synthetic element.click() and keyboard Enter/Space activation.
     if (Date.now() - lastPointerHandledAt < 350) return;
     MobileDrawer.toggle();
   });
@@ -832,21 +1305,37 @@ function mountDom() {
   rootEl.appendChild(fabBtn);
   host.appendChild(rootEl);
 
+  DarkReaderShield.attach(rootEl, {
+    syncTheme: true,
+    uiTheme: currentAppearance?.uiTheme || 'dark',
+  });
+
   updateFabVisualState();
   scheduleFabDim();
 }
 
 function teardownDom() {
   clearDimTimer();
+  clearOpenLiveTimer();
   isDrawerOpen = false;
-  if (rootEl && rootEl.parentNode) {
-    rootEl.parentNode.removeChild(rootEl);
+  if (reorderController) {
+    reorderController.destroy();
+    reorderController = null;
+  }
+  if (rootEl) {
+    DarkReaderShield.detach(rootEl);
+    if (rootEl.parentNode) {
+      rootEl.parentNode.removeChild(rootEl);
+    }
   }
   rootEl = null;
   fabBtn = null;
   badgeEl = null;
   backdropEl = null;
   drawerEl = null;
+  drawerRefs = null;
+  lastBookmarksSig = '';
+  lastRecentsSig = '';
 }
 
 function evaluateVisibility() {
@@ -910,6 +1399,10 @@ export const MobileDrawer = {
           'yousub_appearance',
           'targetLang',
           'yousub_dual_mode',
+          'yousub_api_keys',
+          TRANSLATION_SOURCE_MODE_KEY,
+          HIDE_SHORTS_KEY,
+          SHORTS_QUALITY_KEY,
           FEATURE_TOGGLES_KEY,
           MOBILE_FAB_POS_KEY,
         ]);
@@ -917,6 +1410,11 @@ export const MobileDrawer = {
         currentAppearance = { ...DEFAULT_APPEARANCE, ...(res?.yousub_appearance || {}) };
         currentTargetLang = res?.targetLang || 'vi';
         isDualMode = Boolean(res?.yousub_dual_mode);
+        geminiKeyAvailable = hasActiveGeminiKey(res?.yousub_api_keys);
+        currentSourceMode =
+          res?.[TRANSLATION_SOURCE_MODE_KEY] === 'transcript_only' ? 'transcript_only' : 'auto';
+        currentHideShorts = Boolean(res?.[HIDE_SHORTS_KEY]);
+        currentShortsQuality = res?.[SHORTS_QUALITY_KEY] || 'auto';
         currentFeatureToggles = normalizeFeatureToggles(res?.[FEATURE_TOGGLES_KEY]);
         if (typeof res?.[MOBILE_FAB_POS_KEY]?.topPct === 'number') {
           fabTopPct = clamp(res[MOBILE_FAB_POS_KEY].topPct, FAB_MIN_TOP_PCT, FAB_MAX_TOP_PCT);
@@ -931,6 +1429,7 @@ export const MobileDrawer = {
       if (st) {
         isTranslationActive = Boolean(st.isTranslationActive);
         if (typeof st.isDualMode === 'boolean') isDualMode = st.isDualMode;
+        if (st.sourceMode) currentSourceMode = st.sourceMode;
       }
     }
 
@@ -940,6 +1439,7 @@ export const MobileDrawer = {
       if (area !== 'local' && area !== 'sync') return;
       if (changes.yousub_appearance?.newValue) {
         currentAppearance = { ...DEFAULT_APPEARANCE, ...changes.yousub_appearance.newValue };
+        DarkReaderShield.setUiTheme(currentAppearance.uiTheme || 'dark');
         evaluateVisibility();
       }
       if (changes.targetLang?.newValue) {
@@ -948,22 +1448,44 @@ export const MobileDrawer = {
       if (changes.yousub_dual_mode !== undefined) {
         isDualMode = Boolean(changes.yousub_dual_mode.newValue);
       }
+      if (changes.yousub_api_keys) {
+        geminiKeyAvailable = hasActiveGeminiKey(changes.yousub_api_keys.newValue);
+      }
+      if (TRANSLATION_SOURCE_MODE_KEY in changes && currentSourceMode !== 'ai_video') {
+        currentSourceMode =
+          changes[TRANSLATION_SOURCE_MODE_KEY].newValue === 'transcript_only'
+            ? 'transcript_only'
+            : 'auto';
+      }
+      if (HIDE_SHORTS_KEY in changes) {
+        currentHideShorts = Boolean(changes[HIDE_SHORTS_KEY].newValue);
+      }
+      if (SHORTS_QUALITY_KEY in changes) {
+        currentShortsQuality = changes[SHORTS_QUALITY_KEY].newValue || 'auto';
+      }
       if (FEATURE_TOGGLES_KEY in changes) {
         currentFeatureToggles = normalizeFeatureToggles(changes[FEATURE_TOGGLES_KEY].newValue);
       }
+      const activeVideoKey = activeVideoId ? `${RESUME_VIDEO_KEY_PREFIX}${activeVideoId}` : null;
       const relevantResume =
+        RESUME_INDEX_KEY in changes ||
         RESUME_STORAGE_KEY in changes ||
         RESUME_SYNC_KEY in changes ||
         RESUME_SETTINGS_KEY in changes ||
-        FEATURE_TOGGLES_KEY in changes;
+        FEATURE_TOGGLES_KEY in changes ||
+        (activeVideoKey ? activeVideoKey in changes : false);
       if (
         isDrawerOpen &&
         (changes.yousub_appearance ||
           changes.targetLang ||
           changes.yousub_dual_mode ||
+          changes.yousub_api_keys ||
+          TRANSLATION_SOURCE_MODE_KEY in changes ||
+          HIDE_SHORTS_KEY in changes ||
+          SHORTS_QUALITY_KEY in changes ||
           relevantResume)
       ) {
-        renderDrawerContent().catch(() => {});
+        syncDrawerContent().catch(() => {});
       }
     };
     if (storage?.onChanged?.addListener) {
@@ -992,6 +1514,7 @@ export const MobileDrawer = {
   },
 
   onLeave() {
+    renderGen++;
     activeVideoId = null;
     detachListeners();
     teardownDom();
@@ -1005,6 +1528,11 @@ export const MobileDrawer = {
     isTranslationActive = false;
     isDualMode = false;
     currentTargetLang = 'vi';
+    currentSourceMode = 'auto';
+    geminiKeyAvailable = false;
+    currentHideShorts = false;
+    currentShortsQuality = 'auto';
+    currentResumeEnabled = true;
     currentAppearance = { ...DEFAULT_APPEARANCE };
     currentFeatureToggles = { ...DEFAULT_FEATURE_TOGGLES };
     fabTopPct = DEFAULT_FAB_TOP_PCT;
@@ -1020,11 +1548,14 @@ export const MobileDrawer = {
     if (fabBtn) fabBtn.classList.remove('yousub-fab-dimmed');
     backdropEl.classList.remove('hidden');
     drawerEl.classList.remove('hidden');
-    renderDrawerContent().catch(() => {});
+    mountDrawerStructure();
+    syncDrawerContent().catch(() => {});
+    startOpenLiveTimer();
   },
 
   close() {
     isDrawerOpen = false;
+    clearOpenLiveTimer();
     if (backdropEl) backdropEl.classList.add('hidden');
     if (drawerEl) drawerEl.classList.add('hidden');
     scheduleFabDim();
@@ -1041,12 +1572,19 @@ export const MobileDrawer = {
   setTranslationActive(active) {
     isTranslationActive = Boolean(active);
     updateFabVisualState();
-    if (isDrawerOpen) renderDrawerContent().catch(() => {});
+    if (isDrawerOpen) syncSubtitleSection();
   },
 
   setDualMode(dual) {
     isDualMode = Boolean(dual);
-    if (isDrawerOpen) renderDrawerContent().catch(() => {});
+    if (isDrawerOpen) syncSubtitleSection();
+  },
+
+  setSourceMode(mode) {
+    if (mode === 'auto' || mode === 'transcript_only' || mode === 'ai_video') {
+      currentSourceMode = mode;
+      if (isDrawerOpen) syncSubtitleSection();
+    }
   },
 
   setBadgeText(text) {
@@ -1055,13 +1593,13 @@ export const MobileDrawer = {
   },
 
   refresh() {
-    if (isDrawerOpen) renderDrawerContent().catch(() => {});
+    if (isDrawerOpen) syncDrawerContent().catch(() => {});
   },
 
   registerAddon(key, renderFn) {
     if (!key || typeof renderFn !== 'function') return;
     addons.set(key, renderFn);
-    if (isDrawerOpen) renderDrawerContent().catch(() => {});
+    if (isDrawerOpen) syncDrawerContent().catch(() => {});
   },
 
   isOpen() {

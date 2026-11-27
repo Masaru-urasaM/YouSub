@@ -772,5 +772,155 @@
   },
   "optionsResumeClearAll": {
     "message": "すべてのデータを削除"
+  },
+  "popupResetOrderTitle": {
+    "message": "セクション順をリセット"
+  },
+  "popupSectionSubtitles": {
+    "message": "字幕"
+  },
+  "popupFieldLanguage": {
+    "message": "翻訳先言語"
+  },
+  "popupFieldSource": {
+    "message": "翻訳ソース"
+  },
+  "popupFieldStyle": {
+    "message": "スタイル"
+  },
+  "popupSourceAriaLabel": {
+    "message": "翻訳ソース"
+  },
+  "sourceModeAuto": {
+    "message": "自動（字幕 → AI）"
+  },
+  "sourceModeTranscriptOnly": {
+    "message": "字幕のみ（トランスクリプト）"
+  },
+  "sourceModeAiVideo": {
+    "message": "AI 音声/動画（この動画のみ）"
+  },
+  "sourceModeAiVideoNeedsKey": {
+    "message": "AI 音声/動画（Gemini キーが必要）"
+  },
+  "sourceModeAiVideoHint": {
+    "message": "この動画のみに適用され、次の動画で自動的にリセットされます。"
+  },
+  "popupSectionShorts": {
+    "message": "YouTube ショート"
+  },
+  "shortsHideAllLabel": {
+    "message": "ショートをすべて非表示"
+  },
+  "shortsHiddenBadge": {
+    "message": "非表示"
+  },
+  "shortsQualityLabel": {
+    "message": "ショート画質"
+  },
+  "shortsOpenAsWatchBtn": {
+    "message": "通常プレイヤーで開く"
+  },
+  "popupResumeIdleHint": {
+    "message": "YouTube の動画再生ページを開くとタイムラインとブックマークが使えます。"
+  },
+  "popupSectionTools": {
+    "message": "リスニングツール"
+  },
+  "popupSectionDiagnostics": {
+    "message": "診断・パイプライン"
+  },
+  "popupDiagIdle": {
+    "message": "待機中"
+  },
+  "popupDiagError": {
+    "message": "エラー・詳細を確認"
+  },
+  "popupDiagCached": {
+    "message": "キャッシュから読み込み"
+  },
+  "popupDiagExtracting": {
+    "message": "字幕を取得中..."
+  },
+  "popupDiagRunning": {
+    "message": "翻訳中..."
+  },
+  "popupHealthReadyFallback": {
+    "message": "準備完了"
+  },
+  "optionsTabKeys": {
+    "message": "APIキー・クォータ"
+  },
+  "optionsTabKeysHeading": {
+    "message": "APIキー・フェイルオーバー・クォータ"
+  },
+  "optionsDefaultSourceMode": {
+    "message": "既定の翻訳ソース"
+  },
+  "optionsSourceAnchorLock": {
+    "message": "ソースアンカー整列ロック（ズレ防止）"
+  },
+  "optionsSourceAnchorLockDesc": {
+    "message": "JSON バッチで短い原文アンカーを照合し、1〜3行の連鎖ズレを追加 API 呼び出しなしで自動補正します。"
+  },
+  "optionsFeatSourceSelector": {
+    "message": "翻訳ソース切替"
+  },
+  "optionsFeatSourceSelectorDesc": {
+    "message": "ポップアップやモバイルドロワーから自動・字幕のみ・Gemini AI 音声/動画を切り替えられます。"
+  },
+  "optionsFeatShortsControls": {
+    "message": "YouTube ショート管理"
+  },
+  "optionsFeatShortsControlsDesc": {
+    "message": "ポップアップやモバイルドロワーにショート非表示・画質選択・通常プレイヤー切替カードを表示します。"
+  },
+  "optionsPanelOrderTitle": {
+    "message": "パネルのセクション順"
+  },
+  "optionsPanelOrderDesc": {
+    "message": "ここで順番を並べ替えるか、ポップアップ・モバイルドロワー内でカードを2秒長押ししてドラッグできます。"
+  },
+  "optionsPanelOrderPopup": {
+    "message": "デスクトップポップアップ"
+  },
+  "optionsPanelOrderDrawer": {
+    "message": "モバイルドロワー"
+  },
+  "optionsPanelOrderReset": {
+    "message": "順序をリセット"
+  },
+  "optionsUiThemeHeading": {
+    "message": "インターフェーステーマ"
+  },
+  "optionsUiThemeDesc": {
+    "message": "ポップアップ、設定、デバッグインスペクター、モバイルドロワーに適用されます（Dark Reader 対応）。"
+  },
+  "optionsUiThemeLabel": {
+    "message": "テーマ"
+  },
+  "optionsUiThemeDark": {
+    "message": "ダーク（スタジオニュートラル）"
+  },
+  "optionsUiThemeLight": {
+    "message": "ライト"
+  },
+  "optionsUiThemeSystem": {
+    "message": "自動（システム / YouTube）"
+  },
+  "optionsShortsCardDesc": {
+    "message": "YouTube のフィードやナビゲーションからショートを非表示にしたり、既定のショート画質を設定します。"
+  },
+  "optionsShortsHideDesc": {
+    "message": "デスクトップ・モバイル YouTube のショート棚、ナビゲーションタブ、おすすめカードを非表示にします。直接の /shorts/ リンクは再生できます。"
+  },
+  "optionsOpenInspectorBtn": {
+    "message": "バッチインスペクターを開く"
+  },
+  "optionsResetConfirmTitle": {
+    "message": "すべての設定をリセット"
+  },
+  "optionsResetConfirmMsg": {
+    "message": "すべての設定を初期化しますか？この操作は元に戻せません。"
   }
 }

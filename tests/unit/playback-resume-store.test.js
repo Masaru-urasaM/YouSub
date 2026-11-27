@@ -13,8 +13,14 @@ jest.unstable_mockModule('../../src/shared/logger.js', () => ({
   Logger: mockLogger,
 }));
 
-const { RESUME_STORAGE_KEY, RESUME_SYNC_KEY, RESUME_SETTINGS_KEY, DEFAULT_RESUME_SETTINGS } =
-  await import('../../src/shared/constants.js');
+const {
+  RESUME_STORAGE_KEY,
+  RESUME_VIDEO_KEY_PREFIX,
+  RESUME_INDEX_KEY,
+  RESUME_SYNC_KEY,
+  RESUME_SETTINGS_KEY,
+  DEFAULT_RESUME_SETTINGS,
+} = await import('../../src/shared/constants.js');
 
 const {
   PlaybackResumeStore,
@@ -25,6 +31,7 @@ const {
   resolveResumeTarget,
   pruneRecordsMap,
   buildCompactSyncMap,
+  resumeVideoKey,
   MAX_LOCAL_VIDEOS,
   MAX_SYNC_VIDEOS,
   MAX_CHECKPOINTS,
@@ -338,10 +345,14 @@ describe('PlaybackResumeStore (Phase 82)', () => {
       chrome.storage.local.store[RESUME_STORAGE_KEY] = seed;
       await PlaybackResumeStore.updateProgress('h_new', { currentTimeSec: 200, durationSec: 3600 });
 
-      const stored = chrome.storage.local.store[RESUME_STORAGE_KEY];
-      expect(stored.bm_old).toBeDefined();
-      expect(Object.keys(stored).filter((id) => id.startsWith('h_'))).toHaveLength(100);
-      expect(stored.h_new).toBeDefined();
+      // Legacy monolithic map migrated & removed; split pool limits enforced on per-video keys
+      expect(chrome.storage.local.store[RESUME_STORAGE_KEY]).toBeUndefined();
+      const idxEntries = chrome.storage.local.store[RESUME_INDEX_KEY].entries;
+      expect(idxEntries.bm_old).toBeDefined();
+      expect(chrome.storage.local.store[resumeVideoKey('bm_old')]).toBeDefined();
+      expect(Object.keys(idxEntries).filter((id) => id.startsWith('h_'))).toHaveLength(100);
+      expect(chrome.storage.local.store[resumeVideoKey('h_new')]).toBeDefined();
+      expect(chrome.storage.local.store[resumeVideoKey('h_0')]).toBeUndefined();
     });
 
     test('buildCompactSyncMap caps entries at MAX_SYNC_VIDEOS and stays under byte limit', () => {
@@ -380,14 +391,14 @@ describe('PlaybackResumeStore (Phase 82)', () => {
       expect(chrome.storage.sync.set).toHaveBeenCalledTimes(1);
       expect(chrome.storage.sync.store[RESUME_SYNC_KEY].otherDeviceVid).toBeDefined();
 
-      // Within 60s without force -> local updates, sync skipped
+      // Within 60s without force -> local per-video key updates, sync skipped
       nowMs += 5000;
       await PlaybackResumeStore.updateProgress('vSync1', {
         currentTimeSec: 125,
         durationSec: 3600,
       });
       expect(chrome.storage.sync.set).toHaveBeenCalledTimes(1);
-      expect(chrome.storage.local.store[RESUME_STORAGE_KEY].vSync1.lastTimeSec).toBe(125);
+      expect(chrome.storage.local.store[resumeVideoKey('vSync1')].lastTimeSec).toBe(125);
 
       // Force flush (e.g., pause/pagehide) -> sync fires immediately
       await PlaybackResumeStore.updateProgress('vSync1', {
@@ -469,11 +480,14 @@ describe('PlaybackResumeStore (Phase 82)', () => {
       expect(vBmAfter.lastTimeSec).toBe(600);
       expect(vBmAfter.bookmarks).toEqual([]);
 
-      // Clear history when only plain records exist -> wipes local & sync maps completely
+      // Clear history when only plain records exist -> wipes local index, per-video keys & sync maps completely
       await PlaybackResumeStore.saveSettings({ syncEnabled: false });
       const removedFinal = await PlaybackResumeStore.clearHistoryRecords();
       expect(removedFinal).toBe(2);
       expect(chrome.storage.local.store[RESUME_STORAGE_KEY]).toBeUndefined();
+      expect(chrome.storage.local.store[RESUME_INDEX_KEY]).toBeUndefined();
+      expect(chrome.storage.local.store[resumeVideoKey('v_bm')]).toBeUndefined();
+      expect(chrome.storage.local.store[resumeVideoKey('v_plain2')]).toBeUndefined();
       expect(chrome.storage.sync.store[RESUME_SYNC_KEY]).toBeUndefined();
     });
 
@@ -629,6 +643,222 @@ describe('PlaybackResumeStore (Phase 82)', () => {
         { includeQuickJumps: false, includeCheckpoints: false }
       );
       expect(none.nodes).toEqual([]);
+
+      // Brand-new video at 0:02 (< 5s) with known duration renders Start + Current immediately
+      const earlyOpen = buildResumeTimelineModel(null, {
+        currentTimeSec: 2,
+        durationSec: 10722,
+        includeQuickJumps: true,
+        includeCheckpoints: true,
+      });
+      expect(earlyOpen.totalDurationSec).toBe(10722);
+      expect(earlyOpen.nodes.map((n) => ({ kind: n.kind, timeSec: n.timeSec }))).toEqual([
+        { kind: 'start', timeSec: 0 },
+        { kind: 'last', timeSec: 2 },
+      ]);
+
+      // Live playhead ahead of stale savedLastSec (e.g. while Auto: OFF) advances timeline dynamically
+      const liveAhead = buildResumeTimelineModel(
+        { durationSec: 10722, lastTimeSec: 3874, furthestTimeSec: 3874 },
+        { currentTimeSec: 7384, durationSec: 10722, includeQuickJumps: true }
+      );
+      expect(liveAhead.currentPct).toBe(69);
+      expect(liveAhead.watchedPct).toBe(69);
+      expect(liveAhead.nodes.find((n) => n.kind === 'last').timeSec).toBe(7384);
+    });
+  });
+
+  describe('Per-video storage architecture, lossless migration & context guard (Phase 92)', () => {
+    test('migrates legacy yousub_playback_resume_v1 losslessly into per-video keys + index, merging overlapping v2 entries', async () => {
+      chrome.storage.local.store = {
+        [RESUME_STORAGE_KEY]: {
+          vOld: {
+            videoId: 'vOld',
+            title: 'Legacy Audiobook',
+            channelName: 'Storyteller',
+            durationSec: 14400,
+            lastTimeSec: 3600,
+            furthestTimeSec: 7200,
+            updatedAt: 5000,
+            bookmarks: [{ id: 'bm_legacy', timeSec: 1800, label: 'Ch3', createdAt: 4000 }],
+          },
+          vOverlap: {
+            videoId: 'vOverlap',
+            title: 'Overlap Book',
+            durationSec: 7200,
+            lastTimeSec: 1000,
+            furthestTimeSec: 4000,
+            updatedAt: 2000,
+            bookmarks: [{ id: 'bm_v1', timeSec: 900, label: 'From V1', createdAt: 1500 }],
+          },
+        },
+        [RESUME_INDEX_KEY]: {
+          v: 2,
+          entries: {
+            vOverlap: { u: 9000, d: 7200, l: 2500, f: 2500, b: 1, t: 'Overlap Book', c: '' },
+          },
+        },
+        [`${RESUME_VIDEO_KEY_PREFIX}vOverlap`]: {
+          videoId: 'vOverlap',
+          title: 'Overlap Book',
+          durationSec: 7200,
+          lastTimeSec: 2500,
+          furthestTimeSec: 2500,
+          updatedAt: 9000,
+          bookmarks: [{ id: 'bm_v2', timeSec: 2100, label: 'From V2', createdAt: 8500 }],
+        },
+      };
+
+      const migrated = await PlaybackResumeStore.ensureMigrated();
+      expect(migrated).toBe(true);
+      expect(chrome.storage.local.store[RESUME_STORAGE_KEY]).toBeUndefined();
+      expect(chrome.storage.local.store[RESUME_INDEX_KEY].v).toBe(2);
+      expect(chrome.storage.local.store[RESUME_INDEX_KEY].entries.vOld.b).toBe(1);
+      expect(chrome.storage.local.store[RESUME_INDEX_KEY].entries.vOverlap.b).toBe(2);
+
+      const { mergedRecord: recOld } = await PlaybackResumeStore.getVideoRecord('vOld');
+      expect(recOld.lastTimeSec).toBe(3600);
+      expect(recOld.furthestTimeSec).toBe(7200);
+      expect(recOld.bookmarks[0].label).toBe('Ch3');
+
+      const { mergedRecord: recOverlap } = await PlaybackResumeStore.getVideoRecord('vOverlap');
+      expect(recOverlap.lastTimeSec).toBe(2500); // newer v2 preserved
+      expect(recOverlap.furthestTimeSec).toBe(4000); // higher v1 furthest preserved
+      expect(recOverlap.bookmarks.map((b) => b.id).sort()).toEqual(['bm_v1', 'bm_v2']);
+
+      // Idempotent second call returns false
+      expect(await PlaybackResumeStore.ensureMigrated()).toBe(false);
+    });
+
+    test('routine 3s updateProgress writes ONLY yousub_resume_v_<id> without rewriting yousub_resume_index', async () => {
+      // Initial entry registers the video in RESUME_INDEX_KEY
+      await PlaybackResumeStore.updateProgress('vTick', {
+        currentTimeSec: 120,
+        durationSec: 3600,
+        title: 'Podcast Ep 1',
+        channelName: 'Tech Cast',
+        forceSyncFlush: false,
+      });
+      expect(chrome.storage.local.store[RESUME_INDEX_KEY].entries.vTick).toBeDefined();
+
+      chrome.storage.local.set.mockClear();
+
+      // Routine 3s tick with unchanged title/channel/duration/bookmarks & forceSyncFlush=false
+      await PlaybackResumeStore.updateProgress('vTick', {
+        currentTimeSec: 123,
+        durationSec: 3600,
+        title: 'Podcast Ep 1',
+        channelName: 'Tech Cast',
+        forceSyncFlush: false,
+      });
+
+      expect(chrome.storage.local.set).toHaveBeenCalledTimes(1);
+      const writtenPayload = chrome.storage.local.set.mock.calls[0][0];
+      expect(Object.keys(writtenPayload)).toEqual([`${RESUME_VIDEO_KEY_PREFIX}vTick`]);
+      expect(writtenPayload[`${RESUME_VIDEO_KEY_PREFIX}vTick`].lastTimeSec).toBe(123);
+
+      // Explicit pause/pagehide flush (forceSyncFlush=true) updates both per-video key and index
+      chrome.storage.local.set.mockClear();
+      await PlaybackResumeStore.updateProgress('vTick', {
+        currentTimeSec: 130,
+        durationSec: 3600,
+        title: 'Podcast Ep 1',
+        channelName: 'Tech Cast',
+        forceSyncFlush: true,
+      });
+      const flushPayload = chrome.storage.local.set.mock.calls[0][0];
+      expect(Object.keys(flushPayload).sort()).toEqual(
+        [RESUME_INDEX_KEY, `${RESUME_VIDEO_KEY_PREFIX}vTick`].sort()
+      );
+      expect(flushPayload[RESUME_INDEX_KEY].entries.vTick.l).toBe(130);
+    });
+
+    test('concurrent updateProgress calls on two distinct videoIds write disjoint keys without overwriting each other', async () => {
+      await PlaybackResumeStore.updateProgress('tabA', {
+        currentTimeSec: 100,
+        durationSec: 3600,
+        title: 'Video A',
+      });
+      await PlaybackResumeStore.updateProgress('tabB', {
+        currentTimeSec: 200,
+        durationSec: 3600,
+        title: 'Video B',
+      });
+
+      await Promise.all([
+        PlaybackResumeStore.updateProgress('tabA', {
+          currentTimeSec: 115,
+          durationSec: 3600,
+          title: 'Video A',
+        }),
+        PlaybackResumeStore.updateProgress('tabB', {
+          currentTimeSec: 245,
+          durationSec: 3600,
+          title: 'Video B',
+        }),
+      ]);
+
+      expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}tabA`].lastTimeSec).toBe(115);
+      expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}tabB`].lastTimeSec).toBe(245);
+    });
+
+    test('suppresses WARN logging and signals invalidation when extension context is invalidated', async () => {
+      const origId = chrome.runtime.id;
+      chrome.runtime.id = undefined;
+      try {
+        await expect(
+          PlaybackResumeStore.updateProgress('vDead', { currentTimeSec: 50, durationSec: 600 })
+        ).rejects.toThrow(/Extension context invalidated/i);
+        expect(await PlaybackResumeStore.getSettings()).toEqual(DEFAULT_RESUME_SETTINGS);
+        expect(mockLogger.warn).not.toHaveBeenCalled();
+      } finally {
+        chrome.runtime.id = origId;
+      }
+    });
+
+    test('never deadlocks writeQueue when storage.sync hangs indefinitely on Firefox Android (Bugzilla 1625257)', async () => {
+      jest.useFakeTimers();
+      jest.setSystemTime(new Date(500000));
+
+      const origSyncSet = chrome.storage.sync.set;
+      const origSyncGet = chrome.storage.sync.get;
+      // Simulate GeckoView Android hung storage.sync promises that never settle
+      chrome.storage.sync.set = jest.fn(() => new Promise(() => {}));
+      chrome.storage.sync.get = jest.fn(() => new Promise(() => {}));
+
+      try {
+        const firstWritePromise = PlaybackResumeStore.updateProgress('vAndroidHang', {
+          currentTimeSec: 3874,
+          durationSec: 10722,
+          title: 'Audiobook Ep 1',
+          forceSyncFlush: true,
+        });
+
+        // Advance past readSyncMap 2500ms timeout (flushSyncFromIndex is then skipped via backoff)
+        await jest.advanceTimersByTimeAsync(2600);
+        const firstRec = await firstWritePromise;
+        expect(firstRec.lastTimeSec).toBe(3874);
+        expect(firstRec.furthestTimeSec).toBe(3874);
+        expect(chrome.storage.local.store[resumeVideoKey('vAndroidHang')].lastTimeSec).toBe(3874);
+
+        // Subsequent progress writes and reads complete immediately during sync backoff without hanging!
+        const secondRec = await PlaybackResumeStore.updateProgress('vAndroidHang', {
+          currentTimeSec: 7384,
+          durationSec: 10722,
+          title: 'Audiobook Ep 1',
+          forceSyncFlush: true,
+        });
+        expect(secondRec.lastTimeSec).toBe(7384);
+        expect(secondRec.furthestTimeSec).toBe(7384);
+
+        const { mergedRecord } = await PlaybackResumeStore.getVideoRecord('vAndroidHang');
+        expect(mergedRecord.lastTimeSec).toBe(7384);
+        expect(mergedRecord.furthestTimeSec).toBe(7384);
+      } finally {
+        chrome.storage.sync.set = origSyncSet;
+        chrome.storage.sync.get = origSyncGet;
+        jest.useRealTimers();
+      }
     });
   });
 });

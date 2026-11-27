@@ -71,7 +71,11 @@ function isBatchPrompt(userPrompt) {
 // "JA:" prefix so tests can assert the mocked translation was actually applied.
 function translateBatchResponse(userPrompt) {
   const { lines } = JSON.parse(userPrompt);
-  const out = lines.map((l) => ({ n: l.n, t: 'JA:' + l.t }));
+  const out = lines.map((l) => ({
+    n: l.n,
+    ...(l.a !== undefined ? { a: l.a } : {}),
+    t: 'JA:' + (l.s !== undefined ? l.s : l.t),
+  }));
   return { success: true, text: JSON.stringify({ lines: out }) };
 }
 
@@ -368,7 +372,7 @@ describe('translate() characterization', () => {
     chat.mockImplementation(async (_provider, _model, _apiKey, userPrompt) => {
       if (!isBatchPrompt(userPrompt)) return summaryResponse;
       const { lines } = JSON.parse(userPrompt);
-      batchOrder.push(lines[0].t);
+      batchOrder.push(lines[0].s ?? lines[0].t);
       return translateBatchResponse(userPrompt);
     });
 
@@ -394,7 +398,7 @@ describe('translate() characterization', () => {
     chat.mockImplementation(async (_provider, _model, _apiKey, userPrompt) => {
       if (!isBatchPrompt(userPrompt)) return summaryResponse;
       const { lines } = JSON.parse(userPrompt);
-      batchOrder.push(lines[0].t);
+      batchOrder.push(lines[0].s ?? lines[0].t);
       if (batchOrder.length === 1) {
         // User seeks ahead to 160s (Batch 3) right after Batch 0 finishes!
         simulatedPlayheadMs = 160000;

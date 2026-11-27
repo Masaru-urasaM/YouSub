@@ -2,14 +2,18 @@ import {
   TRANSLATION_ACTIVATION_KEY,
   SKIP_MUSIC_VIDEOS_KEY,
   TRANSLATION_STYLE_KEY,
+  TRANSLATION_SOURCE_MODE_KEY,
+  SOURCE_ANCHOR_LOCK_KEY,
   CUSTOM_PROMPT_KEY,
   CUSTOM_GLOSSARY_KEY,
   USAGE_STATS_KEY,
   ONBOARDING_DISMISSED_KEY,
   MODEL_ROTATION_STATE_KEY,
+  REMOTE_MODELS_CACHE_KEY,
   MAX_API_KEYS,
 } from '../shared/constants.js';
 import { YOUSUB_PROVIDERS } from '../shared/providers-registry.js';
+import { isRemoteModelsStale } from '../shared/remote-models.js';
 import { normalizeUsageStats, resetUsageStats } from '../shared/usage-stats.js';
 import { showConfirmModal } from './options-modal.js';
 import {
@@ -37,6 +41,7 @@ let modelRotation = false;
 let modelRotationStateMap = {};
 let customModelsRegistry = {};
 let hiddenModelsRegistry = {};
+let remoteModelsByProvider = null;
 let onboardingDismissed = false;
 let onboardingForceOpen = false;
 
@@ -47,6 +52,8 @@ let container,
   deleteAllBtn,
   failoverCheckbox,
   rotationCheckbox,
+  defaultSourceModeSelect,
+  sourceAnchorLockCheckbox,
   activationModeSelect,
   skipMusicCheckbox,
   streamingModeCheckbox,
@@ -72,7 +79,8 @@ let container,
   resetUsageStatsBtn,
   noKeysAlert,
   targetLangSelect,
-  clearCacheBtn;
+  clearCacheBtn,
+  clearCacheStatusEl;
 let triggerSaveCallback = null;
 let saveTimeout = null;
 let modalEls = {};
@@ -87,6 +95,8 @@ export function initTranslationTab(saveIndicatorCallback) {
   deleteAllBtn = document.getElementById('delete-all-keys-btn');
   failoverCheckbox = document.getElementById('enable-failover');
   rotationCheckbox = document.getElementById('enable-rotation');
+  defaultSourceModeSelect = document.getElementById('default-source-mode');
+  sourceAnchorLockCheckbox = document.getElementById('source-anchor-lock');
   activationModeSelect = document.getElementById('activation-mode');
   skipMusicCheckbox = document.getElementById('skip-music-videos');
   streamingModeCheckbox = document.getElementById('streaming-mode');
@@ -112,6 +122,7 @@ export function initTranslationTab(saveIndicatorCallback) {
   resetUsageStatsBtn = document.getElementById('reset-usage-stats-btn');
   noKeysAlert = document.getElementById('no-keys-alert');
   clearCacheBtn = document.getElementById('clear-cache-btn');
+  clearCacheStatusEl = document.getElementById('clear-cache-status');
 
   modalEls = {
     confirmModal: document.getElementById('confirm-modal'),
@@ -134,6 +145,17 @@ export function initTranslationTab(saveIndicatorCallback) {
           changes.yousub_model_rotation)
       ) {
         updateRealtimeStatuses();
+      }
+      if (area === 'local' && changes[REMOTE_MODELS_CACHE_KEY]) {
+        const nextCache = changes[REMOTE_MODELS_CACHE_KEY].newValue;
+        remoteModelsByProvider = nextCache?.modelsByProvider || null;
+        if (container) {
+          container.querySelectorAll('.api-key-row').forEach((row) => {
+            if (typeof row._refreshModelsCatalog === 'function') {
+              row._refreshModelsCatalog();
+            }
+          });
+        }
       }
       if (area === 'local' && changes[TRANSLATION_STYLE_KEY] && translationStyleSelect) {
         translationStyleSelect.value = changes[TRANSLATION_STYLE_KEY].newValue || 'auto';
@@ -183,6 +205,8 @@ function loadSettings() {
       TRANSLATION_ACTIVATION_KEY,
       SKIP_MUSIC_VIDEOS_KEY,
       TRANSLATION_STYLE_KEY,
+      TRANSLATION_SOURCE_MODE_KEY,
+      SOURCE_ANCHOR_LOCK_KEY,
       CUSTOM_PROMPT_KEY,
       CUSTOM_GLOSSARY_KEY,
       USAGE_STATS_KEY,
@@ -193,6 +217,7 @@ function loadSettings() {
       'yousub_hidden_models',
       'yousub_health_stats',
       MODEL_ROTATION_STATE_KEY,
+      REMOTE_MODELS_CACHE_KEY,
     ])
     .then((items) => {
       targetLangSelect.value = items.targetLang || 'vi';
@@ -208,9 +233,18 @@ function loadSettings() {
       onboardingDismissed = Boolean(items[ONBOARDING_DISMISSED_KEY]);
       customModelsRegistry = items.yousub_custom_models || {};
       hiddenModelsRegistry = items.yousub_hidden_models || {};
+      const cachedRemoteModels = items[REMOTE_MODELS_CACHE_KEY] || null;
+      remoteModelsByProvider = cachedRemoteModels?.modelsByProvider || null;
 
       failoverCheckbox.checked = failoverEnabled;
       rotationCheckbox.checked = modelRotation;
+      if (defaultSourceModeSelect) {
+        defaultSourceModeSelect.value =
+          items[TRANSLATION_SOURCE_MODE_KEY] === 'transcript_only' ? 'transcript_only' : 'auto';
+      }
+      if (sourceAnchorLockCheckbox) {
+        sourceAnchorLockCheckbox.checked = items[SOURCE_ANCHOR_LOCK_KEY] !== false;
+      }
       if (activationModeSelect) {
         activationModeSelect.value = items[TRANSLATION_ACTIVATION_KEY] || 'manual';
       }
@@ -243,6 +277,23 @@ function loadSettings() {
 
       renderUsageStatsUI(items[USAGE_STATS_KEY]);
       renderKeysUI(items.yousub_health_stats || {}, modelRotationStateMap);
+
+      if (isRemoteModelsStale(cachedRemoteModels) && browser.runtime?.sendMessage) {
+        Promise.resolve(browser.runtime.sendMessage({ type: 'YOUSUB_SYNC_REMOTE_MODELS' }))
+          .then((res) => {
+            if (res?.success && res.modelsByProvider) {
+              remoteModelsByProvider = res.modelsByProvider;
+              if (container) {
+                container.querySelectorAll('.api-key-row').forEach((row) => {
+                  if (typeof row._refreshModelsCatalog === 'function') {
+                    row._refreshModelsCatalog();
+                  }
+                });
+              }
+            }
+          })
+          .catch(() => {});
+      }
     })
     .catch(() => {});
 }
@@ -274,10 +325,14 @@ function renderKeysUI(healthStats = {}, rotationStateMapArg = modelRotationState
     getApiKeys: () => apiKeys,
     getCustomModels: () => customModelsRegistry,
     getHiddenModels: () => hiddenModelsRegistry,
+    getRemoteModels: () => remoteModelsByProvider,
     isRotationEnabled: () => modelRotation,
     getRotationStateMap: () => modelRotationStateMap,
     noKeysAlert,
     showModal,
+    notifyStatus: (msg) => {
+      if (typeof triggerSaveCallback === 'function') triggerSaveCallback(msg);
+    },
     debouncedSave,
     rerenderKeys: renderKeysUI,
     i18n,
@@ -319,40 +374,45 @@ function updateRealtimeStatuses() {
         modelRotation = items.yousub_model_rotation !== false;
       }
 
-      keys.forEach((keyData, index) => {
-        const row = container.querySelector(`.api-key-row[data-index="${index}"]`);
-        if (!row) return;
+      const rows = container ? container.querySelectorAll('.api-key-row') : [];
 
+      rows.forEach((row) => {
+        const index = parseInt(row.getAttribute('data-index'), 10);
+        if (Number.isNaN(index)) return;
+
+        const memKey = apiKeys[index];
+        const storedKey = keys[index];
+        if (!memKey && !storedKey) return;
+
+        // Preserve live object references bound to DOM inputs — mutate in-place when user inputs are not mid-debounce!
+        if (memKey && storedKey && !memKey._dirtyInput) {
+          Object.assign(memKey, storedKey);
+        }
+
+        const effectiveKey = memKey || storedKey;
         const statusText = row.querySelector('.status-text');
         const healthIndicator = row.querySelector('.health-indicator');
         const healthStatsText = row.querySelector('.health-stats');
         const activeModelBox = row.querySelector('.active-model-box');
-        const cleanKey = sanitizeKey(keyData.apiKey);
-        const keyHash = `${keyData.provider}_${cleanKey.slice(-6)}`;
+        const cleanKey = sanitizeKey(effectiveKey.apiKey);
+        const keyHash = `${effectiveKey.provider}_${cleanKey.slice(-6)}`;
         const stats = healthStats[keyHash];
 
         if (stats && stats.successCount > 0 && Date.now() > (stats.circuitBreakerUntil || 0)) {
-          if (keyData.status === 'failed') {
-            keyData.status = 'ok';
-            keyData.statusMessage = 'Recovered';
+          if (effectiveKey.status === 'failed') {
+            effectiveKey.status = 'ok';
+            effectiveKey.statusMessage = 'Recovered';
           }
         }
 
-        applyRowStatusText(statusText, keyData, i18n, true);
+        applyRowStatusText(statusText, effectiveKey, i18n, true);
         applyRowHealthBadge(healthIndicator, healthStatsText, stats, true);
-        applyRowActiveModelBox(activeModelBox, keyData, {
+        applyRowActiveModelBox(activeModelBox, effectiveKey, {
           rotationEnabled: modelRotation,
           rotationStateMap: modelRotationStateMap,
           i18n,
         });
       });
-
-      if (!(
-        document.activeElement &&
-        (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT')
-      )) {
-        apiKeys = keys;
-      }
     })
     .catch(() => {});
 }
@@ -395,6 +455,12 @@ function attachEventListeners() {
     });
     debouncedSave();
   });
+  if (defaultSourceModeSelect) {
+    defaultSourceModeSelect.addEventListener('change', debouncedSave);
+  }
+  if (sourceAnchorLockCheckbox) {
+    sourceAnchorLockCheckbox.addEventListener('change', debouncedSave);
+  }
   if (activationModeSelect) {
     activationModeSelect.addEventListener('change', debouncedSave);
   }
@@ -544,17 +610,34 @@ function attachEventListeners() {
         'Clear Translation Cache',
         'Clear all cached translations? This will remove all saved video signatures and require re-translating videos the next time you watch them.',
         () => {
+          const setCacheFeedback = (text, isError = false) => {
+            if (clearCacheStatusEl) {
+              clearCacheStatusEl.textContent = text;
+              clearCacheStatusEl.classList.remove('hidden');
+              clearCacheStatusEl.classList.toggle('is-error', isError);
+            }
+            if (typeof triggerSaveCallback === 'function') {
+              triggerSaveCallback(text);
+            }
+          };
+
           browser.runtime
             .sendMessage({ type: 'YOUSUB_CLEAR_CACHE' })
             .then((response) => {
               if (response && response.success) {
-                alert(`Cache cleared successfully! Removed ${response.count || 0} entries.`);
+                setCacheFeedback(
+                  `Cache cleared successfully! Removed ${response.count || 0} entries.`,
+                  false
+                );
               } else {
-                alert('Error clearing cache: ' + (response ? response.error : 'Unknown error'));
+                setCacheFeedback(
+                  'Error clearing cache: ' + (response ? response.error : 'Unknown error'),
+                  true
+                );
               }
             })
             .catch((err) => {
-              alert('Error clearing cache: ' + (err?.message || 'Unknown error'));
+              setCacheFeedback('Error clearing cache: ' + (err?.message || 'Unknown error'), true);
             });
         }
       );
@@ -568,11 +651,21 @@ function debouncedSave() {
 }
 
 function performSave() {
+  saveTimeout = null;
+  const serializedKeys = apiKeys.map((k) => {
+    if (k && typeof k === 'object' && '_dirtyInput' in k) {
+      delete k._dirtyInput;
+    }
+    return k;
+  });
   const settings = {
     targetLang: targetLangSelect.value,
-    yousub_api_keys: apiKeys,
+    yousub_api_keys: serializedKeys,
     yousub_failover_enabled: failoverEnabled,
     yousub_model_rotation: modelRotation,
+    [TRANSLATION_SOURCE_MODE_KEY]:
+      defaultSourceModeSelect?.value === 'transcript_only' ? 'transcript_only' : 'auto',
+    [SOURCE_ANCHOR_LOCK_KEY]: sourceAnchorLockCheckbox ? sourceAnchorLockCheckbox.checked : true,
     [TRANSLATION_ACTIVATION_KEY]: activationModeSelect ? activationModeSelect.value : 'manual',
     [SKIP_MUSIC_VIDEOS_KEY]: skipMusicCheckbox ? skipMusicCheckbox.checked : true,
     [TRANSLATION_STYLE_KEY]: translationStyleSelect ? translationStyleSelect.value : 'auto',

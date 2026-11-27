@@ -1,6 +1,35 @@
 import { escapeHtml as esc } from '../shared/utils.js';
 import { PipelineTelemetry, PIPELINE_KEY_PREFIX } from '../shared/pipeline-telemetry.js';
 import { PipelineFlowView } from '../popup/pipeline-flow-view.js';
+import { getConfirmModalEls, showConfirmModal } from '../options/options-modal.js';
+
+function applyUiTheme(appearance) {
+  const theme = appearance?.uiTheme;
+  const resolved = theme === 'light' || theme === 'system' || theme === 'dark' ? theme : 'dark';
+  document.documentElement.setAttribute('data-ys-theme', resolved);
+}
+
+function renderVerificationChipsHtml(ver) {
+  if (!ver || typeof ver !== 'object') return '';
+  const chips = [];
+  if (ver.anchorRealignments > 0) {
+    chips.push(
+      `<span class="verification-metric-chip">Anchor Realigned: ${Number(ver.anchorRealignments)}</span>`
+    );
+  }
+  if (ver.cascadeShifts > 0) {
+    chips.push(
+      `<span class="verification-metric-chip is-warn">Cascade Shifts: ${Number(ver.cascadeShifts)}</span>`
+    );
+  }
+  if (ver.retranslatedLines > 0) {
+    chips.push(
+      `<span class="verification-metric-chip">Retranslated: ${Number(ver.retranslatedLines)}</span>`
+    );
+  }
+  if (chips.length === 0) return '';
+  return `<div class="verification-metrics-row">${chips.join('')}</div>`;
+}
 
 document.addEventListener('DOMContentLoaded', async () => {
   const inspectorEl = document.getElementById('pipeline-inspector');
@@ -8,9 +37,14 @@ document.addEventListener('DOMContentLoaded', async () => {
   const clearBtn = document.getElementById('clear-debug-btn');
   const refreshBtn = document.getElementById('refresh-debug-btn');
   const copyAllBtn = document.getElementById('copy-all-btn');
+  const modalEls = getConfirmModalEls();
 
   let selectedBatchIndex = null;
   let latestSnapshot = null;
+
+  Promise.resolve(browser.storage.local.get(['yousub_appearance']))
+    .then((res) => applyUiTheme(res?.yousub_appearance))
+    .catch(() => {});
 
   async function loadInspector() {
     if (!inspectorEl) return;
@@ -19,6 +53,13 @@ document.addEventListener('DOMContentLoaded', async () => {
       PipelineFlowView.renderInspectorFlow(inspectorEl, latestSnapshot, null, {
         selectedBatch: selectedBatchIndex,
       });
+      if (latestSnapshot?.verification) {
+        const chipsHtml = renderVerificationChipsHtml(latestSnapshot.verification);
+        const card = inspectorEl.querySelector('.inspector-card');
+        if (chipsHtml && card) {
+          card.insertAdjacentHTML('beforeend', chipsHtml);
+        }
+      }
     } catch {
       PipelineFlowView.renderInspectorFlow(inspectorEl, null, null);
     }
@@ -61,6 +102,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             <span class="timestamp">${esc(new Date(log.timestamp).toLocaleString())}</span>
             <span class="model-info">${esc(log.provider)} (${esc(log.model)})${log.windowRange ? ` · [${esc(log.windowRange)}]` : ''}</span>
             <span class="timestamp">Duration: ${esc(log.duration || 'N/A')}</span>
+            ${renderVerificationChipsHtml(log.verification)}
           </div>
           <span class="status-badge ${log.success ? '' : 'failed'}">
             ${log.success ? 'SUCCESS' : 'FAILED'}
@@ -71,14 +113,14 @@ document.addEventListener('DOMContentLoaded', async () => {
           <div class="section">
             <div class="section-title">
               INPUT (PROMPT)
-              <button class="copy-btn">Copy</button>
+              <button type="button" class="copy-btn">Copy</button>
             </div>
             <div class="code-block">${esc(log.input)}</div>
           </div>
           <div class="section">
             <div class="section-title">
               OUTPUT (RESPONSE)
-              <button class="copy-btn">Copy</button>
+              <button type="button" class="copy-btn">Copy</button>
             </div>
             <div class="code-block">${esc(log.output)}</div>
           </div>
@@ -86,7 +128,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
         <div class="section" style="margin-top: 16px;">
           <div class="section-title">System Prompt</div>
-          <div class="code-block" style="max-height: 100px; font-size: 11px; opacity: 0.7;">${esc(log.systemPrompt)}</div>
+          <div class="code-block" style="max-height: 100px; font-size: 11px; opacity: 0.75;">${esc(log.systemPrompt)}</div>
         </div>
       </div>
     `
@@ -123,14 +165,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const text = formatAllLogs(logs);
     navigator.clipboard.writeText(text).then(() => {
-      const orig = copyAllBtn.textContent;
+      const orig = copyAllBtn.textContent.trim();
       copyAllBtn.textContent = 'Copied!';
-      copyAllBtn.style.backgroundColor = '#2dd4bf';
-      copyAllBtn.style.color = '#0f172a';
       setTimeout(() => {
         copyAllBtn.textContent = orig;
-        copyAllBtn.style.backgroundColor = '';
-        copyAllBtn.style.color = '';
       }, 2000);
     });
   });
@@ -144,31 +182,35 @@ document.addEventListener('DOMContentLoaded', async () => {
       navigator.clipboard.writeText(text).then(() => {
         const originalText = btn.textContent;
         btn.textContent = 'Copied!';
-        btn.style.backgroundColor = '#2dd4bf';
-        btn.style.color = '#0f172a';
         setTimeout(() => {
           btn.textContent = originalText;
-          btn.style.backgroundColor = '';
-          btn.style.color = '';
         }, 2000);
       });
     }
   });
 
-  clearBtn.addEventListener('click', async () => {
-    if (confirm('Are you sure you want to clear all debug logs?')) {
-      await browser.storage.local.remove('yousub_debug_history');
-      await PipelineTelemetry.clear();
-      selectedBatchIndex = null;
-      refreshAll();
-    }
+  clearBtn.addEventListener('click', () => {
+    showConfirmModal(
+      modalEls,
+      'Clear Debug Logs',
+      'Are you sure you want to clear all debug logs?',
+      async () => {
+        await browser.storage.local.remove('yousub_debug_history');
+        await PipelineTelemetry.clear();
+        selectedBatchIndex = null;
+        await refreshAll();
+      }
+    );
   });
 
   refreshBtn.addEventListener('click', refreshAll);
 
   if (browser.storage && browser.storage.onChanged) {
-    browser.storage.onChanged.addListener((changes) => {
+    browser.storage.onChanged.addListener((changes, area) => {
       const keys = Object.keys(changes || {});
+      if (area === 'local' && keys.includes('yousub_appearance')) {
+        applyUiTheme(changes.yousub_appearance.newValue);
+      }
       if (
         keys.includes('yousub_debug_history') ||
         keys.some((k) => k.startsWith(PIPELINE_KEY_PREFIX))

@@ -279,7 +279,11 @@ export const Providers = {
           } else if (style === 'anthropic' && trimmed.startsWith('data: ')) {
             try {
               const json = JSON.parse(trimmed.substring(6));
-              if (json.type === 'content_block_delta') {
+              if (
+                json.type === 'content_block_delta' &&
+                json.delta?.type !== 'thinking_delta' &&
+                json.delta?.type !== 'signature_delta'
+              ) {
                 chunkText = json.delta?.text || '';
               }
             } catch {}
@@ -499,29 +503,79 @@ export const Providers = {
     });
   },
 
+  isAnthropicAdaptiveModel(model) {
+    if (!model || typeof model !== 'string') return false;
+    return /^claude-(?:fable|opus|sonnet|haiku)-[5-9]/i.test(model) || /^claude-[5-9]/i.test(model);
+  },
+
   async callAnthropic(endpoint, apiKey, model, prompt, options, signal) {
+    const isAdaptive = this.isAnthropicAdaptiveModel(model);
+    const requestedMax = options.maxTokens || 32768;
+    const maxTokens = isAdaptive ? Math.max(requestedMax, 4096) : requestedMax;
+
+    const outputConfig = {};
+    if (isAdaptive) {
+      outputConfig.effort = options.reasoningEffort || 'low';
+    }
+    if (options.anthropicOutputFormat && !options.stream && !/^claude-3/i.test(model || '')) {
+      outputConfig.format = options.anthropicOutputFormat;
+    }
+
     const payload = {
       model: model,
-      system: options.systemPrompt || '',
-      max_tokens: options.maxTokens || 32768,
-      temperature: options.temperature ?? 0.3,
+      ...(options.systemPrompt ? { system: options.systemPrompt } : {}),
+      max_tokens: maxTokens,
+      ...(!isAdaptive ? { temperature: options.temperature ?? 0.3 } : {}),
+      ...(Object.keys(outputConfig).length > 0 ? { output_config: outputConfig } : {}),
       messages: [{ role: 'user', content: prompt }],
       stream: !!options.stream,
     };
 
+    const headers = {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true',
+    };
+
     Logger.trace('Providers', `Anthropic Request (${model}, stream=${!!options.stream})`);
 
-    return fetch(endpoint, {
+    const response = await fetch(endpoint, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
+      headers,
       body: JSON.stringify(payload),
       signal,
     });
+
+    // Graceful fallback if an older Claude model or compatible proxy rejects json_schema format
+    if (
+      response &&
+      !response.ok &&
+      response.status === 400 &&
+      payload.output_config?.format &&
+      !signal?.aborted
+    ) {
+      const nextOutputConfig = { ...payload.output_config };
+      delete nextOutputConfig.format;
+      const retryPayload = { ...payload };
+      if (Object.keys(nextOutputConfig).length > 0) {
+        retryPayload.output_config = nextOutputConfig;
+      } else {
+        delete retryPayload.output_config;
+      }
+      Logger.warn(
+        'Providers',
+        `Anthropic 400 with json_schema on ${model}; retrying without output_config.format`
+      );
+      return fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(retryPayload),
+        signal,
+      });
+    }
+
+    return response;
   },
 
   async handleResponse(response, modelId, style) {
@@ -554,7 +608,17 @@ export const Providers = {
             usage.totalTokens = data.usageMetadata.totalTokenCount || 0;
           }
         } else if (style === 'anthropic') {
-          text = data.content?.[0]?.text || '';
+          const blocks = Array.isArray(data.content) ? data.content : [];
+          text = blocks
+            .filter(
+              (b) =>
+                b &&
+                b.type !== 'thinking' &&
+                b.type !== 'redacted_thinking' &&
+                typeof b.text === 'string'
+            )
+            .map((b) => b.text)
+            .join('');
           if (data.usage) {
             usage.promptTokens = data.usage.input_tokens || 0;
             usage.completionTokens = data.usage.output_tokens || 0;
@@ -603,6 +667,8 @@ export const Providers = {
           let errorMsg = 'Empty response text from provider';
           if (style === 'gemini' && data.candidates?.[0]?.finishReason) {
             errorMsg += ` (FinishReason: ${data.candidates[0].finishReason})`;
+          } else if (style === 'anthropic' && data.stop_reason) {
+            errorMsg += ` (StopReason: ${data.stop_reason})`;
           }
           return { success: false, message: errorMsg, model: modelId, usage: usage };
         }

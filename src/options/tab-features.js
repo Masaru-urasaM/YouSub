@@ -1,14 +1,26 @@
 import '../shared/libs/browser-polyfill.js';
-import { FEATURE_TOGGLES_KEY } from '../shared/constants.js';
+import {
+  FEATURE_TOGGLES_KEY,
+  PANEL_ORDER_POPUP_KEY,
+  PANEL_ORDER_DRAWER_KEY,
+} from '../shared/constants.js';
 import {
   DEFAULT_FEATURE_TOGGLES,
   ESSENTIAL_FEATURE_PRESET,
   normalizeFeatureToggles,
   saveFeatureToggles,
 } from '../shared/feature-toggles.js';
+import { createIcon } from '../shared/ui-icons.js';
+import {
+  loadSectionOrder,
+  saveSectionOrder,
+  resetSectionOrder,
+} from '../shared/section-reorder.js';
 
 const FEATURE_CHECKBOX_MAP = Object.freeze({
+  'feat-popup-source-selector': 'popupSourceSelector',
   'feat-popup-style-selector': 'popupStyleSelector',
+  'feat-shorts-controls': 'shortsControls',
   'feat-popup-clear-cache': 'popupClearCacheBtn',
   'feat-popup-debug': 'popupDebugBtn',
   'feat-popup-pipeline': 'popupPipelineVisualizer',
@@ -20,6 +32,23 @@ const FEATURE_CHECKBOX_MAP = Object.freeze({
   'feat-resume-sleep-timer': 'resumeSleepTimer',
   'feat-resume-recent-history': 'resumeRecentHistory',
 });
+
+const POPUP_SECTIONS = Object.freeze([
+  { id: 'translation', label: 'Subtitles & Translation' },
+  { id: 'shorts', label: 'YouTube Shorts' },
+  { id: 'resume', label: 'Playback & Timeline' },
+  { id: 'tools', label: 'Listening Tools' },
+  { id: 'recent', label: 'Recent Audio / Videos' },
+  { id: 'diagnostics', label: 'Pipeline & Diagnostics' },
+]);
+
+const DRAWER_SECTIONS = Object.freeze([
+  { id: 'subs', label: 'Subtitles & Appearance' },
+  { id: 'shorts', label: 'YouTube Shorts' },
+  { id: 'resume', label: 'Playback & Timeline' },
+  { id: 'tools', label: 'Listening Tools' },
+  { id: 'recent', label: 'Recent Audio / Videos' },
+]);
 
 function updateCardVisualState(cardName, enabled) {
   const card = document.querySelector(`[data-feature-card="${cardName}"]`);
@@ -43,11 +72,44 @@ function applyTogglesToDom(toggles) {
   }
 }
 
-/**
- * Initialize the Features & Panel Controls tab inside options.html.
- * Persists UI feature toggles immediately and reflects state on adjacent cropped previews.
- * @param {() => void} saveIndicatorCallback
- */
+function renderOrderList(listEl, order, metaList, onMove) {
+  if (!listEl) return;
+  const labelMap = new Map(metaList.map((m) => [m.id, m.label]));
+  listEl.replaceChildren();
+  order.forEach((secId, idx) => {
+    const row = document.createElement('div');
+    row.className = 'order-row';
+    row.dataset.sectionId = secId;
+
+    const label = document.createElement('span');
+    label.className = 'order-row-label';
+    label.textContent = `${idx + 1}. ${labelMap.get(secId) || secId}`;
+
+    const actions = document.createElement('div');
+    actions.className = 'order-row-actions';
+
+    const upBtn = document.createElement('button');
+    upBtn.type = 'button';
+    upBtn.className = 'ys-icon-btn order-move-btn';
+    upBtn.disabled = idx === 0;
+    upBtn.setAttribute('aria-label', `Move ${labelMap.get(secId) || secId} up`);
+    upBtn.appendChild(createIcon('arrowUp', { size: 13 }));
+    upBtn.addEventListener('click', () => onMove(idx, -1));
+
+    const downBtn = document.createElement('button');
+    downBtn.type = 'button';
+    downBtn.className = 'ys-icon-btn order-move-btn';
+    downBtn.disabled = idx === order.length - 1;
+    downBtn.setAttribute('aria-label', `Move ${labelMap.get(secId) || secId} down`);
+    downBtn.appendChild(createIcon('arrowDown', { size: 13 }));
+    downBtn.addEventListener('click', () => onMove(idx, 1));
+
+    actions.append(upBtn, downBtn);
+    row.append(label, actions);
+    listEl.appendChild(row);
+  });
+}
+
 export function initFeaturesTab(saveIndicatorCallback) {
   const hasFeatureDom = Object.keys(FEATURE_CHECKBOX_MAP).some((id) =>
     Boolean(document.getElementById(id))
@@ -55,6 +117,40 @@ export function initFeaturesTab(saveIndicatorCallback) {
   if (!hasFeatureDom) return null;
 
   let currentToggles = { ...DEFAULT_FEATURE_TOGGLES };
+  const popupOrderList = document.getElementById('popup-order-list');
+  const drawerOrderList = document.getElementById('drawer-order-list');
+  const resetPopupOrderBtn = document.getElementById('reset-popup-order-btn');
+  const resetDrawerOrderBtn = document.getElementById('reset-drawer-order-btn');
+
+  const popupDefaults = POPUP_SECTIONS.map((s) => s.id);
+  const drawerDefaults = DRAWER_SECTIONS.map((s) => s.id);
+  let popupOrder = [...popupDefaults];
+  let drawerOrder = [...drawerDefaults];
+
+  async function syncOrderLists() {
+    popupOrder = await loadSectionOrder(PANEL_ORDER_POPUP_KEY, popupDefaults);
+    drawerOrder = await loadSectionOrder(PANEL_ORDER_DRAWER_KEY, drawerDefaults);
+    renderOrderList(popupOrderList, popupOrder, POPUP_SECTIONS, async (idx, delta) => {
+      const target = idx + delta;
+      if (target < 0 || target >= popupOrder.length) return;
+      const next = [...popupOrder];
+      const [item] = next.splice(idx, 1);
+      next.splice(target, 0, item);
+      popupOrder = await saveSectionOrder(PANEL_ORDER_POPUP_KEY, next, popupDefaults);
+      await syncOrderLists();
+      if (typeof saveIndicatorCallback === 'function') saveIndicatorCallback();
+    });
+    renderOrderList(drawerOrderList, drawerOrder, DRAWER_SECTIONS, async (idx, delta) => {
+      const target = idx + delta;
+      if (target < 0 || target >= drawerOrder.length) return;
+      const next = [...drawerOrder];
+      const [item] = next.splice(idx, 1);
+      next.splice(target, 0, item);
+      drawerOrder = await saveSectionOrder(PANEL_ORDER_DRAWER_KEY, next, drawerDefaults);
+      await syncOrderLists();
+      if (typeof saveIndicatorCallback === 'function') saveIndicatorCallback();
+    });
+  }
 
   const loadAll = async () => {
     try {
@@ -65,6 +161,7 @@ export function initFeaturesTab(saveIndicatorCallback) {
     } catch {
       applyTogglesToDom(currentToggles);
     }
+    await syncOrderLists();
   };
 
   for (const [domId, key] of Object.entries(FEATURE_CHECKBOX_MAP)) {
@@ -78,7 +175,6 @@ export function initFeaturesTab(saveIndicatorCallback) {
     });
   }
 
-  // Bind visual disabled-state mirroring for Player/Overlay appearance toggles moved into Features
   const stagePillInput = document.getElementById('show-stage-pill');
   if (stagePillInput) {
     stagePillInput.addEventListener('change', () => {
@@ -110,6 +206,22 @@ export function initFeaturesTab(saveIndicatorCallback) {
     });
   }
 
+  if (resetPopupOrderBtn) {
+    resetPopupOrderBtn.addEventListener('click', async () => {
+      popupOrder = await resetSectionOrder(PANEL_ORDER_POPUP_KEY, popupDefaults);
+      await syncOrderLists();
+      if (typeof saveIndicatorCallback === 'function') saveIndicatorCallback();
+    });
+  }
+
+  if (resetDrawerOrderBtn) {
+    resetDrawerOrderBtn.addEventListener('click', async () => {
+      drawerOrder = await resetSectionOrder(PANEL_ORDER_DRAWER_KEY, drawerDefaults);
+      await syncOrderLists();
+      if (typeof saveIndicatorCallback === 'function') saveIndicatorCallback();
+    });
+  }
+
   const onStorageChanged = (changes, area) => {
     if (area !== 'local' || !changes) return;
     if (FEATURE_TOGGLES_KEY in changes) {
@@ -118,6 +230,9 @@ export function initFeaturesTab(saveIndicatorCallback) {
     }
     if ('yousub_appearance' in changes) {
       syncAppearanceToggleVisuals(changes.yousub_appearance.newValue || {});
+    }
+    if (PANEL_ORDER_POPUP_KEY in changes || PANEL_ORDER_DRAWER_KEY in changes) {
+      syncOrderLists().catch(() => {});
     }
   };
 

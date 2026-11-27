@@ -101,5 +101,42 @@ describe('TrustedTypes', () => {
       // policy stayed null -> toSafeHTML returns the raw string.
       expect(TrustedTypes.toSafeHTML('<span>e</span>')).toBe('<span>e</span>');
     });
+
+    test('uses Firefox Xray cloneInto(..., window, { cloneFunctions: true }) when available', async () => {
+      const clonedMarker = { createHTML: (h) => ({ xraySafe: h }) };
+      global.cloneInto = jest.fn(() => clonedMarker);
+      const createPolicy = jest.fn((_name, rules) => ({ createHTML: rules.createHTML }));
+      window.trustedTypes = { createPolicy };
+
+      try {
+        const TrustedTypes = await loadFresh();
+        TrustedTypes.init();
+
+        expect(global.cloneInto).toHaveBeenCalledWith(expect.any(Object), window, {
+          cloneFunctions: true,
+        });
+        expect(createPolicy).toHaveBeenCalledWith('yousub-policy', clonedMarker);
+        expect(TrustedTypes.toSafeHTML('<b>ok</b>')).toEqual({ xraySafe: '<b>ok</b>' });
+      } finally {
+        delete global.cloneInto;
+      }
+    });
+
+    test('toSafeHTML() is idempotent on non-string values and survives createHTML runtime throws', async () => {
+      const createPolicy = jest.fn(() => ({
+        createHTML: () => {
+          throw new Error('Xray wrapper denied');
+        },
+      }));
+      window.trustedTypes = { createPolicy };
+
+      const TrustedTypes = await loadFresh();
+      TrustedTypes.init();
+
+      const preWrapped = { wrapped: '<b>hi</b>' };
+      expect(TrustedTypes.toSafeHTML(preWrapped)).toBe(preWrapped);
+      expect(TrustedTypes.toSafeHTML(null)).toBeNull();
+      expect(TrustedTypes.toSafeHTML('<span>fallback</span>')).toBe('<span>fallback</span>');
+    });
   });
 });

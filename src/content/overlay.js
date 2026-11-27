@@ -1,5 +1,5 @@
-import { TrustedTypes } from '../shared/trusted-types.js';
 import { devLog, devWarn } from '../shared/constants.js';
+import { DarkReaderShield } from './dark-reader-shield.js';
 
 let container = null;
 let translatedElement = null;
@@ -29,9 +29,104 @@ const LAYOUT_MIN_HEIGHT = 40;
 const BAR_SAFE_MARGIN_PX = 10;
 const DEFAULT_CUSTOM_WIDTH_PCT = 86;
 const DEFAULT_SHORTS_WIDTH_PCT = 92;
+const ALLOWED_STATUS_TAGS = new Set(['strong', 'b', 'em', 'i', 'small', 'span', 'a', 'br']);
 
-// Ensure policy is initialized once the module loads
-TrustedTypes.init();
+function decodeBasicHtmlEntities(str) {
+  if (!str || !str.includes('&')) return str;
+  return str
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&#x27;/gi, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+/**
+ * Populate a status message container using pure DOM node construction (zero innerHTML).
+ * Safely renders plain strings as well as YouSub's internal status formatting tags
+ * (<strong>, <small>, <br>, <span>, <a data-action="open-settings">) so CSP Trusted Types
+ * and Firefox Xray wrappers can never block or throw on toast notifications.
+ * @param {HTMLElement} rootEl
+ * @param {unknown} rawMessage
+ */
+function appendSafeStatusMarkup(rootEl, rawMessage) {
+  if (!rootEl) return;
+  rootEl.replaceChildren();
+  const markup =
+    rawMessage === null || rawMessage === undefined
+      ? ''
+      : typeof rawMessage === 'string'
+        ? rawMessage
+        : typeof rawMessage === 'object' && typeof rawMessage.wrapped === 'string'
+          ? rawMessage.wrapped
+          : String(rawMessage);
+  if (!markup) return;
+  if (!markup.includes('<') && !markup.includes('&')) {
+    rootEl.textContent = markup;
+    return;
+  }
+
+  const stack = [rootEl];
+  const tagRe = /<(\/?)([a-zA-Z0-9]+)((?:\s+[^>]*?)?)\s*(\/?)>/g;
+  let lastIndex = 0;
+  let match;
+
+  const currentParent = () => stack[stack.length - 1];
+  const pushText = (rawText) => {
+    if (!rawText) return;
+    currentParent().appendChild(document.createTextNode(decodeBasicHtmlEntities(rawText)));
+  };
+
+  while ((match = tagRe.exec(markup)) !== null) {
+    if (match.index > lastIndex) {
+      pushText(markup.slice(lastIndex, match.index));
+    }
+    lastIndex = tagRe.lastIndex;
+
+    const isClosing = match[1] === '/';
+    const tagName = match[2].toLowerCase();
+    const attrChunk = match[3] || '';
+    const isSelfClosing = match[4] === '/' || tagName === 'br';
+
+    if (!ALLOWED_STATUS_TAGS.has(tagName)) {
+      continue;
+    }
+
+    if (isClosing) {
+      for (let i = stack.length - 1; i >= 1; i--) {
+        if (stack[i].tagName.toLowerCase() === tagName) {
+          stack.length = i;
+          break;
+        }
+      }
+      continue;
+    }
+
+    const el = document.createElement(tagName);
+    if (attrChunk) {
+      const classMatch = attrChunk.match(/\bclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+      if (classMatch) {
+        const cls = (classMatch[1] ?? classMatch[2] ?? '').trim();
+        if (cls) el.className = cls;
+      }
+      const actionMatch = attrChunk.match(/\bdata-action\s*=\s*(?:"([^"]*)"|'([^']*)')/i);
+      if (actionMatch) {
+        const act = (actionMatch[1] ?? actionMatch[2] ?? '').trim();
+        if (act === 'open-settings') {
+          el.setAttribute('data-action', 'open-settings');
+        }
+      }
+    }
+    currentParent().appendChild(el);
+    if (!isSelfClosing) {
+      stack.push(el);
+    }
+  }
+
+  if (lastIndex < markup.length) {
+    pushText(markup.slice(lastIndex));
+  }
+}
 
 function isShortsPath() {
   return typeof window !== 'undefined' && window.location.pathname.startsWith('/shorts/');
@@ -652,6 +747,7 @@ function createOverlay() {
   container.appendChild(translatedElement);
   container.appendChild(originalElement);
   playerElement.appendChild(container);
+  DarkReaderShield.attach(container, { syncTheme: false });
 
   // Initial style application
   Overlay.refreshStyles();
@@ -805,8 +901,7 @@ export const Overlay = {
 
     const bodyEl = document.createElement('div');
     bodyEl.className = 'yousub-status-body';
-    // Phase 36: Use TrustedTypes for security compliance on YouTube
-    bodyEl.innerHTML = TrustedTypes.toSafeHTML(message);
+    appendSafeStatusMarkup(bodyEl, message);
     msgEl.appendChild(bodyEl);
 
     // Enable click handling for specialized actions (e.g. Open Settings)
@@ -989,7 +1084,7 @@ export const Overlay = {
     }
 
     if (styles.fontColor !== undefined && currentStyles.fontColor !== styles.fontColor) {
-      translatedElement.style.color = styles.fontColor;
+      container.style.setProperty('--yousub-font-color', styles.fontColor);
       currentStyles.fontColor = styles.fontColor;
     }
 
@@ -1208,8 +1303,11 @@ export const Overlay = {
       chrome.storage.onChanged.removeListener(storageListener);
       storageListener = null;
     }
-    if (container && container.parentNode) {
-      container.parentNode.removeChild(container);
+    if (container) {
+      DarkReaderShield.detach(container);
+      if (container.parentNode) {
+        container.parentNode.removeChild(container);
+      }
     }
     container = null;
     translatedElement = null;

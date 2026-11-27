@@ -772,5 +772,155 @@
   },
   "optionsResumeClearAll": {
     "message": "Clear All Data"
+  },
+  "popupResetOrderTitle": {
+    "message": "Reset section order"
+  },
+  "popupSectionSubtitles": {
+    "message": "Subtitles"
+  },
+  "popupFieldLanguage": {
+    "message": "Language"
+  },
+  "popupFieldSource": {
+    "message": "Source"
+  },
+  "popupFieldStyle": {
+    "message": "Style"
+  },
+  "popupSourceAriaLabel": {
+    "message": "Translation Source"
+  },
+  "sourceModeAuto": {
+    "message": "Auto (Transcript → AI)"
+  },
+  "sourceModeTranscriptOnly": {
+    "message": "Transcript only"
+  },
+  "sourceModeAiVideo": {
+    "message": "AI Audio/Video (this video)"
+  },
+  "sourceModeAiVideoNeedsKey": {
+    "message": "AI Audio/Video (Gemini key required)"
+  },
+  "sourceModeAiVideoHint": {
+    "message": "Applies to this video only — resets automatically on next video."
+  },
+  "popupSectionShorts": {
+    "message": "YouTube Shorts"
+  },
+  "shortsHideAllLabel": {
+    "message": "Hide All Shorts"
+  },
+  "shortsHiddenBadge": {
+    "message": "Hidden"
+  },
+  "shortsQualityLabel": {
+    "message": "Shorts Quality"
+  },
+  "shortsOpenAsWatchBtn": {
+    "message": "Open as standard video"
+  },
+  "popupResumeIdleHint": {
+    "message": "Open a YouTube watch page to use timeline markers & bookmarks."
+  },
+  "popupSectionTools": {
+    "message": "Listening Tools"
+  },
+  "popupSectionDiagnostics": {
+    "message": "Diagnostics"
+  },
+  "popupDiagIdle": {
+    "message": "Idle"
+  },
+  "popupDiagError": {
+    "message": "Error · inspect details"
+  },
+  "popupDiagCached": {
+    "message": "Loaded from cache"
+  },
+  "popupDiagExtracting": {
+    "message": "Extracting captions..."
+  },
+  "popupDiagRunning": {
+    "message": "Translating..."
+  },
+  "popupHealthReadyFallback": {
+    "message": "System Ready"
+  },
+  "optionsTabKeys": {
+    "message": "API Keys & Quota"
+  },
+  "optionsTabKeysHeading": {
+    "message": "API Keys, Failover & Quota"
+  },
+  "optionsDefaultSourceMode": {
+    "message": "Default Translation Source"
+  },
+  "optionsSourceAnchorLock": {
+    "message": "Source-Anchor Alignment Lock (Anti Domino-Shift)"
+  },
+  "optionsSourceAnchorLockDesc": {
+    "message": "Echoes compact source anchors in JSON batches so 1–3 line cue drifts are realigned deterministically with zero extra API calls."
+  },
+  "optionsFeatSourceSelector": {
+    "message": "Translation Source Selector"
+  },
+  "optionsFeatSourceSelectorDesc": {
+    "message": "Switch between Auto, Transcript-only, and per-video Gemini AI Audio/Video directly from Popup and Mobile Drawer."
+  },
+  "optionsFeatShortsControls": {
+    "message": "YouTube Shorts Controls"
+  },
+  "optionsFeatShortsControlsDesc": {
+    "message": "Show the YouTube Shorts card (Hide All Shorts, Shorts Quality selector, and /watch fallback) in Popup and Mobile Drawer."
+  },
+  "optionsPanelOrderTitle": {
+    "message": "Panel Section Order"
+  },
+  "optionsPanelOrderDesc": {
+    "message": "Reorder section cards here or press-and-hold any card for 2 seconds inside the Popup or Mobile Drawer."
+  },
+  "optionsPanelOrderPopup": {
+    "message": "Desktop Popup"
+  },
+  "optionsPanelOrderDrawer": {
+    "message": "Mobile Drawer"
+  },
+  "optionsPanelOrderReset": {
+    "message": "Reset Order"
+  },
+  "optionsUiThemeHeading": {
+    "message": "Interface Theme"
+  },
+  "optionsUiThemeDesc": {
+    "message": "Applies to Desktop Popup, Settings, Batch Inspector, and Mobile Drawer (with Dark Reader resilience)."
+  },
+  "optionsUiThemeLabel": {
+    "message": "Theme"
+  },
+  "optionsUiThemeDark": {
+    "message": "Dark (Studio Neutral)"
+  },
+  "optionsUiThemeLight": {
+    "message": "Light"
+  },
+  "optionsUiThemeSystem": {
+    "message": "Auto (System / YouTube)"
+  },
+  "optionsShortsCardDesc": {
+    "message": "Hide Shorts across YouTube feeds & navigation, or choose your preferred default Shorts playback quality."
+  },
+  "optionsShortsHideDesc": {
+    "message": "Hides Shorts shelves, navigation tabs, and recommendation cards across Desktop and Mobile YouTube. Direct /shorts/ links remain playable."
+  },
+  "optionsOpenInspectorBtn": {
+    "message": "Open Batch Inspector"
+  },
+  "optionsResetConfirmTitle": {
+    "message": "Reset All Settings"
+  },
+  "optionsResetConfirmMsg": {
+    "message": "Are you sure you want to clear ALL settings? This cannot be undone."
   }
 }

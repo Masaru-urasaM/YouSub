@@ -1,113 +1,162 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-ys-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title data-i18n="optionsTitle">YouSub Settings</title>
+    <link rel="stylesheet" href="../shared/ui-tokens.css" />
     <link rel="stylesheet" href="options.css" />
   </head>
 
   <body>
-    <div class="settings-container">
-      <header class="settings-header">
-        <div class="header-brand">
-          <img src="../../assets/icons/icon618.png" alt="YouSub Logo" class="logo" />
-          <h1 data-i18n="optionsTitle">YouSub Settings</h1>
-        </div>
-        <span class="version-badge" id="version-badge">v0.2.7</span>
-      </header>
+    <div class="settings-shell settings-container">
+      <!-- Sticky Left Sidebar (collapses to horizontal tab bar < 768px) -->
+      <aside class="settings-sidebar">
+        <header class="settings-header">
+          <div class="header-brand">
+            <img src="../../assets/icons/icon618.png" alt="YouSub Logo" class="logo" />
+            <div class="brand-text">
+              <h1 data-i18n="optionsTitle">YouSub Settings</h1>
+              <span class="version-badge" id="version-badge">v0.3.0</span>
+            </div>
+          </div>
+        </header>
 
-      <nav class="settings-nav">
-        <ul class="tab-list" role="tablist">
-          <li>
+        <nav class="settings-nav" aria-label="Settings sections">
+          <ul class="tab-list" role="tablist">
+            <li>
+              <button
+                type="button"
+                class="tab-btn active"
+                data-target="tab-translation"
+                role="tab"
+                id="tab-translation-tab"
+                aria-controls="tab-translation"
+                aria-selected="true"
+                tabindex="0"
+              >
+                <span class="tab-icon" data-ys-icon="translate" data-ys-icon-size="16"></span>
+                <span data-i18n="optionsTabTranslation">Translation</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="tab-btn"
+                data-target="tab-keys"
+                role="tab"
+                id="tab-keys-tab"
+                aria-controls="tab-keys"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <span class="tab-icon" data-ys-icon="key" data-ys-icon-size="16"></span>
+                <span data-i18n="optionsTabKeys">API Keys &amp; Quota</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="tab-btn"
+                data-target="tab-features"
+                role="tab"
+                id="tab-features-tab"
+                aria-controls="tab-features"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <span class="tab-icon" data-ys-icon="sliders" data-ys-icon-size="16"></span>
+                <span data-i18n="optionsTabFeatures">Features</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="tab-btn"
+                data-target="tab-appearance"
+                role="tab"
+                id="tab-appearance-tab"
+                aria-controls="tab-appearance"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <span class="tab-icon" data-ys-icon="palette" data-ys-icon-size="16"></span>
+                <span data-i18n="optionsTabAppearance">Appearance</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="tab-btn"
+                data-target="tab-resume"
+                role="tab"
+                id="tab-resume-tab"
+                aria-controls="tab-resume"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <span class="tab-icon" data-ys-icon="play" data-ys-icon-size="16"></span>
+                <span data-i18n="optionsTabResume">Playback</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="tab-btn"
+                data-target="tab-bookmarks"
+                role="tab"
+                id="tab-bookmarks-tab"
+                aria-controls="tab-bookmarks"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <span class="tab-icon" data-ys-icon="bookmark" data-ys-icon-size="16"></span>
+                <span data-i18n="optionsTabBookmarks">Bookmarked</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="tab-btn"
+                data-target="tab-about"
+                role="tab"
+                id="tab-about-tab"
+                aria-controls="tab-about"
+                aria-selected="false"
+                tabindex="-1"
+              >
+                <span class="tab-icon" data-ys-icon="info" data-ys-icon-size="16"></span>
+                <span data-i18n="optionsTabAbout">About</span>
+              </button>
+            </li>
+          </ul>
+        </nav>
+
+        <footer class="settings-footer">
+          <div
+            class="footer-status"
+            id="save-status"
+            role="status"
+            aria-live="polite"
+            data-i18n="optionsSavedAuto"
+          >
+            All changes saved automatically.
+          </div>
+          <div class="footer-actions">
             <button
-              class="tab-btn active"
-              data-target="tab-translation"
-              role="tab"
-              id="tab-translation-tab"
-              aria-controls="tab-translation"
-              aria-selected="true"
-              tabindex="0"
-              data-i18n="optionsTabTranslation"
+              type="button"
+              id="reset-btn"
+              class="ys-btn ys-btn-sm secondary-btn"
+              data-i18n="optionsResetBtn"
             >
-              Translation
+              Reset to Defaults
             </button>
-          </li>
-          <li>
-            <button
-              class="tab-btn"
-              data-target="tab-features"
-              role="tab"
-              id="tab-features-tab"
-              aria-controls="tab-features"
-              aria-selected="false"
-              tabindex="-1"
-              data-i18n="optionsTabFeatures"
-            >
-              Features
-            </button>
-          </li>
-          <li>
-            <button
-              class="tab-btn"
-              data-target="tab-appearance"
-              role="tab"
-              id="tab-appearance-tab"
-              aria-controls="tab-appearance"
-              aria-selected="false"
-              tabindex="-1"
-              data-i18n="optionsTabAppearance"
-            >
-              Appearance
-            </button>
-          </li>
-          <li>
-            <button
-              class="tab-btn"
-              data-target="tab-resume"
-              role="tab"
-              id="tab-resume-tab"
-              aria-controls="tab-resume"
-              aria-selected="false"
-              tabindex="-1"
-              data-i18n="optionsTabResume"
-            >
-              Playback
-            </button>
-          </li>
-          <li>
-            <button
-              class="tab-btn"
-              data-target="tab-bookmarks"
-              role="tab"
-              id="tab-bookmarks-tab"
-              aria-controls="tab-bookmarks"
-              aria-selected="false"
-              tabindex="-1"
-              data-i18n="optionsTabBookmarks"
-            >
-              Bookmarked
-            </button>
-          </li>
-          <li>
-            <button
-              class="tab-btn"
-              data-target="tab-about"
-              role="tab"
-              id="tab-about-tab"
-              aria-controls="tab-about"
-              aria-selected="false"
-              tabindex="-1"
-              data-i18n="optionsTabAbout"
-            >
-              About
-            </button>
-          </li>
-        </ul>
-      </nav>
+          </div>
+        </footer>
+      </aside>
 
       <main class="settings-content">
-        <!-- Translation Tab -->
+        <!-- 1. Translation & Glossary Tab -->
         <section
           id="tab-translation"
           class="tab-pane active"
@@ -115,9 +164,236 @@
           aria-labelledby="tab-translation-tab"
           tabindex="0"
         >
-          <h2 data-i18n="optionsTranslationSettings">Translation Settings</h2>
+          <div class="pane-header">
+            <h2 data-i18n="optionsTranslationSettings">Translation Settings</h2>
+            <p class="description" data-i18n="optionsTransCatLangStyle">
+              Language, Style &amp; Domain Glossary
+            </p>
+          </div>
 
-          <!-- 30-Second BYOK Onboarding Wizard (Phase 91) -->
+          <div class="card">
+            <h3 data-i18n="optionsTargetLanguage">Target Language</h3>
+            <p class="description" data-i18n="optionsTargetLanguageDesc">
+              Select the language into which you want the subtitles to be translated.
+            </p>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="target-lang" data-i18n="optionsTranslateTo">Translate to</label>
+                <select id="target-lang" class="ys-select">
+                  <optgroup label="Auto">
+                    <option value="auto">Auto-detect</option>
+                  </optgroup>
+                  <optgroup label="Languages">
+                    <option value="vi">Vietnamese</option>
+                    <option value="en">English</option>
+                    <option value="es">Spanish</option>
+                    <option value="fr">French</option>
+                    <option value="de">German</option>
+                    <option value="ja">Japanese</option>
+                    <option value="ko">Korean</option>
+                    <option value="zh">Chinese (Simplified)</option>
+                    <option value="zh-TW">Chinese (Traditional)</option>
+                    <option value="pt">Portuguese</option>
+                    <option value="ru">Russian</option>
+                    <option value="ar">Arabic</option>
+                    <option value="hi">Hindi</option>
+                    <option value="th">Thai</option>
+                    <option value="id">Indonesian</option>
+                  </optgroup>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="default-source-mode" data-i18n="optionsDefaultSourceMode">
+                  Default Translation Source
+                </label>
+                <select id="default-source-mode" class="ys-select">
+                  <option value="auto" data-i18n="sourceModeAuto">Auto (Transcript → AI)</option>
+                  <option value="transcript_only" data-i18n="sourceModeTranscriptOnly">
+                    Transcript only
+                  </option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 data-i18n="optionsTranslationMode">Translation Mode</h3>
+            <p class="description" data-i18n="optionsTranslationModeDesc">
+              Control how subtitles are delivered, aligned, and auto-enabled.
+            </p>
+
+            <div class="form-group">
+              <label for="activation-mode" data-i18n="optionsActivationMode">
+                Auto-Enable Mode
+              </label>
+              <select id="activation-mode" class="ys-select">
+                <option value="manual" data-i18n="optionsActivationManual">
+                  Manual Only (Default — safest for BYOK quota)
+                </option>
+                <option value="smart_auto" data-i18n="optionsActivationSmartAuto">
+                  Smart Auto-Enable (Foreign-language videos only)
+                </option>
+                <option value="always_auto" data-i18n="optionsActivationAlwaysAuto">
+                  Always Auto-Enable on watch pages
+                </option>
+              </select>
+            </div>
+
+            <div class="settings-toggle-stack">
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="skip-music-videos" data-i18n="optionsSkipMusicVideos">
+                    Skip music &amp; MV videos in Smart Auto-Enable
+                  </label>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="skip-music-videos" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="streaming-mode" data-i18n="optionsStreamingMode">
+                    Enable Streaming Mode (SSE)
+                  </label>
+                  <p class="sub-description" data-i18n="optionsStreamingModeDesc">
+                    Subtitles appear word-by-word as they are generated by the AI. Note: Caching is
+                    only performed after complete translation.
+                  </p>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="streaming-mode" />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="gemini-video-fallback" data-i18n="optionsGeminiFallback">
+                    Use Gemini AI fallback when video has no captions
+                  </label>
+                  <p class="sub-description" data-i18n="optionsGeminiFallbackDesc">
+                    For public videos without transcripts, sends the YouTube URL to your configured
+                    Google Gemini key in 4-minute lookahead windows.
+                  </p>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="gemini-video-fallback" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="source-anchor-lock" data-i18n="optionsSourceAnchorLock">
+                    Source-Anchor Alignment Lock (Anti Domino-Shift)
+                  </label>
+                  <p class="sub-description" data-i18n="optionsSourceAnchorLockDesc">
+                    Echoes compact source anchors in JSON batches so 1–3 line cue drifts are
+                    realigned deterministically with zero extra API calls.
+                  </p>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="source-anchor-lock" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Translation Style & Glossary -->
+          <div class="card" id="translation-style-card">
+            <h3 data-i18n="optionsTranslationStyleCard">Translation Style &amp; Glossary</h3>
+            <p class="description" data-i18n="optionsTranslationStyleCardDesc">
+              Tailor the subtitle tone and lock domain terms, character names, or pronouns. Video
+              title and channel context are included automatically for higher accuracy.
+            </p>
+            <div class="form-group">
+              <label for="translation-style" data-i18n="optionsTranslationStyleLabel">
+                Style Preset
+              </label>
+              <select id="translation-style" class="ys-select">
+                <option value="auto" data-i18n="stylePresetAuto">Auto (AI Detects)</option>
+                <option value="natural" data-i18n="stylePresetNatural">
+                  Natural / Conversational
+                </option>
+                <option value="technical" data-i18n="stylePresetTechnical">Technical / IT</option>
+                <option value="academic" data-i18n="stylePresetAcademic">Academic / Lecture</option>
+                <option value="anime" data-i18n="stylePresetAnime">Anime / Slang</option>
+                <option value="custom" data-i18n="stylePresetCustom">Custom Prompt</option>
+              </select>
+            </div>
+            <div class="form-group wide hidden" id="custom-prompt-group">
+              <label for="custom-prompt-input" data-i18n="optionsCustomPromptLabel">
+                Custom Style Instruction
+              </label>
+              <textarea
+                id="custom-prompt-input"
+                class="ys-textarea"
+                rows="3"
+                maxlength="400"
+                placeholder="e.g., Translate concisely with warm mentor tone and keep English code identifiers."
+                data-i18n-placeholder="optionsCustomPromptPlaceholder"
+              ></textarea>
+            </div>
+            <div class="form-group wide">
+              <label for="glossary-keep-terms" data-i18n="optionsGlossaryKeepTerms">
+                Keep Terms Untranslated
+              </label>
+              <textarea
+                id="glossary-keep-terms"
+                class="ys-textarea"
+                rows="2"
+                placeholder="Comma or newline separated (e.g., React, Kubernetes, YouSub)"
+                data-i18n-placeholder="optionsGlossaryKeepTermsPlaceholder"
+              ></textarea>
+            </div>
+            <div class="form-group wide">
+              <label for="glossary-pairs" data-i18n="optionsGlossaryPairs">
+                Custom Term Glossary (Source =&gt; Target)
+              </label>
+              <textarea
+                id="glossary-pairs"
+                class="ys-textarea"
+                rows="3"
+                placeholder="One per line (e.g., transformer => kiến trúc Transformer)"
+                data-i18n-placeholder="optionsGlossaryPairsPlaceholder"
+              ></textarea>
+            </div>
+            <div class="form-group wide">
+              <label for="glossary-pronoun-rule" data-i18n="optionsGlossaryPronoun">
+                Pronoun / Addressing Rule
+              </label>
+              <input
+                type="text"
+                id="glossary-pronoun-rule"
+                class="ys-input"
+                maxlength="160"
+                placeholder="e.g., Host addresses viewers as 'các bạn' / 'mọi người'"
+                data-i18n-placeholder="optionsGlossaryPronounPlaceholder"
+              />
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. API Keys & Quota Tab -->
+        <section
+          id="tab-keys"
+          class="tab-pane"
+          role="tabpanel"
+          aria-labelledby="tab-keys-tab"
+          tabindex="0"
+        >
+          <div class="pane-header">
+            <h2 data-i18n="optionsTabKeysHeading">API Keys, Failover &amp; Quota</h2>
+            <p class="description" data-i18n="optionsApiConfigurationDesc">
+              Configure your LLM API keys here to power the translation engine.
+            </p>
+          </div>
+
+          <!-- 30-Second BYOK Onboarding Wizard -->
           <div class="card onboarding-card hidden" id="onboarding-wizard-card">
             <div class="onboarding-header">
               <div>
@@ -148,36 +424,39 @@
                       rel="noopener noreferrer"
                       class="link-btn"
                       data-i18n="optionsOnboardingGeminiLink"
-                      >Google AI Studio (Gemini — free quota + audio fallback)</a
                     >
+                      Google AI Studio (Gemini — free quota + audio fallback)
+                    </a>
                     <a
                       href="https://console.groq.com/keys"
                       target="_blank"
                       rel="noopener noreferrer"
                       class="link-btn"
                       data-i18n="optionsOnboardingGroqLink"
-                      >Groq Console (Ultra-fast Llama / GPT-OSS)</a
                     >
+                      Groq Console (Ultra-fast Llama / GPT-OSS)
+                    </a>
                   </div>
                 </div>
               </div>
               <div class="onboarding-step">
                 <span class="step-badge">2</span>
-                <div style="flex: 1">
+                <div class="onboarding-step-body">
                   <strong data-i18n="optionsOnboardingStep2Title"
                     >Paste &amp; Auto-Detect Key</strong
                   >
-                  <div class="input-with-button" style="margin-top: 8px">
+                  <div class="input-with-button">
                     <input
                       type="password"
                       id="onboarding-key-input"
+                      class="ys-input"
                       placeholder="Paste AIza... (Gemini) or gsk_... (Groq) key"
                       data-i18n-placeholder="optionsOnboardingKeyPlaceholder"
                     />
                     <button
                       type="button"
                       id="onboarding-test-save-btn"
-                      class="secondary-btn onboarding-primary-btn"
+                      class="ys-btn ys-btn-primary onboarding-primary-btn"
                       data-i18n="optionsOnboardingTestSaveBtn"
                     >
                       Test &amp; Activate
@@ -192,182 +471,7 @@
             </div>
           </div>
 
-          <h3 class="settings-category-heading" data-i18n="optionsTransCatLangStyle">
-            Language, Style &amp; Domain Glossary
-          </h3>
-
-          <div class="card">
-            <h3 data-i18n="optionsTargetLanguage">Target Language</h3>
-            <p class="description" data-i18n="optionsTargetLanguageDesc">
-              Select the language into which you want the subtitles to be translated.
-            </p>
-            <div class="form-group">
-              <label for="target-lang" data-i18n="optionsTranslateTo">Translate to</label>
-              <select id="target-lang">
-                <optgroup label="Auto">
-                  <option value="auto">Auto-detect</option>
-                </optgroup>
-                <optgroup label="Languages">
-                  <option value="vi">Vietnamese</option>
-                  <option value="en">English</option>
-                  <option value="es">Spanish</option>
-                  <option value="fr">French</option>
-                  <option value="de">German</option>
-                  <option value="ja">Japanese</option>
-                  <option value="ko">Korean</option>
-                  <option value="zh">Chinese (Simplified)</option>
-                  <option value="zh-TW">Chinese (Traditional)</option>
-                  <option value="pt">Portuguese</option>
-                  <option value="ru">Russian</option>
-                  <option value="ar">Arabic</option>
-                  <option value="hi">Hindi</option>
-                  <option value="th">Thai</option>
-                  <option value="id">Indonesian</option>
-                </optgroup>
-              </select>
-            </div>
-          </div>
-
-          <h3 class="settings-category-heading" data-i18n="optionsTransCatMode">
-            Automation &amp; Pipeline Mode
-          </h3>
-
-          <div class="card">
-            <h3 data-i18n="optionsTranslationMode">Translation Mode</h3>
-            <p class="description" data-i18n="optionsTranslationModeDesc">
-              Control how subtitles are delivered and displayed.
-            </p>
-            <div class="form-group" style="margin-top: 12px">
-              <label for="activation-mode" data-i18n="optionsActivationMode"
-                >Auto-Enable Mode</label
-              >
-              <select id="activation-mode">
-                <option value="manual" data-i18n="optionsActivationManual">
-                  Manual Only (Default — safest for BYOK quota)
-                </option>
-                <option value="smart_auto" data-i18n="optionsActivationSmartAuto">
-                  Smart Auto-Enable (Foreign-language videos only)
-                </option>
-                <option value="always_auto" data-i18n="optionsActivationAlwaysAuto">
-                  Always Auto-Enable on watch pages
-                </option>
-              </select>
-            </div>
-            <div class="form-group" style="margin-top: 8px">
-              <label class="checkbox-label">
-                <input type="checkbox" id="skip-music-videos" checked />
-                <span data-i18n="optionsSkipMusicVideos"
-                  >Skip music &amp; MV videos in Smart Auto-Enable</span
-                >
-              </label>
-            </div>
-            <div class="form-group" style="margin-top: 12px">
-              <label class="checkbox-label">
-                <input type="checkbox" id="streaming-mode" />
-                <span data-i18n="optionsStreamingMode">Enable Streaming Mode (SSE)</span>
-              </label>
-              <p
-                class="sub-description"
-                style="font-size: 0.85em; opacity: 0.8; margin-top: 4px"
-                data-i18n="optionsStreamingModeDesc"
-              >
-                Subtitles appear word-by-word as they are generated by the AI. Note: Caching is only
-                performed after complete translation.
-              </p>
-            </div>
-            <div class="form-group" style="margin-top: 12px">
-              <label class="checkbox-label">
-                <input type="checkbox" id="gemini-video-fallback" checked />
-                <span data-i18n="optionsGeminiFallback"
-                  >Use Gemini AI fallback when video has no captions</span
-                >
-              </label>
-              <p
-                class="sub-description"
-                style="font-size: 0.85em; opacity: 0.8; margin-top: 4px"
-                data-i18n="optionsGeminiFallbackDesc"
-              >
-                For public videos without transcripts, sends the YouTube URL to your configured
-                Google Gemini key in 4-minute lookahead windows.
-              </p>
-            </div>
-          </div>
-
-          <!-- Translation Style & Glossary (Phase 90) -->
-          <div class="card" id="translation-style-card">
-            <h3 data-i18n="optionsTranslationStyleCard">Translation Style &amp; Glossary</h3>
-            <p class="description" data-i18n="optionsTranslationStyleCardDesc">
-              Tailor the subtitle tone and lock domain terms, character names, or pronouns. Video
-              title and channel context are included automatically for higher accuracy.
-            </p>
-            <div class="form-group">
-              <label for="translation-style" data-i18n="optionsTranslationStyleLabel"
-                >Style Preset</label
-              >
-              <select id="translation-style">
-                <option value="auto" data-i18n="stylePresetAuto">Auto (AI Detects)</option>
-                <option value="natural" data-i18n="stylePresetNatural">
-                  Natural / Conversational
-                </option>
-                <option value="technical" data-i18n="stylePresetTechnical">Technical / IT</option>
-                <option value="academic" data-i18n="stylePresetAcademic">Academic / Lecture</option>
-                <option value="anime" data-i18n="stylePresetAnime">Anime / Slang</option>
-                <option value="custom" data-i18n="stylePresetCustom">Custom Prompt</option>
-              </select>
-            </div>
-            <div class="form-group wide hidden" id="custom-prompt-group" style="margin-top: 12px">
-              <label for="custom-prompt-input" data-i18n="optionsCustomPromptLabel"
-                >Custom Style Instruction</label
-              >
-              <textarea
-                id="custom-prompt-input"
-                rows="3"
-                maxlength="400"
-                placeholder="e.g., Translate concisely with warm mentor tone and keep English code identifiers."
-                data-i18n-placeholder="optionsCustomPromptPlaceholder"
-              ></textarea>
-            </div>
-            <div class="form-group wide" style="margin-top: 12px">
-              <label for="glossary-keep-terms" data-i18n="optionsGlossaryKeepTerms"
-                >Keep Terms Untranslated</label
-              >
-              <textarea
-                id="glossary-keep-terms"
-                rows="2"
-                placeholder="Comma or newline separated (e.g., React, Kubernetes, YouSub)"
-                data-i18n-placeholder="optionsGlossaryKeepTermsPlaceholder"
-              ></textarea>
-            </div>
-            <div class="form-group wide" style="margin-top: 12px">
-              <label for="glossary-pairs" data-i18n="optionsGlossaryPairs"
-                >Custom Term Glossary (Source =&gt; Target)</label
-              >
-              <textarea
-                id="glossary-pairs"
-                rows="3"
-                placeholder="One per line (e.g., transformer => kiến trúc Transformer)"
-                data-i18n-placeholder="optionsGlossaryPairsPlaceholder"
-              ></textarea>
-            </div>
-            <div class="form-group wide" style="margin-top: 12px">
-              <label for="glossary-pronoun-rule" data-i18n="optionsGlossaryPronoun"
-                >Pronoun / Addressing Rule</label
-              >
-              <input
-                type="text"
-                id="glossary-pronoun-rule"
-                maxlength="160"
-                placeholder="e.g., Host addresses viewers as 'các bạn' / 'mọi người'"
-                data-i18n-placeholder="optionsGlossaryPronounPlaceholder"
-              />
-            </div>
-          </div>
-
-          <h3 class="settings-category-heading" data-i18n="optionsTransCatKeys">
-            API Keys, Usage Savings &amp; Cache
-          </h3>
-
-          <!-- API Configuration -->
+          <!-- API Configuration Card -->
           <div class="card" id="api-config-card">
             <div class="card-header-flex">
               <div>
@@ -387,21 +491,25 @@
             </div>
 
             <div class="info-alert warning hidden" id="no-keys-alert">
-              <span class="icon">⚠️</span>
-              <span data-i18n="optionsNoKeysAlert"
-                >You must configure at least one API key for translation to work.</span
-              >
+              <span class="alert-icon" data-ys-icon="alertTriangle" data-ys-icon-size="16"></span>
+              <span data-i18n="optionsNoKeysAlert">
+                You must configure at least one API key for translation to work.
+              </span>
             </div>
 
-            <div id="api-keys-list">
-              <!-- Javascript will populate rows here using the template -->
-            </div>
+            <div id="api-keys-list"></div>
 
             <div class="api-actions-row">
-              <button id="add-backup-btn" class="secondary-btn" data-i18n="optionsAddBackupBtn">
+              <button
+                type="button"
+                id="add-backup-btn"
+                class="ys-btn ys-btn-sm secondary-btn"
+                data-i18n="optionsAddBackupBtn"
+              >
                 + Add Backup Key
               </button>
               <button
+                type="button"
                 id="delete-all-keys-btn"
                 class="text-btn danger-text"
                 data-i18n="optionsDeleteAllKeysBtn"
@@ -412,85 +520,97 @@
 
             <hr class="divider" />
 
-            <div class="failover-options">
-              <label class="checkbox-label">
-                <input type="checkbox" id="enable-failover" checked />
-                <span data-i18n="optionsEnableFailover"
-                  >Enable automatic failover to backup keys</span
-                >
-              </label>
-              <label class="checkbox-label">
-                <input type="checkbox" id="enable-rotation" checked />
-                <span data-i18n="optionsEnableRotation">Try different models on failure</span>
-              </label>
+            <div class="settings-toggle-stack">
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="enable-failover" data-i18n="optionsEnableFailover">
+                    Enable automatic failover to backup keys
+                  </label>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="enable-failover" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
+
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="enable-rotation" data-i18n="optionsEnableRotation">
+                    Try different models on failure
+                  </label>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="enable-rotation" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
             </div>
+          </div>
 
-            <hr class="divider" />
-
-            <!-- Local Token & 30-Day Cache Savings Dashboard (Phase 91) -->
-            <div class="usage-stats-section" id="usage-stats-section">
-              <div class="card-header-flex">
-                <div>
-                  <h3 data-i18n="optionsUsageStatsTitle">Token &amp; 30-Day Cache Savings</h3>
-                  <p class="description" data-i18n="optionsUsageStatsDesc">
-                    100% local counters showing API calls &amp; tokens saved by YouSub's 30-day
-                    subtitle cache.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  id="reset-usage-stats-btn"
-                  class="text-btn"
-                  data-i18n="optionsUsageStatsResetBtn"
-                >
-                  Reset Stats
-                </button>
+          <!-- Local Token & 30-Day Cache Savings Dashboard -->
+          <div class="card usage-stats-section" id="usage-stats-section">
+            <div class="card-header-flex">
+              <div>
+                <h3 data-i18n="optionsUsageStatsTitle">Token &amp; 30-Day Cache Savings</h3>
+                <p class="description" data-i18n="optionsUsageStatsDesc">
+                  100% local counters showing API calls &amp; tokens saved by YouSub's 30-day
+                  subtitle cache.
+                </p>
               </div>
-              <div class="usage-stats-grid">
-                <div class="usage-stat-box">
-                  <span class="usage-stat-label" data-i18n="optionsUsageVideosLabel"
-                    >Videos Translated</span
-                  >
-                  <strong class="usage-stat-value" id="usage-videos-count">0</strong>
-                </div>
-                <div class="usage-stat-box">
-                  <span class="usage-stat-label" data-i18n="optionsUsageCacheHitsLabel"
-                    >30-Day Cache Hits</span
-                  >
-                  <strong class="usage-stat-value" id="usage-cache-hits">0</strong>
-                </div>
-                <div class="usage-stat-box">
-                  <span class="usage-stat-label" data-i18n="optionsUsageRequestsSavedLabel"
-                    >Est. API Calls Saved</span
-                  >
-                  <strong class="usage-stat-value" id="usage-requests-saved">0</strong>
-                </div>
-                <div class="usage-stat-box highlight">
-                  <span class="usage-stat-label" data-i18n="optionsUsageTokensSavedLabel"
-                    >Est. Tokens Saved</span
-                  >
-                  <strong class="usage-stat-value" id="usage-tokens-saved">0</strong>
-                </div>
-              </div>
-              <p class="sub-description usage-tokens-note" id="usage-tokens-used-note"></p>
+              <button
+                type="button"
+                id="reset-usage-stats-btn"
+                class="text-btn"
+                data-i18n="optionsUsageStatsResetBtn"
+              >
+                Reset Stats
+              </button>
             </div>
-
-            <hr class="divider" />
-
-            <div class="cache-management-section">
-              <h3 data-i18n="optionsCacheManagement">Cache Management</h3>
-              <p class="description" data-i18n="optionsCacheManagementDesc">
-                Clear all locally stored translations to free up space or fix broken data.
-              </p>
-              <div class="action-group">
-                <button
-                  id="clear-cache-btn"
-                  class="secondary-btn danger-text"
-                  data-i18n="optionsClearCacheBtn"
-                >
-                  Clear Translation Cache
-                </button>
+            <div class="usage-stats-grid">
+              <div class="usage-stat-box">
+                <span class="usage-stat-label" data-i18n="optionsUsageVideosLabel">
+                  Videos Translated
+                </span>
+                <strong class="usage-stat-value" id="usage-videos-count">0</strong>
               </div>
+              <div class="usage-stat-box">
+                <span class="usage-stat-label" data-i18n="optionsUsageCacheHitsLabel">
+                  30-Day Cache Hits
+                </span>
+                <strong class="usage-stat-value" id="usage-cache-hits">0</strong>
+              </div>
+              <div class="usage-stat-box">
+                <span class="usage-stat-label" data-i18n="optionsUsageRequestsSavedLabel">
+                  Est. API Calls Saved
+                </span>
+                <strong class="usage-stat-value" id="usage-requests-saved">0</strong>
+              </div>
+              <div class="usage-stat-box highlight">
+                <span class="usage-stat-label" data-i18n="optionsUsageTokensSavedLabel">
+                  Est. Tokens Saved
+                </span>
+                <strong class="usage-stat-value" id="usage-tokens-saved">0</strong>
+              </div>
+            </div>
+            <p class="sub-description usage-tokens-note" id="usage-tokens-used-note"></p>
+          </div>
+
+          <!-- Cache Management Card -->
+          <div class="card cache-management-section">
+            <h3 data-i18n="optionsCacheManagement">Cache Management</h3>
+            <p class="description" data-i18n="optionsCacheManagementDesc">
+              Clear all locally stored translations to free up space or fix broken data.
+            </p>
+            <div class="action-group inline-action-row">
+              <button
+                type="button"
+                id="clear-cache-btn"
+                class="ys-btn ys-btn-sm ys-btn-danger secondary-btn danger-text"
+                data-i18n="optionsClearCacheBtn"
+              >
+                Clear Translation Cache
+              </button>
+              <span id="clear-cache-status" class="inline-feedback hidden" role="status"></span>
             </div>
           </div>
 
@@ -499,7 +619,7 @@
             <div class="api-key-row">
               <div class="api-row-header">
                 <h4 class="row-title">Primary:</h4>
-                <div class="row-header-actions" style="display: flex; gap: 8px">
+                <div class="row-header-actions">
                   <button
                     class="reset-row-btn text-btn"
                     type="button"
@@ -529,17 +649,45 @@
               <div class="api-row-grid">
                 <div class="grid-item">
                   <label data-i18n="optionsRowProvider">Provider</label>
-                  <select class="provider-select"></select>
+                  <select class="provider-select ys-select"></select>
                 </div>
                 <div class="grid-item">
                   <label data-i18n="optionsRowModel">Model</label>
                   <div class="combo-box-wrapper">
-                    <input
-                      type="text"
-                      class="model-select"
-                      placeholder="Select or type..."
-                      data-i18n-placeholder="optionsRowModelPlaceholder"
-                    />
+                    <div class="model-combobox">
+                      <input
+                        type="text"
+                        class="model-select ys-input"
+                        placeholder="Select or type..."
+                        autocomplete="off"
+                        spellcheck="false"
+                        data-i18n-placeholder="optionsRowModelPlaceholder"
+                      />
+                      <button
+                        class="model-dropdown-btn"
+                        type="button"
+                        title="Show available models"
+                        aria-label="Show available models"
+                        aria-expanded="false"
+                      >
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          aria-hidden="true"
+                        >
+                          <path
+                            d="M4 6l4 4 4-4"
+                            stroke="currentColor"
+                            stroke-width="1.6"
+                            stroke-linecap="round"
+                            stroke-linejoin="round"
+                          />
+                        </svg>
+                      </button>
+                      <div class="model-dropdown-menu hidden" role="listbox" tabindex="-1"></div>
+                    </div>
                     <button
                       class="delete-custom-model-btn text-btn error-text hidden"
                       type="button"
@@ -547,21 +695,20 @@
                       aria-label="Delete custom model"
                       data-i18n-title="optionsRowDeleteCustomModel"
                       data-i18n-aria-label="optionsRowDeleteCustomModel"
-                      style="padding: 0 4px; color: var(--error)"
                     >
                       ✕
                     </button>
                   </div>
                   <div class="active-model-box hidden">
-                    <span class="active-model-label" data-i18n="optionsRowActiveModelLabel"
-                      >Active Model:</span
-                    >
+                    <span class="active-model-label" data-i18n="optionsRowActiveModelLabel">
+                      Active Model:
+                    </span>
                     <span class="active-model-value">auto</span>
                     <span class="active-model-meta"></span>
                   </div>
-                  <div class="ollama-actions" style="margin-top: 4px; display: flex; gap: 8px">
+                  <div class="ollama-actions">
                     <button
-                      class="connect-ollama-btn secondary-btn hidden"
+                      class="connect-ollama-btn ys-btn ys-btn-sm secondary-btn hidden"
                       type="button"
                       title="Request permissions for localhost"
                       data-i18n="optionsRowConnectOllama"
@@ -579,7 +726,6 @@
                       Refresh Models
                     </button>
                   </div>
-                  <!-- datalist inserted via JS -->
                 </div>
               </div>
 
@@ -588,19 +734,19 @@
                 <div class="input-with-button">
                   <input
                     type="password"
-                    class="api-key-input"
+                    class="api-key-input ys-input"
                     placeholder="Paste your API key here..."
                     data-i18n-placeholder="optionsRowApiKeyPlaceholder"
                   />
                   <button
-                    class="toggle-visibility-btn secondary-btn"
+                    class="toggle-visibility-btn ys-btn ys-btn-sm secondary-btn"
                     type="button"
                     data-i18n="optionsRowShow"
                   >
                     Show
                   </button>
                   <button
-                    class="test-key-btn secondary-btn"
+                    class="test-key-btn ys-btn ys-btn-sm secondary-btn"
                     type="button"
                     data-i18n="optionsRowTest"
                   >
@@ -612,9 +758,9 @@
               <div class="api-row-footer">
                 <span class="status-indicator">
                   <span data-i18n="optionsRowStatus">Status:</span>
-                  <span class="status-text untested" data-i18n="optionsRowNotTested"
-                    >-- Not tested --</span
-                  >
+                  <span class="status-text untested" data-i18n="optionsRowNotTested">
+                    -- Not tested --
+                  </span>
                 </span>
                 <div class="health-indicator hidden">
                   <span class="health-dot"></span>
@@ -625,7 +771,7 @@
           </template>
         </section>
 
-        <!-- Features & UI Controls Tab -->
+        <!-- 3. Customize Panel & Features Tab (Zero raster PNG previews) -->
         <section
           id="tab-features"
           class="tab-pane"
@@ -635,19 +781,17 @@
         >
           <div class="features-header-row">
             <div>
-              <h2 data-i18n="optionsFeaturesTitle" style="margin-bottom: 6px">
-                Features &amp; Panel Controls
-              </h2>
-              <p class="description" data-i18n="optionsFeaturesDesc" style="margin-bottom: 0">
-                Choose which tools appear in the Popup, Mobile Drawer, and Video Player. Every
-                preview thumbnail highlights the exact control affected.
+              <h2 data-i18n="optionsFeaturesTitle">Features &amp; Panel Controls</h2>
+              <p class="description" data-i18n="optionsFeaturesDesc">
+                Choose which controls appear in the Popup, Mobile Drawer, and Video Player, or
+                reorder panel sections below.
               </p>
             </div>
             <div class="features-preset-actions">
               <button
                 type="button"
                 id="features-enable-all-btn"
-                class="secondary-btn"
+                class="ys-btn ys-btn-sm secondary-btn"
                 data-i18n="optionsFeaturesShowAllBtn"
               >
                 Show All
@@ -655,7 +799,7 @@
               <button
                 type="button"
                 id="features-essentials-btn"
-                class="secondary-btn"
+                class="ys-btn ys-btn-sm secondary-btn"
                 data-i18n="optionsFeaturesEssentialsBtn"
               >
                 Essentials Only
@@ -664,127 +808,157 @@
           </div>
 
           <h3 class="settings-category-heading" data-i18n="optionsFeatCatPopup">
-            Popup Translation &amp; Diagnostics
+            Popup Translation, Shorts &amp; Diagnostics
           </h3>
           <div class="features-grid">
+            <div class="card feature-toggle-card" data-feature-card="popupSourceSelector">
+              <div class="feature-card-top">
+                <span
+                  class="feature-icon-svg"
+                  data-ys-icon="sparkles"
+                  data-ys-icon-size="18"
+                ></span>
+                <div class="feature-card-heading">
+                  <span class="feature-title" data-i18n="optionsFeatSourceSelector">
+                    Translation Source Selector
+                  </span>
+                  <span class="feature-scope-badge">Popup + Mobile</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-popup-source-selector" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
+              <p class="feature-desc" data-i18n="optionsFeatSourceSelectorDesc">
+                Switch between Auto, Transcript-only, and per-video Gemini AI Audio/Video directly
+                from Popup and Mobile Drawer.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
+            </div>
+
+            <div class="card feature-toggle-card" data-feature-card="shortsControls">
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="shorts" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
+                  <span class="feature-title" data-i18n="optionsFeatShortsControls">
+                    YouTube Shorts Controls
+                  </span>
+                  <span class="feature-scope-badge">Popup + Mobile</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-shorts-controls" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
+              <p class="feature-desc" data-i18n="optionsFeatShortsControlsDesc">
+                Show the YouTube Shorts card (Hide All Shorts, Shorts Quality selector, and /watch
+                fallback) in Popup and Mobile Drawer.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
+            </div>
+
             <div class="card feature-toggle-card" data-feature-card="popupStyleSelector">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-popup-style-selector" checked />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="type" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatStyleSelector">
                     Quick Style Selector
                   </span>
                   <span class="feature-scope-badge">Popup</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-popup-style-selector" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatStyleSelectorDesc">
-                  Show the translation tone dropdown (Auto AI Detect, Natural, Technical...)
-                  directly in the Popup.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-style-selector.png"
-                  alt="Preview: Quick Style Selector in Popup"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatStyleSelectorDesc">
+                Show the translation tone dropdown (Auto AI Detect, Natural, Technical...) directly
+                in the Popup.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="popupClearCacheBtn">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-popup-clear-cache" checked />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="trash" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatClearCache">
                     Clear Page Cache Button
                   </span>
                   <span class="feature-scope-badge">Popup</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-popup-clear-cache" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatClearCacheDesc">
-                  Show the per-video Clear Cache button below Translate.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-clear-cache.png"
-                  alt="Preview: Clear Page Cache button in Popup"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatClearCacheDesc">
+                Show the per-video Clear Cache button inside the Diagnostics card.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="popupDebugBtn">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-popup-debug" checked />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="bug" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatDebugBtn">DEBUG Button</span>
                   <span class="feature-scope-badge">Popup</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-popup-debug" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatDebugBtnDesc">
-                  Show the Batch Inspector shortcut button next to Clear Cache (always accessible in
-                  About).
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-debug-btn.png"
-                  alt="Preview: DEBUG button in Popup"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatDebugBtnDesc">
+                Show the Batch Inspector shortcut button inside Diagnostics (always accessible in
+                About).
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="popupPipelineVisualizer">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-popup-pipeline" checked />
+              <div class="feature-card-top">
+                <span
+                  class="feature-icon-svg"
+                  data-ys-icon="activity"
+                  data-ys-icon-size="18"
+                ></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatPipelineViz">
                     Live Pipeline Visualizer
                   </span>
                   <span class="feature-scope-badge">Popup</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-popup-pipeline" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatPipelineVizDesc">
-                  Display the 5-stage Sparrow translation progress graph inside the Popup.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-pipeline-flow.png"
-                  alt="Preview: Live Pipeline Flow Visualizer"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatPipelineVizDesc">
+                Display the 5-stage translation flow graph inside Diagnostics.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="popupExecutionStats">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-popup-stats" checked />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="zap" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatExecStats">
                     Execution Stats &amp; Cache Savings
                   </span>
                   <span class="feature-scope-badge">Popup</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-popup-stats" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatExecStatsDesc">
-                  Display last model/token counts and the 30-day cache savings bar in the Popup.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-exec-stats.png"
-                  alt="Preview: Execution Stats & Cache Savings"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatExecStatsDesc">
+                Display last model/token counts and the 30-day cache savings bar in the Popup.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
           </div>
 
@@ -793,151 +967,129 @@
           </h3>
           <div class="features-grid">
             <div class="card feature-toggle-card" data-feature-card="resumeQuickJumps">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-resume-quick-jumps" checked />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="play" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatQuickJumps">
-                    Quick-Jump Timeline Nodes (Start / Active / Last / Furthest)
+                    Quick-Jump Timeline Nodes
                   </span>
                   <span class="feature-scope-badge">Popup + Mobile</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-resume-quick-jumps" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatQuickJumpsDesc">
-                  Show interactive playback nodes along the linear timeline tree to jump back where
-                  you left off or woke up.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-quick-jumps.png"
-                  alt="Preview: Quick-Jump Pills"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatQuickJumpsDesc">
+                Show interactive playback nodes along the linear timeline tree to jump back where
+                you left off or woke up.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="resumeBookmarks">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-resume-bookmarks" checked />
+              <div class="feature-card-top">
+                <span
+                  class="feature-icon-svg"
+                  data-ys-icon="bookmark"
+                  data-ys-icon-size="18"
+                ></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatBookmarks">
-                    Bookmarks &amp; Note Input (+ Bookmark)
+                    Bookmarks &amp; Note Input
                   </span>
                   <span class="feature-scope-badge">Popup + Mobile</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-resume-bookmarks" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatBookmarksDesc">
-                  Show the + Bookmark button, optional note box, and editable bookmark chips.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-bookmarks.png"
-                  alt="Preview: Bookmarks and custom note input"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatBookmarksDesc">
+                Show the + Bookmark button, optional note box, and editable bookmark chips.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="resumeCheckpoints">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-resume-checkpoints" checked />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="layers" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatCheckpoints">
                     Rolling 10-Min Checkpoints
                   </span>
                   <span class="feature-scope-badge">Popup + Mobile</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-resume-checkpoints" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatCheckpointsDesc">
-                  Plot automatic 10-minute listening snapshots along the linear timeline for long
-                  videos and audiobooks.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-checkpoints.png"
-                  alt="Preview: Rolling 10-minute checkpoints"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatCheckpointsDesc">
+                Plot automatic 10-minute listening snapshots along the linear timeline for long
+                videos and audiobooks.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="resumeAbLoop">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-resume-ab-loop" checked />
-                  <span class="feature-title" data-i18n="optionsFeatAbLoop">
-                    A–B Repeat Loop (Set A / Set B)
-                  </span>
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="repeat" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
+                  <span class="feature-title" data-i18n="optionsFeatAbLoop"> A–B Repeat Loop </span>
                   <span class="feature-scope-badge">Popup + Mobile</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-resume-ab-loop" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatAbLoopDesc">
-                  Repeat any clip between Start (A) and End (B) continuously for language study or
-                  music practice. Turn off to declutter Popup &amp; Mobile Drawer.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-ab-loop.png"
-                  alt="Preview: A-B Repeat Loop Set A Set B Clear"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatAbLoopDesc">
+                Repeat any clip between Start (A) and End (B) continuously for language study or
+                music practice.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="resumeSleepTimer">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-resume-sleep-timer" checked />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="clock" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatSleepTimer">
                     Smart Sleep Timer (15m–60m)
                   </span>
                   <span class="feature-scope-badge">Popup + Mobile</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-resume-sleep-timer" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatSleepTimerDesc">
-                  Show sleep countdown presets with 5-second volume fade-out, pause, and Sleep stop
-                  bookmark.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-sleep-timer.png"
-                  alt="Preview: Smart Sleep Timer controls"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatSleepTimerDesc">
+                Show sleep countdown presets with 5-second volume fade-out, pause, and Sleep stop
+                bookmark.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="resumeRecentHistory">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="feat-resume-recent-history" checked />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="history" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsFeatRecentHistory">
                     Recent Audio / Videos List
                   </span>
                   <span class="feature-scope-badge">Popup + Mobile</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="feat-resume-recent-history" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsFeatRecentHistoryDesc">
-                  Show the collapsible list of recently listened long videos with progress bars.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-recent-history.png"
-                  alt="Preview: Recent Audio and Videos list"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsFeatRecentHistoryDesc">
+                Show the collapsible list of recently listened long videos with progress bars.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
           </div>
 
@@ -946,58 +1098,88 @@
           </h3>
           <div class="features-grid">
             <div class="card feature-toggle-card" data-feature-card="showStagePill">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="show-stage-pill" checked />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="shield" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsShowStagePill">
                     Show translation status pill on video
                   </span>
                   <span class="feature-scope-badge">Player</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="show-stage-pill" checked />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsShowStagePillDesc">
-                  Displays a compact progress badge above subtitles while translating. Live flow
-                  remains visible in Popup and Debug Inspector.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-stage-pill.png"
-                  alt="Preview: On-video translation stage pill"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
-              </div>
+              <p class="feature-desc" data-i18n="optionsShowStagePillDesc">
+                Displays a compact progress badge above subtitles while translating.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
             </div>
 
             <div class="card feature-toggle-card" data-feature-card="showDesktopFab">
-              <div class="feature-info">
-                <label class="feature-switch-row">
-                  <input type="checkbox" id="show-desktop-fab" />
+              <div class="feature-card-top">
+                <span class="feature-icon-svg" data-ys-icon="sliders" data-ys-icon-size="18"></span>
+                <div class="feature-card-heading">
                   <span class="feature-title" data-i18n="optionsShowDesktopFab">
                     Always show floating control pill on Desktop
                   </span>
                   <span class="feature-scope-badge">Page Overlay</span>
+                </div>
+                <label class="ys-switch ys-switch-sm">
+                  <input type="checkbox" id="show-desktop-fab" />
+                  <span class="ys-switch-track"></span>
                 </label>
-                <p class="feature-desc" data-i18n="optionsShowDesktopFabDesc">
-                  Appears automatically on mobile / touch screens (`m.youtube.com`). Enable to also
-                  show the in-page control drawer pill on Desktop browsers.
-                </p>
               </div>
-              <div class="feature-preview-box">
-                <img
-                  src="../../assets/previews/feat-floating-pill.png"
-                  alt="Preview: Floating control pill on video edge"
-                  width="300"
-                  height="110"
-                />
-                <span class="feature-hidden-pill">Hidden</span>
+              <p class="feature-desc" data-i18n="optionsShowDesktopFabDesc">
+                Appears automatically on mobile / touch screens (m.youtube.com). Enable to also show
+                the in-page control drawer pill on Desktop browsers.
+              </p>
+              <span class="feature-hidden-pill">Hidden</span>
+            </div>
+          </div>
+
+          <!-- Interactive Panel Section Order Manager -->
+          <div class="card" id="panel-order-card">
+            <h3 data-i18n="optionsPanelOrderTitle">Panel Section Order</h3>
+            <p class="description" data-i18n="optionsPanelOrderDesc">
+              Reorder section cards here or press-and-hold any card for 2 seconds inside the Popup
+              or Mobile Drawer.
+            </p>
+            <div class="order-columns">
+              <div class="order-column">
+                <div class="order-col-header">
+                  <strong data-i18n="optionsPanelOrderPopup">Desktop Popup</strong>
+                  <button
+                    type="button"
+                    id="reset-popup-order-btn"
+                    class="text-btn"
+                    data-i18n="optionsPanelOrderReset"
+                  >
+                    Reset Order
+                  </button>
+                </div>
+                <div id="popup-order-list" class="order-list"></div>
+              </div>
+              <div class="order-column">
+                <div class="order-col-header">
+                  <strong data-i18n="optionsPanelOrderDrawer">Mobile Drawer</strong>
+                  <button
+                    type="button"
+                    id="reset-drawer-order-btn"
+                    class="text-btn"
+                    data-i18n="optionsPanelOrderReset"
+                  >
+                    Reset Order
+                  </button>
+                </div>
+                <div id="drawer-order-list" class="order-list"></div>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- Appearance Tab -->
+        <!-- 4. Appearance & Theme Tab -->
         <section
           id="tab-appearance"
           class="tab-pane"
@@ -1005,12 +1187,35 @@
           aria-labelledby="tab-appearance-tab"
           tabindex="0"
         >
-          <h2 data-i18n="optionsAppearanceSettings">Appearance Settings</h2>
+          <div class="pane-header">
+            <h2 data-i18n="optionsAppearanceSettings">Appearance Settings</h2>
+            <p class="description" data-i18n="optionsLivePreviewDesc">
+              Customize interface theme and subtitle overlay typography.
+            </p>
+          </div>
+
+          <div class="card">
+            <h3 data-i18n="optionsUiThemeHeading">Interface Theme</h3>
+            <p class="description" data-i18n="optionsUiThemeDesc">
+              Applies to Desktop Popup, Settings, Batch Inspector, and Mobile Drawer (with Dark
+              Reader resilience).
+            </p>
+            <div class="form-group">
+              <label for="ui-theme" data-i18n="optionsUiThemeLabel">Theme</label>
+              <select id="ui-theme" class="ys-select">
+                <option value="dark" data-i18n="optionsUiThemeDark">Dark (Studio Neutral)</option>
+                <option value="light" data-i18n="optionsUiThemeLight">Light</option>
+                <option value="system" data-i18n="optionsUiThemeSystem">
+                  Auto (System / YouTube)
+                </option>
+              </select>
+            </div>
+          </div>
 
           <div class="appearance-grid">
             <div class="controls-panel">
               <div class="card">
-                <h3 data-i18n="optionsTypographyStyle">Typography & Style</h3>
+                <h3 data-i18n="optionsTypographyStyle">Typography &amp; Style</h3>
 
                 <div class="form-group">
                   <label for="font-size" data-i18n="optionsFontSize">Font Size (em)</label>
@@ -1029,9 +1234,9 @@
                 </div>
 
                 <div class="form-group">
-                  <label for="bg-opacity" data-i18n="optionsBackgroundOpacity"
-                    >Background Opacity</label
-                  >
+                  <label for="bg-opacity" data-i18n="optionsBackgroundOpacity">
+                    Background Opacity
+                  </label>
                   <div class="range-with-value">
                     <input type="range" id="bg-opacity" min="0" max="1" step="0.05" value="0.75" />
                     <span class="range-val" id="bg-opacity-val">75%</span>
@@ -1039,9 +1244,9 @@
                 </div>
 
                 <div class="form-group">
-                  <label for="pos-bottom" data-i18n="optionsVerticalPosition"
-                    >Vertical Position (Bottom Offset px)</label
-                  >
+                  <label for="pos-bottom" data-i18n="optionsVerticalPosition">
+                    Vertical Position (Bottom Offset px)
+                  </label>
                   <div class="range-with-value">
                     <input type="range" id="pos-bottom" min="20" max="400" step="5" value="80" />
                     <span class="range-val" id="pos-bottom-val">80px</span>
@@ -1073,7 +1278,7 @@
           </div>
         </section>
 
-        <!-- Playback Resume Tab (Phase 85 / Decision 23) -->
+        <!-- 5. Playback Resume & YouTube Shorts Tab -->
         <section
           id="tab-resume"
           class="tab-pane"
@@ -1081,105 +1286,161 @@
           aria-labelledby="tab-resume-tab"
           tabindex="0"
         >
-          <h2 data-i18n="optionsResumeHeading">Playback Resume & Sync</h2>
+          <div class="pane-header">
+            <h2 data-i18n="optionsResumeHeading">Playback Resume &amp; Shorts</h2>
+            <p class="description" data-i18n="optionsResumeDesc">
+              Automatically saves and restores exact playback positions across Desktop and Firefox
+              Mobile, plus YouTube Shorts controls.
+            </p>
+          </div>
+
+          <!-- YouTube Shorts Controls Card -->
+          <div class="card" id="shorts-settings-card">
+            <h3 data-i18n="popupSectionShorts">YouTube Shorts</h3>
+            <p class="description" data-i18n="optionsShortsCardDesc">
+              Hide Shorts across YouTube feeds &amp; navigation, or choose your preferred default
+              Shorts playback quality.
+            </p>
+            <div class="settings-toggle-stack">
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="options-hide-shorts" data-i18n="shortsHideAllLabel">
+                    Hide All Shorts
+                  </label>
+                  <p class="sub-description" data-i18n="optionsShortsHideDesc">
+                    Hides Shorts shelves, navigation tabs, and recommendation cards across Desktop
+                    and Mobile YouTube. Direct /shorts/ links remain playable.
+                  </p>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="options-hide-shorts" />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="options-shorts-quality" data-i18n="shortsQualityLabel">
+                Shorts Quality
+              </label>
+              <select id="options-shorts-quality" class="ys-select"></select>
+            </div>
+          </div>
 
           <div class="card">
             <div class="card-header">
-              <h3 data-i18n="optionsResumeTitle">Audio & Long-Video Auto-Resume</h3>
-              <p class="card-desc" data-i18n="optionsResumeDesc">
-                Automatically saves and restores exact playback positions across Desktop and Firefox
-                Mobile, with protection against 0:00 resets and falling asleep.
-              </p>
+              <h3 data-i18n="optionsResumeTitle">Audio &amp; Long-Video Auto-Resume</h3>
             </div>
 
             <div class="category-subheading" data-i18n="optionsResumeCatCore">
               Core Resume &amp; Cross-Device Sync
             </div>
-            <div class="form-group wide resume-options-checks">
-              <label class="checkbox-label">
-                <input type="checkbox" id="resume-enabled" checked />
-                <span data-i18n="optionsResumeEnabled">
-                  Enable automatic playback resume on YouTube
-                </span>
-              </label>
+            <div class="settings-toggle-stack">
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="resume-enabled" data-i18n="optionsResumeEnabled">
+                    Enable automatic playback resume on YouTube
+                  </label>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="resume-enabled" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
 
-              <label class="checkbox-label">
-                <input type="checkbox" id="resume-sync-enabled" checked />
-                <span data-i18n="optionsResumeSync">
-                  Sync playback position via browser sync & YouTube account watchtime
-                </span>
-              </label>
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="resume-sync-enabled" data-i18n="optionsResumeSync">
+                    Sync playback position via browser sync &amp; YouTube account watchtime
+                  </label>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="resume-sync-enabled" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
             </div>
 
             <div class="category-subheading" data-i18n="optionsResumeCatProtection">
               Audiobook Safeguards &amp; Speed Memory
             </div>
-            <div class="form-group wide resume-options-checks">
-              <label class="checkbox-label">
-                <input type="checkbox" id="resume-prevent-reset" checked />
-                <span data-i18n="optionsResumePreventReset">
-                  Prevent &gt;95% completion reset on long videos (sleep protection)
-                </span>
-              </label>
+            <div class="settings-toggle-stack">
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="resume-prevent-reset" data-i18n="optionsResumePreventReset">
+                    Prevent &gt;95% completion reset on long videos (sleep protection)
+                  </label>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="resume-prevent-reset" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
 
-              <label class="checkbox-label">
-                <input type="checkbox" id="resume-remember-speed" checked />
-                <span data-i18n="optionsResumeRememberSpeed">
-                  Remember playback speed per video and channel
-                </span>
-              </label>
+              <div class="setting-toggle-row">
+                <div class="setting-toggle-text">
+                  <label for="resume-remember-speed" data-i18n="optionsResumeRememberSpeed">
+                    Remember playback speed per video and channel
+                  </label>
+                </div>
+                <label class="ys-switch">
+                  <input type="checkbox" id="resume-remember-speed" checked />
+                  <span class="ys-switch-track"></span>
+                </label>
+              </div>
             </div>
 
             <div class="category-subheading" data-i18n="optionsResumeCatTiming">
-              Rewind Timing &amp; History
+              Rewind Timing &amp; Storage Quotas
             </div>
 
-            <div class="form-group">
-              <label for="resume-rewind-sec" data-i18n="optionsResumeRewind">
-                Smart rewind on resume (seconds)
-              </label>
-              <select id="resume-rewind-sec">
-                <option value="0">0s</option>
-                <option value="3">3s</option>
-                <option value="5">5s</option>
-                <option value="10">10s</option>
-              </select>
-            </div>
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="resume-rewind-sec" data-i18n="optionsResumeRewind">
+                  Smart rewind on resume (seconds)
+                </label>
+                <select id="resume-rewind-sec" class="ys-select">
+                  <option value="0">0s</option>
+                  <option value="3">3s</option>
+                  <option value="5">5s</option>
+                  <option value="10">10s</option>
+                </select>
+              </div>
 
-            <div class="form-group">
-              <label for="resume-min-duration" data-i18n="optionsResumeMinDuration">
-                Minimum video duration (seconds)
-              </label>
-              <select id="resume-min-duration">
-                <option value="60">60s (1 min)</option>
-                <option value="180">180s (3 min)</option>
-                <option value="300">300s (5 min)</option>
-                <option value="600">600s (10 min)</option>
-              </select>
-            </div>
+              <div class="form-group">
+                <label for="resume-min-duration" data-i18n="optionsResumeMinDuration">
+                  Minimum video duration (seconds)
+                </label>
+                <select id="resume-min-duration" class="ys-select">
+                  <option value="60">60s (1 min)</option>
+                  <option value="180">180s (3 min)</option>
+                  <option value="300">300s (5 min)</option>
+                  <option value="600">600s (10 min)</option>
+                </select>
+              </div>
 
-            <div class="form-group">
-              <label for="resume-history-limit" data-i18n="optionsResumeHistoryLimit">
-                Watch history storage limit (videos)
-              </label>
-              <select id="resume-history-limit">
-                <option value="100">100</option>
-                <option value="250">250</option>
-                <option value="500">500</option>
-                <option value="1000">1000</option>
-              </select>
-            </div>
+              <div class="form-group">
+                <label for="resume-history-limit" data-i18n="optionsResumeHistoryLimit">
+                  Watch history storage limit (videos)
+                </label>
+                <select id="resume-history-limit" class="ys-select">
+                  <option value="100">100</option>
+                  <option value="250">250</option>
+                  <option value="500">500</option>
+                  <option value="1000">1000</option>
+                </select>
+              </div>
 
-            <div class="form-group">
-              <label for="resume-bookmarked-limit" data-i18n="optionsResumeBookmarkedLimit">
-                Bookmarked videos storage limit (separate quota)
-              </label>
-              <select id="resume-bookmarked-limit">
-                <option value="250">250</option>
-                <option value="500">500</option>
-                <option value="1000">1000</option>
-                <option value="2000">2000</option>
-              </select>
+              <div class="form-group">
+                <label for="resume-bookmarked-limit" data-i18n="optionsResumeBookmarkedLimit">
+                  Bookmarked videos storage limit (separate quota)
+                </label>
+                <select id="resume-bookmarked-limit" class="ys-select">
+                  <option value="250">250</option>
+                  <option value="500">500</option>
+                  <option value="1000">1000</option>
+                  <option value="2000">2000</option>
+                </select>
+              </div>
             </div>
 
             <p class="description" data-i18n="optionsResumeLimitsDesc">
@@ -1191,7 +1452,7 @@
               <button
                 type="button"
                 id="clear-resume-history-btn"
-                class="secondary-btn danger-text"
+                class="ys-btn ys-btn-sm ys-btn-danger secondary-btn danger-text"
                 data-i18n="optionsResumeClearHistory"
               >
                 Clear Watch History
@@ -1199,7 +1460,7 @@
               <button
                 type="button"
                 id="clear-resume-bookmarks-btn"
-                class="secondary-btn danger-text"
+                class="ys-btn ys-btn-sm ys-btn-danger secondary-btn danger-text"
                 data-i18n="optionsResumeClearBookmarks"
               >
                 Clear All Bookmarks
@@ -1207,7 +1468,7 @@
               <button
                 type="button"
                 id="clear-resume-all-btn"
-                class="secondary-btn danger-text"
+                class="ys-btn ys-btn-sm ys-btn-danger secondary-btn danger-text"
                 data-i18n="optionsResumeClearAll"
               >
                 Clear All Data
@@ -1216,7 +1477,7 @@
           </div>
         </section>
 
-        <!-- Bookmarked Tab: full list of every bookmarked video -->
+        <!-- 6. Bookmarked Videos Tab -->
         <section
           id="tab-bookmarks"
           class="tab-pane"
@@ -1224,21 +1485,23 @@
           aria-labelledby="tab-bookmarks-tab"
           tabindex="0"
         >
-          <h2 data-i18n="optionsBookmarksHeading">Bookmarked Videos</h2>
+          <div class="pane-header">
+            <h2 data-i18n="optionsBookmarksHeading">Bookmarked Videos</h2>
+          </div>
           <div class="bm-toolbar">
             <input
               type="search"
               id="bookmarks-search"
-              class="bm-search"
+              class="ys-input bm-search"
               placeholder="Search title, channel, or note..."
               data-i18n-placeholder="optionsBookmarksSearchPlaceholder"
               aria-label="Search bookmarks"
             />
-            <span id="bookmarks-count" class="bm-count"></span>
+            <span id="bookmarks-count" class="ys-badge bm-count"></span>
             <button
               type="button"
               id="bookmarks-clear-all-btn"
-              class="secondary-btn danger-text bm-clear-btn"
+              class="ys-btn ys-btn-sm ys-btn-danger secondary-btn danger-text bm-clear-btn"
               data-i18n="optionsResumeClearBookmarks"
               disabled
             >
@@ -1248,7 +1511,7 @@
           <div id="bookmarks-list" class="bm-videos"></div>
         </section>
 
-        <!-- About Tab -->
+        <!-- 7. Diagnostics & About Tab -->
         <section
           id="tab-about"
           class="tab-pane"
@@ -1256,7 +1519,9 @@
           aria-labelledby="tab-about-tab"
           tabindex="0"
         >
-          <h2 data-i18n="optionsAboutTitle">About YouSub</h2>
+          <div class="pane-header">
+            <h2 data-i18n="optionsAboutTitle">About YouSub</h2>
+          </div>
           <div class="card">
             <div class="about-info">
               <img
@@ -1265,42 +1530,45 @@
                 class="large-logo"
               />
               <div class="about-text">
-                <h3 id="about-version">Version 0.2.7</h3>
+                <h3 id="about-version">Version 0.3.0</h3>
                 <p data-i18n="optionsAboutTagline">Real-time AI subtitle translator for YouTube</p>
               </div>
             </div>
             <hr class="divider" />
-            <div class="links-group">
-              <a
-                href="mailto:sytacxinh1123@gmail.com"
-                class="link-btn"
-                data-i18n="optionsReportIssue"
-                >Report an Issue</a
-              >
-            </div>
-            <hr class="divider" />
             <div class="action-group">
               <p data-i18n="optionsExportLogsDesc">
-                Export background logs for troubleshooting API or translation failures.
+                Inspect live translation batches or export background logs for troubleshooting API
+                or alignment issues.
               </p>
-              <button id="export-logs-btn" class="secondary-btn" data-i18n="optionsExportLogsBtn">
-                Export Debug Logs (.jsonl)
-              </button>
+              <div class="about-actions-row">
+                <button
+                  type="button"
+                  id="open-inspector-btn"
+                  class="ys-btn ys-btn-sm secondary-btn"
+                  data-i18n="optionsOpenInspectorBtn"
+                >
+                  Open Batch Inspector
+                </button>
+                <button
+                  type="button"
+                  id="export-logs-btn"
+                  class="ys-btn ys-btn-sm secondary-btn"
+                  data-i18n="optionsExportLogsBtn"
+                >
+                  Export Debug Logs (.jsonl)
+                </button>
+                <a
+                  href="mailto:sytacxinh1123@gmail.com"
+                  class="link-btn"
+                  data-i18n="optionsReportIssue"
+                >
+                  Report an Issue
+                </a>
+              </div>
             </div>
           </div>
         </section>
       </main>
-
-      <footer class="settings-footer">
-        <div class="footer-status" id="save-status" data-i18n="optionsSavedAuto">
-          All changes saved automatically.
-        </div>
-        <div class="footer-actions">
-          <button id="reset-btn" class="secondary-btn" data-i18n="optionsResetBtn">
-            Reset to Defaults
-          </button>
-        </div>
-      </footer>
     </div>
 
     <!-- Confirmation Modal -->
@@ -1322,12 +1590,18 @@
           </p>
         </div>
         <div class="modal-footer">
-          <button id="modal-cancel-btn" class="secondary-btn" data-i18n="optionsModalNoCancel">
+          <button
+            type="button"
+            id="modal-cancel-btn"
+            class="ys-btn ys-btn-sm secondary-btn"
+            data-i18n="optionsModalNoCancel"
+          >
             No, Cancel
           </button>
           <button
+            type="button"
             id="modal-confirm-btn"
-            class="secondary-btn danger-btn"
+            class="ys-btn ys-btn-sm ys-btn-danger danger-btn"
             data-i18n="optionsModalYesProceed"
           >
             Yes, Proceed

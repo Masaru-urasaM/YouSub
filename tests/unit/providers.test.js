@@ -253,10 +253,59 @@ describe('chat() — Anthropic style', () => {
     const body = JSON.parse(init.body);
     expect(body.system).toBe('sys');
     expect(body.messages).toEqual([{ role: 'user', content: 'Hello' }]);
+    expect(body.temperature).toBeUndefined();
+    expect(body.output_config).toEqual({ effort: 'low' });
+    expect(body.max_tokens).toBe(32768);
 
     expect(res.success).toBe(true);
     expect(res.text).toBe('Claude says hi');
     expect(res.usage).toEqual({ promptTokens: 7, completionTokens: 3, totalTokens: 10 });
+  });
+
+  test('handles Claude 5.5 adaptive thinking blocks, json_schema output_config, and 400 schema fallback', async () => {
+    globalThis.fetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        text: async () => '{"error":{"message":"json_schema unsupported on proxy"}}',
+        headers: new Map(),
+      })
+      .mockResolvedValueOnce(
+        makeResponse({
+          json: async () => ({
+            content: [
+              { type: 'thinking', thinking: 'Analyzing lines...', signature: 'sig123' },
+              { type: 'text', text: '{"lines":[{"n":0,"a":"Hello","t":"Xin chào"}]}' },
+            ],
+            usage: { input_tokens: 20, output_tokens: 45 },
+          }),
+        })
+      );
+
+    const res = await Providers.chat('anthropic', 'claude-opus-5-5', 'sk-ant-opus', ' prompt ', {
+      temperature: 0.1,
+      maxTokens: 1000,
+      anthropicOutputFormat: {
+        type: 'json_schema',
+        schema: { type: 'object', properties: {}, additionalProperties: false },
+      },
+    });
+
+    expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+    const firstBody = JSON.parse(globalThis.fetch.mock.calls[0][1].body);
+    expect(firstBody.model).toBe('claude-opus-5-5');
+    expect(firstBody.system).toBeUndefined();
+    expect(firstBody.temperature).toBeUndefined();
+    expect(firstBody.max_tokens).toBe(4096);
+    expect(firstBody.output_config.effort).toBe('low');
+    expect(firstBody.output_config.format.type).toBe('json_schema');
+
+    const retryBody = JSON.parse(globalThis.fetch.mock.calls[1][1].body);
+    expect(retryBody.output_config).toEqual({ effort: 'low' });
+
+    expect(res.success).toBe(true);
+    expect(res.text).toBe('{"lines":[{"n":0,"a":"Hello","t":"Xin chào"}]}');
   });
 });
 
@@ -679,9 +728,11 @@ describe('handleStreamResponse()', () => {
     expect(onChunk).toHaveBeenNthCalledWith(2, 'lo');
   });
 
-  test('accumulates anthropic content_block_delta text', async () => {
+  test('accumulates anthropic content_block_delta text while ignoring thinking_delta and signature_delta', async () => {
     const response = makeStreamResponse([
-      'data: {"type":"content_block_delta","delta":{"text":"Foo"}}\n\n',
+      'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"hmm"}}\n\n',
+      'data: {"type":"content_block_delta","delta":{"type":"signature_delta","signature":"abc"}}\n\n',
+      'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Foo"}}\n\n',
       'data: {"type":"message_stop"}\n\n',
       'data: {"type":"content_block_delta","delta":{"text":"Bar"}}\n\n',
     ]);

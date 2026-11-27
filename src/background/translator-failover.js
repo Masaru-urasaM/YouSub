@@ -177,12 +177,15 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
 
   Logger.trace('Translator', `Trying key: ${key.provider} (${key.model})`);
 
-  // Phase 58: Detect JSON mode support for this provider (resolving 'auto' keys first)
+  // Phase 58 & 93: Detect JSON mode support for this provider (resolving 'auto' keys first)
   const effectiveProvider =
     key.provider === 'auto'
       ? YOUSUB_PROVIDERS.detectProviderFromKey(key.apiKey) || key.provider
       : key.provider;
-  const jsonConfig = getProviderJsonConfig(effectiveProvider, segments.length);
+  const sourceAnchorLock = options.sourceAnchorLock !== false;
+  const jsonConfig = getProviderJsonConfig(effectiveProvider, segments.length, {
+    sourceAnchorLock,
+  });
   const useJsonMode = !!jsonConfig;
 
   let effectiveSystemPrompt = systemPrompt;
@@ -193,12 +196,14 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
     const ctx = options.context || '';
     const src = options.src || 'auto';
     const tgt = options.tgt || 'vi';
-    effectiveSystemPrompt = buildJsonSystemPrompt(ctx, src, tgt, segments.length);
-    effectiveUserPrompt = buildJsonUserPrompt(segments);
+    effectiveSystemPrompt = buildJsonSystemPrompt(ctx, src, tgt, segments.length, {
+      sourceAnchorLock,
+    });
+    effectiveUserPrompt = buildJsonUserPrompt(segments, { sourceAnchorLock });
     jsonApiOptions = { ...jsonConfig };
     Logger.trace(
       'Translator',
-      `[JSON_MODE] Enabled for ${key.provider} (${segments.length} segments)`
+      `[JSON_MODE] Enabled for ${key.provider} (${segments.length} segments, anchorLock=${sourceAnchorLock})`
     );
   }
 
@@ -221,24 +226,13 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
     });
 
     if (result.success && result.text) {
-      saveDebugBatch({
-        timestamp: new Date().toISOString(),
-        provider: key.provider,
-        model: key.model,
-        input: effectiveUserPrompt,
-        output: result.text,
-        systemPrompt: effectiveSystemPrompt,
-        success: true,
-        duration: duration.toFixed(0) + 'ms',
-      });
-
-      // Phase 58: Try JSON parsing first when JSON mode was used
+      // Phase 58 & 93: Try JSON parsing first when JSON mode was used
       if (useJsonMode) {
         const jsonResult = parseJsonResponse(result.text, segments);
         if (jsonResult) {
           Logger.debug(
             'Translator',
-            `[JSON_MODE] Parsed ${jsonResult.validCount}/${segments.length} lines from ${key.provider}`
+            `[JSON_MODE] Parsed ${jsonResult.validCount}/${segments.length} lines from ${key.provider}${jsonResult.anchorRealignments > 0 ? ` (anchorRealignments=${jsonResult.anchorRealignments})` : ''}`
           );
           const threshold = Math.max(1, Math.floor(segments.length * 0.1));
           if (jsonResult.validCount >= threshold || isLastKey) {
@@ -250,16 +244,37 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
               key.primaryModel || key.model,
               key.model
             ).catch(() => {});
-            return await finalizeSuccessfulBatch(
+            const finalized = await finalizeSuccessfulBatch(
               jsonResult.lines,
               segments,
               key,
               tabId,
-              { ...options, _isIndexedJson: true },
+              {
+                ...options,
+                _isIndexedJson: true,
+                _anchorsVerified: Boolean(jsonResult.usedAnchors && sourceAnchorLock),
+                _anchorRealignments: jsonResult.anchorRealignments || 0,
+                _missingIndices:
+                  jsonResult.validCount >= threshold && Array.isArray(jsonResult.missingIndices)
+                    ? jsonResult.missingIndices
+                    : [],
+              },
               jsonResult.hadMismatch || jsonResult.validCount < segments.length,
               result,
               tryKeyForBatch
             );
+            saveDebugBatch({
+              timestamp: new Date().toISOString(),
+              provider: key.provider,
+              model: key.model,
+              input: effectiveUserPrompt,
+              output: result.text,
+              systemPrompt: effectiveSystemPrompt,
+              success: true,
+              duration: duration.toFixed(0) + 'ms',
+              verification: finalized.stats?.verification || null,
+            });
+            return finalized;
           }
           Logger.warn(
             'Translator',
@@ -272,6 +287,17 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
           );
         }
       }
+
+      saveDebugBatch({
+        timestamp: new Date().toISOString(),
+        provider: key.provider,
+        model: key.model,
+        input: effectiveUserPrompt,
+        output: result.text,
+        systemPrompt: effectiveSystemPrompt,
+        success: true,
+        duration: duration.toFixed(0) + 'ms',
+      });
 
       // Text-based parser (timestamp regex) — primary for non-JSON, fallback for JSON failures
       const { lines: resultLines, validCount: validLinesCount } = parseTimestampedText(
@@ -424,6 +450,7 @@ async function processGroqWaterfall(chunks, groqKeys, src, tgt, tabId, context, 
         context,
         src,
         tgt,
+        sourceAnchorLock: options.sourceAnchorLock,
       });
 
       switch (result.status) {
@@ -498,6 +525,7 @@ async function fallbackToNonGroq(segments, nonGroqKeys, src, tgt, tabId, context
       context,
       src,
       tgt,
+      sourceAnchorLock: options.sourceAnchorLock,
     });
     if (result.status === 'success') {
       return {
@@ -567,7 +595,9 @@ export async function translateBatchWithFailover(
       `Payload ~${Math.round(estimatedBytes / 1024)}KB exceeds Groq limit. Groq waterfall with ${groqKeys.length} keys.`
     );
 
-    const chunks = splitForGroqPayload(segments, src, tgt, context);
+    const chunks = splitForGroqPayload(segments, src, tgt, context, {
+      sourceAnchorLock: options.sourceAnchorLock !== false,
+    });
     Logger.trace('Translator', `Split into ${chunks.length} Groq-sized chunks.`);
 
     const {
@@ -579,6 +609,7 @@ export async function translateBatchWithFailover(
     } = await processGroqWaterfall(chunks, groqKeys, src, tgt, tabId, context, {
       signal,
       onChunk: options.onChunk,
+      sourceAnchorLock: options.sourceAnchorLock,
     });
 
     let fallbackFailures = [];
@@ -605,7 +636,7 @@ export async function translateBatchWithFailover(
         tgt,
         tabId,
         context,
-        { signal, onChunk: options.onChunk }
+        { signal, onChunk: options.onChunk, sourceAnchorLock: options.sourceAnchorLock }
       );
       fallbackFailures = fallback.failures || [];
 
@@ -741,6 +772,7 @@ export async function translateBatchWithFailover(
           context,
           src,
           tgt,
+          sourceAnchorLock: options.sourceAnchorLock,
         });
 
         const outcome = recordSlotResult(key, result);
@@ -762,6 +794,7 @@ export async function translateBatchWithFailover(
         context,
         src,
         tgt,
+        sourceAnchorLock: options.sourceAnchorLock,
       });
 
       const outcome = recordSlotResult(key, result);
@@ -785,7 +818,7 @@ export async function translateBatchWithFailover(
       apiKeys,
       tabId,
       subContext,
-      { startKeyIndex: 0, depth: depth + 1, signal }
+      { startKeyIndex: 0, depth: depth + 1, signal, sourceAnchorLock: options.sourceAnchorLock }
     );
     const res2 = await translateBatchWithFailover(
       segments.slice(mid),
@@ -794,7 +827,7 @@ export async function translateBatchWithFailover(
       apiKeys,
       tabId,
       subContext,
-      { startKeyIndex: 0, depth: depth + 1, signal }
+      { startKeyIndex: 0, depth: depth + 1, signal, sourceAnchorLock: options.sourceAnchorLock }
     );
 
     return {

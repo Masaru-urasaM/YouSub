@@ -77,7 +77,14 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
     tabs[0].focus();
     tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    expect(document.getElementById('tab-keys').classList.contains('active')).toBe(true);
+
+    tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(tabs[2].getAttribute('aria-selected')).toBe('true');
     expect(document.getElementById('tab-features').classList.contains('active')).toBe(true);
+
+    tabs[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
 
     tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
@@ -147,7 +154,17 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
       posBottom: 100,
       showStagePill: false,
       showDesktopFab: true,
+      uiTheme: 'dark',
     });
+
+    // Switching UI theme updates data-ys-theme live and persists
+    const themeSel = document.getElementById('ui-theme');
+    themeSel.value = 'light';
+    themeSel.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(document.documentElement.getAttribute('data-ys-theme')).toBe('light');
+    jest.advanceTimersByTime(500);
+    await flushAsync();
+    expect(chrome.storage.local.store.yousub_appearance.uiTheme).toBe('light');
   });
 
   test('tab-translation.js manages API keys, auto-detect, test responses with quota, and backup limits', async () => {
@@ -263,19 +280,21 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
     });
     row.querySelector('.fetch-ollama-models-btn').click();
     await flushAsync();
-    expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('1 local models'));
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(row.querySelector('.status-text').textContent).toContain('1 local models');
 
     // Reset health stats
     row.querySelector('.reset-row-btn').click();
     await flushAsync();
     expect(chrome.storage.local.store.yousub_health_stats.ollama_oll).toBeUndefined();
 
-    // Clear translation cache
+    // Clear translation cache (inline status feedback, zero window.alert)
     chrome.runtime.sendMessage.mockResolvedValueOnce({ success: true, count: 7 });
     document.getElementById('clear-cache-btn').click();
     document.getElementById('modal-confirm-btn').click();
     await flushAsync();
-    expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('7 entries'));
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(document.getElementById('clear-cache-status').textContent).toContain('7 entries');
 
     // Real-time storage.onChanged health update
     chrome.storage.local.store.yousub_api_keys = [
@@ -368,14 +387,15 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
     expect(chrome.storage.local.store.yousub_gemini_fallback_enabled).toBe(true);
   });
 
-  test('tab-translation.js catches YOUSUB_CLEAR_CACHE rejection gracefully', async () => {
+  test('tab-translation.js catches YOUSUB_CLEAR_CACHE rejection gracefully with inline status', async () => {
     await mountOptions();
     chrome.runtime.sendMessage.mockRejectedValueOnce(new Error('Channel closed'));
 
     document.getElementById('clear-cache-btn').click();
     document.getElementById('modal-confirm-btn').click();
     await flushAsync();
-    expect(window.alert).toHaveBeenCalledWith(expect.stringContaining('Channel closed'));
+    expect(window.alert).not.toHaveBeenCalled();
+    expect(document.getElementById('clear-cache-status').textContent).toContain('Channel closed');
   });
 
   test('tab-translation.js persists Smart Auto-Enable activation mode and skip music toggle (Phase 89)', async () => {
@@ -384,18 +404,28 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
 
     const modeSel = document.getElementById('activation-mode');
     const skipMusicCb = document.getElementById('skip-music-videos');
+    const srcModeSel = document.getElementById('default-source-mode');
+    const anchorLockCb = document.getElementById('source-anchor-lock');
     expect(modeSel.value).toBe('manual');
     expect(skipMusicCb.checked).toBe(true);
+    expect(srcModeSel.value).toBe('auto');
+    expect(anchorLockCb.checked).toBe(true);
 
     modeSel.value = 'smart_auto';
     modeSel.dispatchEvent(new window.Event('change', { bubbles: true }));
     skipMusicCb.checked = false;
     skipMusicCb.dispatchEvent(new window.Event('change', { bubbles: true }));
+    srcModeSel.value = 'transcript_only';
+    srcModeSel.dispatchEvent(new window.Event('change', { bubbles: true }));
+    anchorLockCb.checked = false;
+    anchorLockCb.dispatchEvent(new window.Event('change', { bubbles: true }));
     jest.advanceTimersByTime(600);
     await flushAsync();
 
     expect(chrome.storage.local.store.yousub_activation_mode).toBe('smart_auto');
     expect(chrome.storage.local.store.yousub_skip_music_videos).toBe(false);
+    expect(chrome.storage.local.store.yousub_source_mode).toBe('transcript_only');
+    expect(chrome.storage.local.store.yousub_source_anchor_lock).toBe(false);
   });
 
   test('tab-translation.js persists style preset, custom prompt visibility, and glossary rules (Phase 90)', async () => {
@@ -512,14 +542,42 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
     expect(abInput.checked).toBe(false);
     expect(abCard.classList.contains('is-disabled')).toBe(true);
 
-    // Every preview thumbnail image referenced in #tab-features exists cleanly on disk
-    const previewImgs = document.querySelectorAll('#tab-features .feature-preview-box img');
-    expect(previewImgs.length).toBe(13);
-    previewImgs.forEach((img) => {
-      const rel = img.getAttribute('src').replace(/^\.\.\//, '');
-      const full = path.resolve(__dirname, '../../src', rel);
-      expect(fs.existsSync(full)).toBe(true);
+    // Zero raster preview PNG <img> tags remain; every card renders an inline SVG icon + scope badge
+    expect(document.querySelectorAll('#tab-features img').length).toBe(0);
+    const featureCards = document.querySelectorAll('#tab-features [data-feature-card]');
+    expect(featureCards.length).toBe(15);
+    featureCards.forEach((card) => {
+      expect(card.querySelector('.feature-icon-svg svg')).not.toBeNull();
+      expect(card.querySelector('.feature-scope-badge')).not.toBeNull();
     });
+
+    // Panel Section Order manager renders Popup & Drawer order rows and supports move/reset
+    expect(document.querySelectorAll('#popup-order-list .order-row').length).toBe(6);
+    expect(document.querySelectorAll('#drawer-order-list .order-row').length).toBe(5);
+    document.querySelectorAll('#popup-order-list .order-move-btn')[1].click(); // move #1 down
+    await flushAsync(4);
+    expect(chrome.storage.local.store.yousub_panel_order_popup[0]).toBe('shorts');
+    document.getElementById('reset-popup-order-btn').click();
+    await flushAsync(4);
+    expect(chrome.storage.local.store.yousub_panel_order_popup).toBeUndefined();
+
+    document.querySelectorAll('#drawer-order-list .order-move-btn')[1].click(); // move #1 down
+    await flushAsync(4);
+    expect(chrome.storage.local.store.yousub_panel_order_drawer[0]).toBe('shorts');
+    document.getElementById('reset-drawer-order-btn').click();
+    await flushAsync(4);
+    expect(chrome.storage.local.store.yousub_panel_order_drawer).toBeUndefined();
+
+    // About tab Open Batch Inspector button & Reset Defaults modal (no window.confirm)
+    document.getElementById('open-inspector-btn').click();
+    expect(chrome.tabs.create).toHaveBeenCalledWith({
+      url: 'chrome-extension://mock-id/src/debug/debug.html',
+    });
+    document.getElementById('reset-btn').click();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(document.getElementById('confirm-modal').classList.contains('hidden')).toBe(false);
+    document.getElementById('modal-cancel-btn').click();
+    expect(document.getElementById('confirm-modal').classList.contains('hidden')).toBe(true);
 
     // Toggle A-B Loop back on
     abInput.checked = true;
@@ -579,5 +637,140 @@ describe('options UI (options.js + tab-appearance.js + tab-translation.js) (T10)
         .querySelector('[data-feature-card="showDesktopFab"]')
         .classList.contains('is-disabled')
     ).toBe(true);
+  });
+
+  test('tab-translation.js opens searchable model combobox when value is auto and preserves newly added Backup Key across storage.onChanged', async () => {
+    jest.useFakeTimers();
+    await mountOptions({
+      yousub_api_keys: [
+        { provider: 'google', model: 'gemini-2.5-flash', apiKey: 'AIzaPrimary123' },
+      ],
+      yousub_model_rotation: true,
+    });
+
+    // Add Backup Key -> focus remains on button while initial debouncedSave + storage.onChanged fires
+    const addBtn = document.getElementById('add-backup-btn');
+    addBtn.focus();
+    addBtn.click();
+    jest.advanceTimersByTime(600);
+    await flushAsync();
+
+    // Simulate storage.onChanged firing while focus is NOT on INPUT/SELECT (regression for detached apiKeys)
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn({ yousub_api_keys: { newValue: chrome.storage.local.store.yousub_api_keys } }, 'local')
+    );
+    await flushAsync();
+
+    const backupRow = document.querySelector('.api-key-row[data-index="1"]');
+    const provSelect = backupRow.querySelector('.provider-select');
+    const modelCombobox = backupRow.querySelector('.model-combobox');
+    const modelInput = backupRow.querySelector('.model-select');
+    const dropdownBtn = backupRow.querySelector('.model-dropdown-btn');
+    const dropdownMenu = backupRow.querySelector('.model-dropdown-menu');
+    const apiInput = backupRow.querySelector('.api-key-input');
+    const activeBox = backupRow.querySelector('.active-model-box');
+
+    // While Provider is still '-- Auto-Detect --', opening dropdown surfaces cross-provider options
+    dropdownBtn.click();
+    expect(dropdownMenu.classList.contains('hidden')).toBe(false);
+    expect(dropdownMenu.querySelectorAll('.model-dropdown-item').length).toBeGreaterThan(5);
+    dropdownBtn.click();
+    expect(dropdownMenu.classList.contains('hidden')).toBe(true);
+
+    // Select Anthropic Claude -> modelInput is 'auto', clicking/focusing reveals full model list
+    provSelect.value = 'anthropic';
+    provSelect.dispatchEvent(new window.Event('change', { bubbles: true }));
+    expect(modelInput.value).toBe('auto');
+
+    modelInput.dispatchEvent(new window.Event('focus'));
+    expect(dropdownMenu.classList.contains('hidden')).toBe(false);
+    const optionIds = [...dropdownMenu.querySelectorAll('.model-dropdown-id')].map(
+      (el) => el.textContent
+    );
+    expect(optionIds).toContain('auto');
+    expect(optionIds).toContain('claude-opus-5-5');
+    expect(optionIds).toContain('claude-sonnet-5-5');
+    expect(optionIds).toContain('claude-haiku-5-5');
+
+    // Keyboard navigation: ArrowDown, ArrowUp, Escape, and typed custom search filter
+    modelInput.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
+    );
+    modelInput.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true })
+    );
+    modelInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(dropdownMenu.classList.contains('hidden')).toBe(true);
+
+    // ArrowDown from closed opens dropdown; typing custom ID filters & offers custom entry; Enter selects
+    modelInput.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })
+    );
+    expect(dropdownMenu.classList.contains('hidden')).toBe(false);
+
+    modelInput.focus();
+    modelInput.value = 'claude-custom-exp';
+    modelInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    expect(dropdownMenu.querySelector('.model-dropdown-id').textContent).toBe('claude-custom-exp');
+    modelInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(dropdownMenu.classList.contains('hidden')).toBe(true);
+
+    // Focusout closes dropdown when focus leaves modelCombobox
+    dropdownBtn.click();
+    modelCombobox.dispatchEvent(
+      new window.FocusEvent('focusout', { relatedTarget: document.body })
+    );
+    expect(dropdownMenu.classList.contains('hidden')).toBe(true);
+
+    // Re-open dropdown and pick claude-opus-5-5 + paste Anthropic key
+    dropdownBtn.click();
+    const opusBtn = [...dropdownMenu.querySelectorAll('.model-dropdown-item')].find(
+      (el) => el.querySelector('.model-dropdown-id')?.textContent === 'claude-opus-5-5'
+    );
+    opusBtn.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    opusBtn.click();
+    expect(modelInput.value).toBe('claude-opus-5-5');
+    expect(dropdownMenu.classList.contains('hidden')).toBe(true);
+
+    apiInput.value = 'sk-ant-api03-backupkey9999';
+    apiInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+
+    jest.advanceTimersByTime(600);
+    await flushAsync();
+
+    // Trigger storage.onChanged again -> Active Model stays claude-opus-5-5 (never reverts to auto) and key is persisted
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn({ yousub_api_keys: { newValue: chrome.storage.local.store.yousub_api_keys } }, 'local')
+    );
+    await flushAsync();
+
+    expect(activeBox.querySelector('.active-model-value').textContent).toBe('claude-opus-5-5');
+    expect(chrome.storage.local.store.yousub_api_keys[1]).toMatchObject({
+      provider: 'anthropic',
+      model: 'claude-opus-5-5',
+      apiKey: 'sk-ant-api03-backupkey9999',
+    });
+
+    // Live 24h remote catalog storage update refreshes dropdown options dynamically
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn(
+        {
+          yousub_remote_models_cache: {
+            newValue: {
+              version: 2,
+              updatedAt: '2026-11-27T00:00:26.099Z',
+              fetchedAt: Date.now(),
+              modelsByProvider: { anthropic: ['claude-opus-6-0'] },
+            },
+          },
+        },
+        'local'
+      )
+    );
+    dropdownBtn.click();
+    const refreshedIds = [...dropdownMenu.querySelectorAll('.model-dropdown-id')].map(
+      (el) => el.textContent
+    );
+    expect(refreshedIds).toContain('claude-opus-6-0');
   });
 });

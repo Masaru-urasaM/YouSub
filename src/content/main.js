@@ -2,6 +2,7 @@ import {
   Constants,
   TRANSLATION_ACTIVATION_KEY,
   SKIP_MUSIC_VIDEOS_KEY,
+  TRANSLATION_SOURCE_MODE_KEY,
   devLog,
   devWarn,
 } from '../shared/constants.js';
@@ -25,6 +26,7 @@ import { PipelineTelemetry, PIPELINE_KEY_PREFIX } from '../shared/pipeline-telem
 import { SLEEP_TIMER_PRESETS } from '../shared/playback-resume-store.js';
 import { PlaybackResume } from './playback-resume.js';
 import { MobileDrawer } from './mobile-drawer.js';
+import { ShortsController } from './shorts-controller.js';
 
 // Init Security Policy
 TrustedTypes.init();
@@ -46,6 +48,55 @@ let pipelineRunCounter = 0;
 let metaProbeSeq = 0;
 const manuallyStoppedVideos = new Set();
 let activeVideoMeta = { videoId: null, videoTitle: '', channelName: '' };
+let persistedSourceMode = 'auto';
+let activeVideoSourceOverride = { videoId: null, mode: null };
+let lastKnownTargetLang = 'vi';
+
+function normalizePersistedSourceMode(mode) {
+  return mode === 'transcript_only' ? 'transcript_only' : 'auto';
+}
+
+function resolveEffectiveSourceMode(videoId, storedMode = persistedSourceMode) {
+  if (
+    videoId &&
+    activeVideoSourceOverride.videoId === videoId &&
+    activeVideoSourceOverride.mode === 'ai_video'
+  ) {
+    return 'ai_video';
+  }
+  return normalizePersistedSourceMode(storedMode);
+}
+
+function resetVideoSourceOverride() {
+  activeVideoSourceOverride = { videoId: null, mode: null };
+}
+
+function initSourceModeSync() {
+  if (typeof chrome === 'undefined' || !chrome.storage?.local) return;
+  try {
+    chrome.storage.local.get([TRANSLATION_SOURCE_MODE_KEY, 'targetLang'], (res) => {
+      if (chrome.runtime?.lastError) return;
+      persistedSourceMode = normalizePersistedSourceMode(res?.[TRANSLATION_SOURCE_MODE_KEY]);
+      if (res?.targetLang) lastKnownTargetLang = res.targetLang;
+    });
+    if (chrome.storage.onChanged?.addListener) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== 'local' || !changes) return;
+        if (TRANSLATION_SOURCE_MODE_KEY in changes) {
+          persistedSourceMode = normalizePersistedSourceMode(
+            changes[TRANSLATION_SOURCE_MODE_KEY].newValue
+          );
+          syncMobileDrawerState();
+        }
+        if ('targetLang' in changes && changes.targetLang.newValue) {
+          lastKnownTargetLang = changes.targetLang.newValue;
+        }
+      });
+    }
+  } catch {
+    /* ignore */
+  }
+}
 
 function readDomVideoMetadata() {
   if (typeof document === 'undefined') return { title: '', channelName: '' };
@@ -163,9 +214,11 @@ async function trySmartAutoEnable(videoId, settingsRes) {
 }
 
 function getTranslationRuntimeState() {
+  const currentId = PageDetector.getCurrentVideoId();
   return {
     isTranslationActive: isPipelineActive || SyncEngine.isActive() || Boolean(activeGeminiFallback),
     isDualMode: SyncEngine.isDualModeActive(),
+    sourceMode: resolveEffectiveSourceMode(currentId, persistedSourceMode),
   };
 }
 
@@ -176,6 +229,9 @@ function syncMobileDrawerState() {
   }
   if (typeof MobileDrawer?.setDualMode === 'function') {
     MobileDrawer.setDualMode(state.isDualMode);
+  }
+  if (typeof MobileDrawer?.setSourceMode === 'function') {
+    MobileDrawer.setSourceMode(state.sourceMode);
   }
 }
 
@@ -915,16 +971,92 @@ function startGeminiVideoFallback(videoId, targetLang, cachedPartial = null, run
   });
 }
 
-async function startSubtitlePipeline(videoId, targetLang) {
+async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
   const myPipelineGen = ++pipelineSessionGen;
   const runId = createPipelineRunId(videoId);
+  const resolvedTargetLang = targetLang || lastKnownTargetLang || 'vi';
+  lastKnownTargetLang = resolvedTargetLang;
+
+  let effectiveSourceMode;
+  if (opts.sourceMode === 'ai_video') {
+    activeVideoSourceOverride = { videoId, mode: 'ai_video' };
+    effectiveSourceMode = 'ai_video';
+  } else if (opts.sourceMode === 'auto' || opts.sourceMode === 'transcript_only') {
+    resetVideoSourceOverride();
+    effectiveSourceMode = opts.sourceMode;
+  } else {
+    effectiveSourceMode = resolveEffectiveSourceMode(videoId, persistedSourceMode);
+  }
+
   try {
-    devLog('[YouSub] Main: startSubtitlePipeline triggered for:', videoId);
+    devLog(
+      '[YouSub] Main: startSubtitlePipeline triggered for:',
+      videoId,
+      'sourceMode:',
+      effectiveSourceMode
+    );
     isPipelineActive = true;
     syncMobileDrawerState();
     stopActiveGeminiFallback();
     Overlay.setLoading(true);
     Overlay.show();
+
+    // Branch 1: Per-video AI Audio/Video (Gemini) override — skips YouTube captions completely
+    if (effectiveSourceMode === 'ai_video') {
+      const genCacheRes = await sendRuntimeMessage({
+        type: 'YOUSUB_GET_GENERATED_CACHE',
+        videoId,
+        targetLang: resolvedTargetLang,
+      });
+      if (myPipelineGen !== pipelineSessionGen) return;
+      const cachedGen = genCacheRes && genCacheRes.cached;
+      if (
+        cachedGen &&
+        Array.isArray(cachedGen.entries) &&
+        cachedGen.entries.length > 0 &&
+        Array.isArray(cachedGen.completedBatches) &&
+        cachedGen.completedBatches.includes('all')
+      ) {
+        isPipelineActive = false;
+        if (videoId) {
+          PipelineTelemetry.update(videoId, {
+            mode: 'cache',
+            stage: 'COMPLETE',
+            sink: {
+              syncedCues: cachedGen.entries.length,
+              totalCues: cachedGen.entries.length,
+              cached: true,
+              cacheType: 'generated',
+            },
+          });
+        }
+        VideoBinder.bind((videoElement) => {
+          SyncEngine.start(cachedGen.entries, videoElement);
+          Overlay.showStatus('Loaded from cache', 'info', 2000);
+          Overlay.setLoading(false);
+          syncMobileDrawerState();
+        });
+        return;
+      }
+
+      const geminiCheck = await sendRuntimeMessage({ type: 'YOUSUB_CHECK_GEMINI_AVAILABLE' });
+      if (myPipelineGen !== pipelineSessionGen) return;
+      if (geminiCheck && (geminiCheck.hasKey || geminiCheck.available)) {
+        startGeminiVideoFallback(videoId, resolvedTargetLang, cachedGen || null, runId);
+        return;
+      }
+
+      Overlay.setLoading(false);
+      showNoSubtitlesPrompt({
+        videoId,
+        targetLang: resolvedTargetLang,
+        detailMessage: 'AI Audio/Video mode requires an active Google Gemini API key.',
+        showSettingsLink: true,
+        failureReason: 'NO_GEMINI_KEY',
+      });
+      return;
+    }
+
     if (videoId) {
       subscribePipelineTelemetry(videoId);
       PipelineTelemetry.reset(videoId, {
@@ -934,7 +1066,7 @@ async function startSubtitlePipeline(videoId, targetLang) {
         extraction: {
           source: 'probing',
           sourceLang: 'auto',
-          targetLang: targetLang || 'vi',
+          targetLang: resolvedTargetLang,
           steps: [
             {
               id: 'extract',
@@ -968,7 +1100,7 @@ async function startSubtitlePipeline(videoId, targetLang) {
         );
 
         if (parsedEntries && parsedEntries.length > 0) {
-          await processEntries(parsedEntries, videoId, targetLang, sourceLang, {
+          await processEntries(parsedEntries, videoId, resolvedTargetLang, sourceLang, {
             bridgedDom: true,
             extractionSource: 'dom-transcript',
             runId,
@@ -994,12 +1126,18 @@ async function startSubtitlePipeline(videoId, targetLang) {
                 devLog('[YouSub] Main: Fallback fetch SUCCESS. Entries:', entries.length);
                 // The fallback path fetched a specific track, so its languageCode is
                 // the authoritative source language (main.js:114 coerces '' → 'auto').
-                await processEntries(entries, videoId, targetLang, selectedTrack.languageCode, {
-                  bridgedDom: false,
-                  extractionSource: 'timedtext',
-                  runId,
-                  pipelineGen: myPipelineGen,
-                });
+                await processEntries(
+                  entries,
+                  videoId,
+                  resolvedTargetLang,
+                  selectedTrack.languageCode,
+                  {
+                    bridgedDom: false,
+                    extractionSource: 'timedtext',
+                    runId,
+                    pipelineGen: myPipelineGen,
+                  }
+                );
                 return;
               }
             } catch (fetchErr) {
@@ -1009,10 +1147,22 @@ async function startSubtitlePipeline(videoId, targetLang) {
         }
 
         if (!parsedEntries) {
+          // Branch 2: Transcript-only mode — never invoke Gemini AI audio/video fallback
+          if (effectiveSourceMode === 'transcript_only') {
+            Overlay.setLoading(false);
+            showNoSubtitlesPrompt({
+              videoId,
+              targetLang: resolvedTargetLang,
+              detailMessage: 'Transcript-only mode is active — no captions found on this video.',
+              failureReason: 'NO_SUBTITLES_TRANSCRIPT_ONLY',
+            });
+            return;
+          }
+
           const genCacheRes = await sendRuntimeMessage({
             type: 'YOUSUB_GET_GENERATED_CACHE',
             videoId,
-            targetLang,
+            targetLang: resolvedTargetLang,
           });
           const cachedGen = genCacheRes && genCacheRes.cached;
 
@@ -1048,7 +1198,7 @@ async function startSubtitlePipeline(videoId, targetLang) {
             Overlay.setLoading(false);
             showNoSubtitlesPrompt({
               videoId,
-              targetLang,
+              targetLang: resolvedTargetLang,
               detailMessage: 'Live streams do not support transcript fallback.',
               failureReason: 'LIVE_STREAM_DETECTED',
             });
@@ -1059,7 +1209,7 @@ async function startSubtitlePipeline(videoId, targetLang) {
             type: 'YOUSUB_CHECK_GEMINI_AVAILABLE',
           });
           if (geminiCheck && geminiCheck.available) {
-            startGeminiVideoFallback(videoId, targetLang, cachedGen || null, runId);
+            startGeminiVideoFallback(videoId, resolvedTargetLang, cachedGen || null, runId);
             return;
           }
 
@@ -1080,7 +1230,7 @@ async function startSubtitlePipeline(videoId, targetLang) {
             : '';
           showNoSubtitlesPrompt({
             videoId,
-            targetLang,
+            targetLang: resolvedTargetLang,
             detailMessage,
             showSettingsLink: !disabledInSettings,
           });
@@ -1106,10 +1256,15 @@ async function startSubtitlePipeline(videoId, targetLang) {
   }
 }
 
-// Init Mobile In-Page Drawer + PageDetector
+// Init Source Mode sync, global YouTube Shorts controller, Mobile Drawer & PageDetector
+initSourceModeSync();
+if (typeof ShortsController?.init === 'function') {
+  ShortsController.init();
+}
+
 MobileDrawer.init({
   getTranslationState: getTranslationRuntimeState,
-  onToggleTranslation: (enabled, lang, videoId) => {
+  onToggleTranslation: (enabled, lang, videoId, sourceMode) => {
     const targetId = videoId || PageDetector.getCurrentVideoId();
     if (typeof chrome !== 'undefined' && chrome.storage?.local) {
       Promise.resolve(
@@ -1121,7 +1276,7 @@ MobileDrawer.init({
       stopTranslationSession();
     } else if (targetId) {
       manuallyStoppedVideos.delete(targetId);
-      startSubtitlePipeline(targetId, lang || 'vi');
+      startSubtitlePipeline(targetId, lang || 'vi', sourceMode ? { sourceMode } : {});
     }
   },
   onToggleDualMode: (enabled) => {
@@ -1129,15 +1284,42 @@ MobileDrawer.init({
     syncMobileDrawerState();
   },
   onChangeTargetLang: (newLang) => {
+    lastKnownTargetLang = newLang || 'vi';
     if (getTranslationRuntimeState().isTranslationActive) {
       const targetId = PageDetector.getCurrentVideoId();
       if (targetId) startSubtitlePipeline(targetId, newLang || 'vi');
     }
   },
+  onChangeSourceMode: (nextMode) => {
+    applySourceModeSelection(nextMode, PageDetector.getCurrentVideoId(), lastKnownTargetLang);
+  },
   onOpenSettings: () => {
     sendRuntimeMessage({ type: 'YOUSUB_OPEN_SETTINGS' });
   },
 });
+
+function applySourceModeSelection(nextMode, videoId, targetLang) {
+  if (nextMode === 'ai_video') {
+    if (videoId) {
+      activeVideoSourceOverride = { videoId, mode: 'ai_video' };
+    }
+  } else {
+    resetVideoSourceOverride();
+    persistedSourceMode = normalizePersistedSourceMode(nextMode);
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      Promise.resolve(
+        chrome.storage.local.set({ [TRANSLATION_SOURCE_MODE_KEY]: persistedSourceMode })
+      ).catch(() => {});
+    }
+  }
+  syncMobileDrawerState();
+  if (videoId && getTranslationRuntimeState().isTranslationActive) {
+    startSubtitlePipeline(videoId, targetLang || lastKnownTargetLang || 'vi', {
+      sourceMode: nextMode,
+    });
+  }
+  return resolveEffectiveSourceMode(videoId, persistedSourceMode);
+}
 
 if (typeof PlaybackResume?.onSleepTimerChange === 'function') {
   PlaybackResume.onSleepTimerChange((sleepState) => {
@@ -1257,10 +1439,16 @@ PageDetector.init(
   function onEnter(videoId) {
     devLog('[YouSub] Main: ON_ENTER fired for video:', videoId);
 
+    if (activeVideoSourceOverride.videoId !== videoId) {
+      resetVideoSourceOverride();
+    }
     stopActiveGeminiFallback();
     Overlay.destroy();
     PlaybackResume.onEnter(videoId);
     MobileDrawer.onEnter(videoId);
+    if (typeof ShortsController?.onEnter === 'function') {
+      ShortsController.onEnter(videoId);
+    }
 
     VideoBinder.bind(function (_videoEl) {
       devLog('[YouSub] Main: Video element bound properly. Checking storage...');
@@ -1272,6 +1460,7 @@ PageDetector.init(
           'yousub_autostart_video',
           TRANSLATION_ACTIVATION_KEY,
           SKIP_MUSIC_VIDEOS_KEY,
+          TRANSLATION_SOURCE_MODE_KEY,
           'yousub_api_keys',
         ],
         function (res) {
@@ -1282,6 +1471,10 @@ PageDetector.init(
 
           const enabled = res.yousub_translation_enabled;
           const targetLang = res.targetLang || 'vi';
+          lastKnownTargetLang = targetLang;
+          if (TRANSLATION_SOURCE_MODE_KEY in res) {
+            persistedSourceMode = normalizePersistedSourceMode(res[TRANSLATION_SOURCE_MODE_KEY]);
+          }
           const autostartVideo = res.yousub_autostart_video;
           devLog('[YouSub] Main: Settings result:', { enabled, targetLang, autostartVideo });
 
@@ -1348,6 +1541,7 @@ PageDetector.init(
   },
   function onLeave() {
     devLog('[YouSub] Main: ON_LEAVE fired.');
+    resetVideoSourceOverride();
     activeVideoMeta = { videoId: null, videoTitle: '', channelName: '' };
     stopTranslationSession();
     PlaybackResume.onLeave();
@@ -1387,11 +1581,46 @@ if (!_messageListenerRegistered) {
         if (videoId) {
           manuallyStoppedVideos.delete(videoId);
           devLog('[YouSub] Main: Starting pipeline for', videoId);
-          startSubtitlePipeline(videoId, request.targetLang || 'vi');
+          startSubtitlePipeline(
+            videoId,
+            request.targetLang || 'vi',
+            request.sourceMode ? { sourceMode: request.sourceMode } : {}
+          );
         } else {
           devWarn('[YouSub] Main: Cannot start translation, no video ID found.');
         }
       }
+    }
+
+    if (request.type === 'YOUSUB_SET_SOURCE_MODE') {
+      const targetId = request.videoId || currentVideoId;
+      const effectiveMode = applySourceModeSelection(
+        request.sourceMode,
+        targetId,
+        request.targetLang || lastKnownTargetLang
+      );
+      sendResponse({ ok: true, sourceMode: effectiveMode });
+      return false;
+    }
+
+    if (request.type === 'YOUSUB_SHORTS_SET_QUALITY') {
+      if (typeof ShortsController?.applyQuality === 'function') {
+        ShortsController.applyQuality(request.quality, {
+          persist: request.persist !== false,
+        })
+          .then((result) => sendResponse({ ok: true, result }))
+          .catch(() => sendResponse({ ok: false, result: null }));
+        return true;
+      }
+      sendResponse({ ok: false, result: null });
+      return false;
+    }
+
+    if (request.type === 'YOUSUB_SHORTS_GET_STATE') {
+      const shortsState =
+        typeof ShortsController?.getState === 'function' ? ShortsController.getState() : null;
+      sendResponse(shortsState);
+      return false;
     }
 
     if (request.type === 'YOUSUB_TOGGLE_DUAL_MODE') {

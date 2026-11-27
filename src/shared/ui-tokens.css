@@ -1,0 +1,447 @@
+/* ==========================================================================
+ * YouSub Studio Design System Tokens & Shared Primitives (Phase 95)
+ *
+ * Strictly prefixed with `--ys-*` so injecting into YouTube pages via
+ * content_scripts never collides with host `:root` CSS variables.
+ * Supports Dark (default), Light, and Auto (System) themes cleanly and
+ * remains legible under Dark Reader Filter / Filter+ / Dynamic modes.
+ * ========================================================================== */
+
+:root,
+[data-ys-theme='dark'],
+[data-ys-theme='system'],
+#yousub-overlay,
+#yousub-mobile-fab-root {
+  --ys-bg-base: #0f0f11;
+  --ys-bg-surface: #18181b;
+  --ys-bg-elevated: #222226;
+  --ys-bg-hover: #2c2c32;
+  --ys-bg-active: #32323a;
+
+  --ys-border: rgba(255, 255, 255, 0.08);
+  --ys-border-strong: rgba(255, 255, 255, 0.16);
+  --ys-border-focus: rgba(239, 68, 68, 0.55);
+
+  --ys-text-primary: #f4f4f5;
+  --ys-text-secondary: #a1a1aa;
+  --ys-text-muted: #71717a;
+
+  --ys-accent: #ef4444;
+  --ys-accent-hover: #dc2626;
+  --ys-accent-text: #ffffff;
+  --ys-accent-soft: rgba(239, 68, 68, 0.14);
+
+  --ys-success: #22c55e;
+  --ys-success-soft: rgba(34, 197, 94, 0.14);
+  --ys-warning: #f59e0b;
+  --ys-warning-soft: rgba(245, 158, 11, 0.14);
+  --ys-danger: #ef4444;
+  --ys-danger-soft: rgba(239, 68, 68, 0.14);
+  --ys-info: #38bdf8;
+  --ys-info-soft: rgba(56, 189, 248, 0.14);
+
+  --ys-radius-xs: 4px;
+  --ys-radius-sm: 6px;
+  --ys-radius-md: 8px;
+  --ys-radius-lg: 12px;
+  --ys-radius-pill: 9999px;
+
+  --ys-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ys-shadow-md: 0 6px 20px rgba(0, 0, 0, 0.42);
+  --ys-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
+
+  --ys-font-sans:
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+    sans-serif;
+  --ys-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+[data-ys-theme='light'],
+#yousub-mobile-fab-root[data-ys-theme='light'] {
+  --ys-bg-base: #f4f4f6;
+  --ys-bg-surface: #ffffff;
+  --ys-bg-elevated: #f1f1f4;
+  --ys-bg-hover: #e4e4e8;
+  --ys-bg-active: #d9d9e0;
+
+  --ys-border: rgba(24, 24, 27, 0.1);
+  --ys-border-strong: rgba(24, 24, 27, 0.2);
+  --ys-border-focus: rgba(220, 38, 38, 0.45);
+
+  --ys-text-primary: #18181b;
+  --ys-text-secondary: #52525b;
+  --ys-text-muted: #71717a;
+
+  --ys-accent: #dc2626;
+  --ys-accent-hover: #b91c1c;
+  --ys-accent-text: #ffffff;
+  --ys-accent-soft: rgba(220, 38, 38, 0.1);
+
+  --ys-success: #15803d;
+  --ys-success-soft: rgba(21, 128, 61, 0.12);
+  --ys-warning: #b45309;
+  --ys-warning-soft: rgba(180, 83, 9, 0.12);
+  --ys-danger: #dc2626;
+  --ys-danger-soft: rgba(220, 38, 38, 0.1);
+  --ys-info: #0369a1;
+  --ys-info-soft: rgba(3, 105, 161, 0.12);
+
+  --ys-shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.08);
+  --ys-shadow-md: 0 6px 20px rgba(24, 24, 27, 0.12);
+  --ys-shadow-lg: 0 16px 36px rgba(24, 24, 27, 0.18);
+}
+
+@media (prefers-color-scheme: light) {
+  [data-ys-theme='system'] {
+    --ys-bg-base: #f4f4f6;
+    --ys-bg-surface: #ffffff;
+    --ys-bg-elevated: #f1f1f4;
+    --ys-bg-hover: #e4e4e8;
+    --ys-bg-active: #d9d9e0;
+
+    --ys-border: rgba(24, 24, 27, 0.1);
+    --ys-border-strong: rgba(24, 24, 27, 0.2);
+    --ys-border-focus: rgba(220, 38, 38, 0.45);
+
+    --ys-text-primary: #18181b;
+    --ys-text-secondary: #52525b;
+    --ys-text-muted: #71717a;
+
+    --ys-accent: #dc2626;
+    --ys-accent-hover: #b91c1c;
+    --ys-accent-text: #ffffff;
+    --ys-accent-soft: rgba(220, 38, 38, 0.1);
+
+    --ys-success: #15803d;
+    --ys-success-soft: rgba(21, 128, 61, 0.12);
+    --ys-warning: #b45309;
+    --ys-warning-soft: rgba(180, 83, 9, 0.12);
+    --ys-danger: #dc2626;
+    --ys-danger-soft: rgba(220, 38, 38, 0.1);
+    --ys-info: #0369a1;
+    --ys-info-soft: rgba(3, 105, 161, 0.12);
+
+    --ys-shadow-sm: 0 1px 2px rgba(24, 24, 27, 0.08);
+    --ys-shadow-md: 0 6px 20px rgba(24, 24, 27, 0.12);
+    --ys-shadow-lg: 0 16px 36px rgba(24, 24, 27, 0.18);
+  }
+}
+
+/* Dark Reader Filter / Filter+ counter-inversion shield */
+.yousub-dr-counter-invert {
+  filter: invert(1) hue-rotate(180deg) !important;
+}
+
+/* Crisp inline SVG icons */
+.ys-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+  stroke: currentColor;
+  fill: none;
+  pointer-events: none;
+}
+
+/* Unified Toggle Switch (.ys-switch) */
+.ys-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 22px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.ys-switch input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+
+.ys-switch-track {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: var(--ys-radius-pill);
+  background: var(--ys-bg-hover);
+  border: 1px solid var(--ys-border-strong);
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.ys-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--ys-text-secondary);
+  transition:
+    transform 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.ys-switch input:checked + .ys-switch-track {
+  background: var(--ys-accent);
+  border-color: var(--ys-accent);
+}
+
+.ys-switch input:checked + .ys-switch-track::after {
+  transform: translateX(16px);
+  background: #ffffff;
+}
+
+.ys-switch input:focus-visible + .ys-switch-track {
+  outline: 2px solid var(--ys-border-focus);
+  outline-offset: 2px;
+}
+
+/* Unified Buttons & Form Controls */
+.ys-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: var(--ys-radius-md);
+  border: 1px solid var(--ys-border-strong);
+  background: var(--ys-bg-elevated);
+  color: var(--ys-text-primary);
+  font-family: var(--ys-font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.ys-btn:hover:not(:disabled) {
+  background: var(--ys-bg-hover);
+}
+
+.ys-btn:focus-visible {
+  outline: 2px solid var(--ys-border-focus);
+  outline-offset: 1px;
+}
+
+.ys-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ys-btn-primary {
+  background: var(--ys-accent);
+  border-color: var(--ys-accent);
+  color: var(--ys-accent-text);
+  font-weight: 600;
+}
+
+.ys-btn-primary:hover:not(:disabled) {
+  background: var(--ys-accent-hover);
+  border-color: var(--ys-accent-hover);
+}
+
+.ys-btn-ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ys-text-secondary);
+}
+
+.ys-btn-ghost:hover:not(:disabled) {
+  background: var(--ys-bg-hover);
+  color: var(--ys-text-primary);
+}
+
+.ys-btn-danger {
+  background: var(--ys-danger-soft);
+  border-color: var(--ys-danger);
+  color: var(--ys-danger);
+}
+
+.ys-btn-danger:hover:not(:disabled) {
+  background: var(--ys-danger);
+  color: #ffffff;
+}
+
+.ys-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--ys-radius-md);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ys-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
+}
+
+.ys-icon-btn:hover:not(:disabled) {
+  background: var(--ys-bg-hover);
+  color: var(--ys-text-primary);
+}
+
+.ys-icon-btn:focus-visible {
+  outline: 2px solid var(--ys-border-focus);
+  outline-offset: 1px;
+}
+
+.ys-select,
+.ys-input {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--ys-radius-md);
+  border: 1px solid var(--ys-border-strong);
+  background: var(--ys-bg-elevated);
+  color: var(--ys-text-primary);
+  font-family: var(--ys-font-sans);
+  font-size: 13px;
+  line-height: 1.3;
+  box-sizing: border-box;
+  transition: border-color 0.14s ease;
+}
+
+.ys-select:focus,
+.ys-input:focus {
+  outline: none;
+  border-color: var(--ys-accent);
+}
+
+.ys-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: var(--ys-radius-pill);
+  background: var(--ys-bg-elevated);
+  border: 1px solid var(--ys-border);
+  color: var(--ys-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}
+
+.ys-badge-accent {
+  background: var(--ys-accent-soft);
+  border-color: rgba(239, 68, 68, 0.28);
+  color: var(--ys-accent);
+}
+
+.ys-badge-success {
+  background: var(--ys-success-soft);
+  border-color: rgba(34, 197, 94, 0.28);
+  color: var(--ys-success);
+}
+
+.ys-badge-info {
+  background: var(--ys-info-soft);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: var(--ys-info);
+}
+
+.ys-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reorderable & Collapsible Modular Section Card */
+.ys-section-card {
+  position: relative;
+  background: var(--ys-bg-surface);
+  border: 1px solid var(--ys-border);
+  border-radius: var(--ys-radius-lg);
+  overflow: hidden;
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease,
+    transform 0.16s ease;
+}
+
+.ys-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.ys-section-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--ys-text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.ys-section-body {
+  padding: 0 12px 12px;
+}
+
+.ys-section-card.is-collapsed .ys-section-body {
+  display: none;
+}
+
+.ys-section-chevron {
+  transition: transform 0.16s ease;
+}
+
+.ys-section-card.is-collapsed .ys-section-chevron {
+  transform: rotate(-90deg);
+}
+
+/* 2,000ms Press-and-Hold Progress Indicator & Dragging States */
+.ys-hold-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  width: 0%;
+  background: var(--ys-accent);
+  pointer-events: none;
+  opacity: 0;
+  z-index: 4;
+}
+
+.ys-section-card.ys-hold-arming .ys-hold-progress {
+  opacity: 1;
+  width: 100%;
+  transition: width 1820ms linear;
+}
+
+.ys-section-card.ys-section-dragging {
+  z-index: 50;
+  border-color: var(--ys-accent);
+  box-shadow: var(--ys-shadow-lg);
+  transform: scale(1.015);
+  cursor: grabbing;
+  touch-action: none;
+}
+
+.ys-section-placeholder {
+  border: 1.5px dashed var(--ys-accent);
+  border-radius: var(--ys-radius-lg);
+  background: var(--ys-accent-soft);
+  box-sizing: border-box;
+  transition: height 0.12s ease;
+}

@@ -20,23 +20,30 @@ import {
   TRANSLATION_STYLE_KEY,
   CUSTOM_PROMPT_KEY,
   CUSTOM_GLOSSARY_KEY,
+  SOURCE_ANCHOR_LOCK_KEY,
 } from '../shared/constants.js';
 import { computeStyleCacheVariant } from '../shared/video-context.js';
 import { recordCacheHitUsage, recordApiRunUsage } from '../shared/usage-stats.js';
+import { syncRemoteModelsCatalog } from '../shared/remote-models.js';
 
 async function loadTranslationContextOptions(request = {}) {
   let styleId = 'auto';
   let customPrompt = '';
   let glossary = {};
+  let sourceAnchorLock = true;
   try {
     const res = await browser.storage.local.get([
       TRANSLATION_STYLE_KEY,
       CUSTOM_PROMPT_KEY,
       CUSTOM_GLOSSARY_KEY,
+      SOURCE_ANCHOR_LOCK_KEY,
     ]);
     if (res?.[TRANSLATION_STYLE_KEY]) styleId = res[TRANSLATION_STYLE_KEY];
     if (res?.[CUSTOM_PROMPT_KEY]) customPrompt = res[CUSTOM_PROMPT_KEY];
     if (res?.[CUSTOM_GLOSSARY_KEY]) glossary = res[CUSTOM_GLOSSARY_KEY];
+    if (res && SOURCE_ANCHOR_LOCK_KEY in res) {
+      sourceAnchorLock = res[SOURCE_ANCHOR_LOCK_KEY] !== false;
+    }
   } catch {
     /* keep defaults */
   }
@@ -45,6 +52,7 @@ async function loadTranslationContextOptions(request = {}) {
     styleId,
     customPrompt,
     glossary,
+    sourceAnchorLock,
     variant,
     videoTitle: typeof request.videoTitle === 'string' ? request.videoTitle : '',
     channelName: typeof request.channelName === 'string' ? request.channelName : '',
@@ -65,6 +73,14 @@ function getGeminiWindowBounds(batchIndex, durationSec, windowSec = 240) {
 }
 
 Logger.info('ServiceWorker', 'Background Service Worker loaded.');
+
+browser.runtime?.onInstalled?.addListener?.(() => {
+  syncRemoteModelsCatalog().catch(() => {});
+});
+
+browser.runtime?.onStartup?.addListener?.(() => {
+  syncRemoteModelsCatalog().catch(() => {});
+});
 
 async function writeVideoStats(videoId, statsPayload) {
   if (!videoId) return;
@@ -251,6 +267,7 @@ browser.runtime.onConnect.addListener(function (port) {
               styleId: ctxOpts.styleId,
               customPrompt: ctxOpts.customPrompt,
               glossary: ctxOpts.glossary,
+              sourceAnchorLock: ctxOpts.sourceAnchorLock,
               videoTitle: ctxOpts.videoTitle,
               channelName: ctxOpts.channelName,
               onStatsUpdate: (liveStats) => {
@@ -614,6 +631,7 @@ async function handleRequest(request, sender) {
       styleId: ctxOpts.styleId,
       customPrompt: ctxOpts.customPrompt,
       glossary: ctxOpts.glossary,
+      sourceAnchorLock: ctxOpts.sourceAnchorLock,
       videoTitle: ctxOpts.videoTitle,
       channelName: ctxOpts.channelName,
     });
@@ -714,11 +732,11 @@ async function handleRequest(request, sender) {
     return { success: true, models: data.models || [] };
   }
 
-  // 10. YOUSUB_CHECK_GEMINI_AVAILABLE (Phase 78)
+  // 10. YOUSUB_CHECK_GEMINI_AVAILABLE (Phase 78 & 94)
   if (request.type === 'YOUSUB_CHECK_GEMINI_AVAILABLE') {
     const resSet = await browser.storage.local.get(['yousub_gemini_fallback_enabled']);
     const enabled = resSet.yousub_gemini_fallback_enabled !== false;
-    const hasKey = enabled ? await hasActiveGeminiKey() : false;
+    const hasKey = await hasActiveGeminiKey();
     return { available: enabled && hasKey, enabled, hasKey };
   }
 
@@ -740,6 +758,17 @@ async function handleRequest(request, sender) {
       Logger.appendExternalEntries(request.entries || []);
     }
     return { success: true };
+  }
+
+  // 14. YOUSUB_SYNC_REMOTE_MODELS (24h Cloudflare model catalog sync)
+  if (request.type === 'YOUSUB_SYNC_REMOTE_MODELS') {
+    const entry = await syncRemoteModelsCatalog({ force: Boolean(request.force) });
+    return {
+      success: Boolean(entry && entry.modelsByProvider),
+      updatedAt: entry?.updatedAt || '',
+      fetchedAt: entry?.fetchedAt || 0,
+      modelsByProvider: entry?.modelsByProvider || null,
+    };
   }
 
   return { success: false, failureReason: 'INVALID_REQUEST_TYPE' };

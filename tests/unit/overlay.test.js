@@ -278,6 +278,32 @@ describe('Overlay Module', () => {
       expect(msg.classList.contains('yousub-status-dismissible')).toBe(true);
       expect(msg.querySelector('.yousub-status-close')).not.toBeNull();
     });
+
+    test('renders rich status markup via safe DOM construction without touching innerHTML and strips unsafe tags', () => {
+      const innerHtmlSetter = jest.spyOn(Element.prototype, 'innerHTML', 'set');
+      try {
+        Overlay.showStatus(
+          {
+            wrapped:
+              '<strong>Failed:</strong> &lt;bad&gt; &amp; quota<br><small>groq/llama</small><script>alert(1)</script><img src=x onerror=alert(1)>',
+          },
+          'error',
+          5000
+        );
+        expect(innerHtmlSetter).not.toHaveBeenCalled();
+
+        const body = document.querySelector('#yousub-status-container .yousub-status-body');
+        expect(body).not.toBeNull();
+        expect(body.querySelector('strong').textContent).toBe('Failed:');
+        expect(body.querySelector('br')).not.toBeNull();
+        expect(body.querySelector('small').textContent).toBe('groq/llama');
+        expect(body.querySelector('script')).toBeNull();
+        expect(body.querySelector('img')).toBeNull();
+        expect(body.textContent).toContain('<bad> & quota');
+      } finally {
+        innerHtmlSetter.mockRestore();
+      }
+    });
   });
 
   describe('applyStyles', () => {
@@ -298,7 +324,7 @@ describe('Overlay Module', () => {
       expect(translated.style.fontSize).toBe('2em');
       // original is scaled to 0.7x.
       expect(original.style.fontSize).toBe('1.4em');
-      expect(translated.style.color).toBe('rgb(255, 0, 0)');
+      expect(container.style.getPropertyValue('--yousub-font-color')).toBe('rgb(255, 0, 0)');
       expect(container.style.backgroundColor).toBe('rgba(0, 0, 0, 0.5)');
       expect(container.style.getPropertyValue('--yousub-pos-bottom')).toBe('30px');
     });
@@ -585,8 +611,19 @@ describe('Overlay Module', () => {
         { yousub_appearance: { newValue: { fontColor: 'green', posBottom: 45 } } },
         'local'
       );
-      expect(document.getElementById('yousub-text-translated').style.color).toBe('green');
+      expect(container.style.getPropertyValue('--yousub-font-color')).toBe('green');
       expect(container.style.getPropertyValue('--yousub-pos-bottom')).toBe('45px');
+    });
+
+    test('attaches DarkReaderShield to #yousub-overlay under Filter mode and detaches on destroy (Phase 97)', () => {
+      document.documentElement.setAttribute('data-darkreader-mode', 'filter');
+      Overlay.show();
+      const container = document.getElementById('yousub-overlay');
+      expect(container.classList.contains('yousub-dr-counter-invert')).toBe(true);
+
+      Overlay.destroy();
+      expect(container.classList.contains('yousub-dr-counter-invert')).toBe(false);
+      document.documentElement.removeAttribute('data-darkreader-mode');
     });
 
     test('status auto-remove timer removes status message and stale player destroys overlay', () => {

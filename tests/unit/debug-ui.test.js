@@ -126,8 +126,11 @@ describe('debug.js UI (T10)', () => {
     await flushAsync();
     expect(document.querySelectorAll('.batch-card')).toHaveLength(1);
 
-    // Clear Logs
+    // Clear Logs via accessible confirm modal (zero window.confirm)
     document.getElementById('clear-debug-btn').click();
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(document.getElementById('confirm-modal').classList.contains('hidden')).toBe(false);
+    document.getElementById('modal-confirm-btn').click();
     await flushAsync();
     expect(chrome.storage.local.store.yousub_debug_history).toBeUndefined();
     expect(document.getElementById('debug-list').textContent).toContain('No batches recorded yet');
@@ -146,6 +149,7 @@ describe('debug.js UI (T10)', () => {
           input: 'w0',
           output: 'out0',
           systemPrompt: 'sys',
+          verification: { anchorRealignments: 2, cascadeShifts: 1, retranslatedLines: 3 },
         },
         {
           timestamp: 1700000005000,
@@ -188,13 +192,24 @@ describe('debug.js UI (T10)', () => {
           },
         ],
         sink: { syncedCues: 12, totalCues: 24 },
+        verification: { anchorRealignments: 4, cascadeShifts: 1, retranslatedLines: 2 },
       }
     );
 
     const inspector = document.getElementById('pipeline-inspector');
     expect(inspector.querySelector('.sparrow-flow-svg')).not.toBeNull();
     expect(inspector.textContent).toContain('HTTP 429');
+    expect(inspector.textContent).toContain('Anchor Realigned: 4');
     expect(document.querySelectorAll('.batch-card')).toHaveLength(2);
+    expect(document.querySelector('.batch-card').textContent).toContain('Anchor Realigned: 2');
+    expect(document.querySelector('.batch-card').textContent).toContain('Cascade Shifts: 1');
+    expect(document.querySelector('.batch-card').textContent).toContain('Retranslated: 3');
+
+    // Live theme sync via storage.onChanged
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn({ yousub_appearance: { newValue: { uiTheme: 'light' } } }, 'local')
+    );
+    expect(document.documentElement.getAttribute('data-ys-theme')).toBe('light');
 
     // Click batch 1 pill -> filters to matching batch card
     const pill1 = inspector.querySelector('[data-batch-index="1"]');

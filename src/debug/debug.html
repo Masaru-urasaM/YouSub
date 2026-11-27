@@ -1,8 +1,10 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-ys-theme="dark">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>YouSub - Batch Debugger</title>
+    <link rel="stylesheet" href="../shared/ui-tokens.css" />
     <link rel="stylesheet" href="debug.css" />
   </head>
   <body>
@@ -10,9 +12,17 @@
       <header>
         <h1>YouSub Pipeline &amp; Batch Inspector</h1>
         <div class="header-actions">
-          <button id="copy-all-btn" class="copy-all-btn">Copy All</button>
-          <button id="clear-debug-btn" class="danger-btn">Clear Logs</button>
-          <button id="refresh-debug-btn">Refresh</button>
+          <button type="button" id="copy-all-btn" class="ys-btn ys-btn-sm copy-all-btn">
+            Copy All
+          </button>
+          <button
+            type="button"
+            id="clear-debug-btn"
+            class="ys-btn ys-btn-sm ys-btn-danger danger-btn"
+          >
+            Clear Logs
+          </button>
+          <button type="button" id="refresh-debug-btn" class="ys-btn ys-btn-sm">Refresh</button>
         </div>
       </header>
 
@@ -21,6 +31,27 @@
       <div id="debug-list" class="debug-list">
         <div class="empty-state">
           No batches recorded yet. Start a translation to see data here.
+        </div>
+      </div>
+    </div>
+
+    <!-- Confirmation Modal -->
+    <div
+      id="confirm-modal"
+      class="modal-overlay hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="modal-title"
+      aria-describedby="modal-message"
+    >
+      <div class="modal-content">
+        <h3 id="modal-title">Clear Debug Logs</h3>
+        <p id="modal-message">Are you sure you want to clear all debug logs?</p>
+        <div class="modal-footer">
+          <button type="button" id="modal-cancel-btn" class="ys-btn ys-btn-sm">Cancel</button>
+          <button type="button" id="modal-confirm-btn" class="ys-btn ys-btn-sm ys-btn-danger">
+            Clear Logs
+          </button>
         </div>
       </div>
     </div>

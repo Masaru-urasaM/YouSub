@@ -7,11 +7,13 @@ import { FEATURE_TOGGLES_KEY } from './constants.js';
  * toggled individually inside Options -> Features.
  */
 export const DEFAULT_FEATURE_TOGGLES = Object.freeze({
+  popupSourceSelector: true,
   popupStyleSelector: true,
   popupClearCacheBtn: true,
   popupDebugBtn: true,
   popupPipelineVisualizer: true,
   popupExecutionStats: true,
+  shortsControls: true,
   resumeQuickJumps: true,
   resumeBookmarks: true,
   resumeCheckpoints: true,
@@ -21,11 +23,13 @@ export const DEFAULT_FEATURE_TOGGLES = Object.freeze({
 });
 
 export const ESSENTIAL_FEATURE_PRESET = Object.freeze({
+  popupSourceSelector: true,
   popupStyleSelector: false,
   popupClearCacheBtn: true,
   popupDebugBtn: false,
   popupPipelineVisualizer: false,
   popupExecutionStats: false,
+  shortsControls: true,
   resumeQuickJumps: true,
   resumeBookmarks: true,
   resumeCheckpoints: false,

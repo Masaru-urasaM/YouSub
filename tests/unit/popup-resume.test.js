@@ -23,7 +23,7 @@ jest.unstable_mockModule('../../src/shared/logger.js', () => ({
   Logger: mockLogger,
 }));
 
-const { RESUME_STORAGE_KEY, RESUME_SYNC_KEY, RESUME_SETTINGS_KEY } =
+const { RESUME_INDEX_KEY, RESUME_SYNC_KEY, RESUME_SETTINGS_KEY } =
   await import('../../src/shared/constants.js');
 const { PlaybackResumeStore } = await import('../../src/shared/playback-resume-store.js');
 const { PopupResumeView, parseWatchUrl, buildQuickJumpPills } =
@@ -68,6 +68,16 @@ describe('PopupResumeView (Phase 85)', () => {
     });
     expect(parseWatchUrl('https://m.youtube.com/watch?v=mob456')).toEqual({
       videoId: 'mob456',
+      isWatch: true,
+      isShorts: false,
+    });
+    expect(parseWatchUrl('https://m.youtube.com/watch/?v=slash456')).toEqual({
+      videoId: 'slash456',
+      isWatch: true,
+      isShorts: false,
+    });
+    expect(parseWatchUrl('https://m.youtube.com/live/liveVod789?si=1')).toEqual({
+      videoId: 'liveVod789',
       isWatch: true,
       isShorts: false,
     });
@@ -314,7 +324,7 @@ describe('PopupResumeView (Phase 85)', () => {
       listener(
         {
           [RESUME_SETTINGS_KEY]: { newValue: { enabled: false } },
-          [RESUME_STORAGE_KEY]: { newValue: {} },
+          [RESUME_INDEX_KEY]: { newValue: { v: 2, entries: {} } },
           [RESUME_SYNC_KEY]: { newValue: {} },
         },
         'local'

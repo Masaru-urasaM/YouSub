@@ -61,6 +61,20 @@ describe('PageDetector', () => {
       expect(onEnter).not.toHaveBeenCalled();
       expect(PageDetector.getCurrentVideoId()).toBeNull();
     });
+
+    test('supports /watch/ trailing slash and /live/<videoId> archived stream URLs', () => {
+      setUrl('/watch/?v=slash123');
+      const onEnter = jest.fn();
+      const onLeave = jest.fn();
+      PageDetector.init(onEnter, onLeave);
+      expect(onEnter).toHaveBeenCalledWith('slash123');
+
+      setUrl('/live/vodStream456?si=abc');
+      document.dispatchEvent(new Event('yt-navigate-finish'));
+      expect(onLeave).toHaveBeenCalledTimes(1);
+      expect(onEnter).toHaveBeenLastCalledWith('vodStream456');
+      expect(PageDetector.getCurrentVideoId()).toBe('vodStream456');
+    });
   });
 
   describe('Shorts page detection', () => {

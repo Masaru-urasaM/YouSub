@@ -110,7 +110,9 @@ describe('translator.js advanced & streaming paths (T8)', () => {
         if (batchCall === 1) {
           return {
             success: true,
-            text: JSON.stringify({ lines: lines.map((l) => ({ n: l.n, t: 'Dich ' + l.t })) }),
+            text: JSON.stringify({
+              lines: lines.map((l) => ({ n: l.n, t: 'Dich ' + (l.s ?? l.t) })),
+            }),
           };
         }
         return {
@@ -210,6 +212,55 @@ describe('translator.js advanced & streaming paths (T8)', () => {
     expect(result.translated).toEqual([srcLine0, 'Mot cau tieng Anh khac da dich']);
   });
 
+  test('Phase 93: anchor realignment fixes domino shift with zero extra calls and missingIndices retranslates dropped short/CJK slot', async () => {
+    seedKeys([{ provider: 'openai', apiKey: 'anc-1', model: 'gpt-4o-mini' }]);
+
+    let batchCalls = 0;
+    chat.mockImplementation(async (_p, _m, _k, userPrompt) => {
+      if (isJsonBatchPrompt(userPrompt)) {
+        batchCalls++;
+        const parsed = JSON.parse(userPrompt);
+        if (batchCalls === 1) {
+          // Return shifted JSON where slot 1 ("OK") was omitted and slot 2 shifted into n:1!
+          return {
+            success: true,
+            text: JSON.stringify({
+              lines: [
+                { n: 0, a: 'Hello world today', t: 'Xin chao the gioi hom nay' },
+                { n: 1, a: 'Goodbye my friend', t: 'Tam biet ban cua toi' },
+              ],
+            }),
+            usage: { totalTokens: 40, promptTokens: 20, completionTokens: 20 },
+          };
+        }
+        // Targeted retranslation of ONLY the 1 missing short cue (index 1: "OK")
+        expect(parsed.lines).toHaveLength(1);
+        expect(parsed.lines[0].s).toBe('OK');
+        return {
+          success: true,
+          text: JSON.stringify({
+            lines: [{ n: 0, a: 'OK', t: 'Duoc roi' }],
+          }),
+          usage: { totalTokens: 10, promptTokens: 5, completionTokens: 5 },
+        };
+      }
+      return { success: true, text: 'Summary' };
+    });
+
+    const segments = [seg('Hello world today', 0), seg('OK', 1000), seg('Goodbye my friend', 2000)];
+    const result = await translate(segments, 'en', 'vi');
+
+    expect(result.success).toBe(true);
+    expect(batchCalls).toBe(2); // 1 initial + 1 targeted single-line retranslation
+    expect(result.translated).toEqual([
+      'Xin chao the gioi hom nay',
+      'Duoc roi',
+      'Tam biet ban cua toi',
+    ]);
+    expect(result.stats.verification.anchorRealignments).toBe(1);
+    expect(result.stats.verification.retranslatedLines).toBeGreaterThanOrEqual(1);
+  });
+
   test('completeness sweep retries missed batch and recovers after transient failure', async () => {
     seedKeys([
       { provider: 'openai', apiKey: 'sw-1', model: 'gpt-4o-mini' },
@@ -228,7 +279,7 @@ describe('translator.js advanced & streaming paths (T8)', () => {
       const { lines } = JSON.parse(userPrompt);
       return {
         success: true,
-        text: JSON.stringify({ lines: lines.map((l) => ({ n: l.n, t: 'JA:' + l.t })) }),
+        text: JSON.stringify({ lines: lines.map((l) => ({ n: l.n, t: 'JA:' + (l.s ?? l.t) })) }),
       };
     });
 
@@ -268,7 +319,7 @@ describe('translator.js advanced & streaming paths (T8)', () => {
       }
       return {
         success: true,
-        text: JSON.stringify({ lines: lines.map((l) => ({ n: l.n, t: 'JA:' + l.t })) }),
+        text: JSON.stringify({ lines: lines.map((l) => ({ n: l.n, t: 'JA:' + (l.s ?? l.t) })) }),
       };
     });
 
@@ -381,7 +432,7 @@ describe('translator.js advanced & streaming paths (T8)', () => {
       return {
         success: true,
         text: JSON.stringify({
-          lines: parsed.lines.map((l) => ({ n: l.n, t: `VI:${l.t}` })),
+          lines: parsed.lines.map((l) => ({ n: l.n, t: `VI:${l.s ?? l.t}` })),
         }),
       };
     });
@@ -414,7 +465,9 @@ describe('translator.js advanced & streaming paths (T8)', () => {
         if (batchCall === 1) {
           return {
             success: true,
-            text: JSON.stringify({ lines: lines.map((l) => ({ n: l.n, t: 'Dich ' + l.t })) }),
+            text: JSON.stringify({
+              lines: lines.map((l) => ({ n: l.n, t: 'Dich ' + (l.s ?? l.t) })),
+            }),
           };
         }
         return {
@@ -441,7 +494,9 @@ describe('translator.js advanced & streaming paths (T8)', () => {
         const { lines } = JSON.parse(userPrompt);
         return {
           success: true,
-          text: JSON.stringify({ lines: lines.map((l) => ({ n: l.n, t: 'VI:' + l.t })) }),
+          text: JSON.stringify({
+            lines: lines.map((l) => ({ n: l.n, t: 'VI:' + (l.s ?? l.t) })),
+          }),
         };
       }
       return { success: true, text: 'Summary' };
@@ -458,6 +513,6 @@ describe('translator.js advanced & streaming paths (T8)', () => {
     expect(sawJsonPrompt).toBe(true);
     expect(r1.translated).toEqual(['VI:First video']);
     expect(r2.translated).toEqual(['VI:Second video']);
-    expect(fixFn.mock.calls[0][5]).toEqual({ isIndexedJson: true });
+    expect(fixFn.mock.calls[0][5]).toEqual(expect.objectContaining({ isIndexedJson: true }));
   });
 });

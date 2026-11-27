@@ -179,10 +179,12 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
     getApiKeys,
     getCustomModels,
     getHiddenModels,
+    getRemoteModels,
     isRotationEnabled,
     getRotationStateMap,
     noKeysAlert,
     showModal,
+    notifyStatus,
     debouncedSave,
     rerenderKeys,
     i18n,
@@ -195,7 +197,10 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
   const disableBtn = clone.querySelector('.toggle-disable-row-btn');
   const resetBtn = clone.querySelector('.reset-row-btn');
   const providerSelect = clone.querySelector('.provider-select');
+  const modelCombobox = clone.querySelector('.model-combobox');
   const modelInput = clone.querySelector('.model-select');
+  const modelDropdownBtn = clone.querySelector('.model-dropdown-btn');
+  const modelDropdownMenu = clone.querySelector('.model-dropdown-menu');
   const activeModelBox = clone.querySelector('.active-model-box');
   const deleteCustomBtn = clone.querySelector('.delete-custom-model-btn');
   const apiKeyInput = clone.querySelector('.api-key-input');
@@ -264,7 +269,10 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
             refreshed[MODEL_ROTATION_STATE_KEY] || {}
           );
         } else {
-          alert('This key is already completely clean. No stats to reset.');
+          const msg = 'This key is already completely clean. No stats to reset.';
+          statusText.className = 'status-text';
+          statusText.textContent = msg;
+          if (typeof notifyStatus === 'function') notifyStatus(msg);
         }
       });
   });
@@ -297,54 +305,234 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
   });
   providerSelect.value = keyData.provider || 'auto';
 
-  const datalistId = `model-list-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const datalist = document.createElement('datalist');
-  datalist.id = datalistId;
-  modelInput.setAttribute('list', datalistId);
-  modelInput.parentNode.appendChild(datalist);
+  let availableOptions = [];
+  let filteredOptions = [];
+  let highlightedIdx = -1;
+  let filterByTypedQuery = false;
 
-  const populateModels = () => {
-    const provId = providerSelect.value;
-    datalist.innerHTML = `<option value="auto">Auto-Select Best Model</option>`;
-    if (provId && provId !== 'auto') {
-      const models = YOUSUB_PROVIDERS.getModelsForProvider(provId);
-      const hidden = getHiddenModels()[provId] || [];
+  const resolveDropdownProvider = () => {
+    const rawProv = providerSelect.value || 'auto';
+    if (rawProv !== 'auto') return rawProv;
+    const clean = sanitizeKey(keyData.apiKey);
+    if (clean) {
+      const detected = YOUSUB_PROVIDERS.detectProviderFromKey(clean);
+      if (detected) return detected;
+    }
+    return 'auto';
+  };
 
-      if (provId === 'ollama') {
-        const ollamaModels = keyData.ollamaModels || [];
-        if (ollamaModels.length > 0) {
-          ollamaModels.forEach((m) => {
-            const opt = document.createElement('option');
-            opt.value = m.name;
-            opt.textContent = `${m.name} (Local)`;
-            datalist.appendChild(opt);
-          });
-          return;
-        }
-      }
+  const buildModelOptionsList = () => {
+    const effectiveProv = resolveDropdownProvider();
+    const remoteMap = typeof getRemoteModels === 'function' ? getRemoteModels() : null;
+    const customMap = typeof getCustomModels === 'function' ? getCustomModels() : {};
+    const hiddenMap = typeof getHiddenModels === 'function' ? getHiddenModels() : {};
+    const items = [{ id: 'auto', label: 'Auto-Select Best Model', providerId: '' }];
+    const seen = new Set(['auto']);
 
-      models.forEach((m) => {
-        if (!hidden.includes(m.id)) {
-          const opt = document.createElement('option');
-          opt.value = m.id;
-          opt.textContent = m.name;
-          datalist.appendChild(opt);
-        }
-      });
-
-      const customForProv = getCustomModels()[provId];
-      if (customForProv) {
-        customForProv.forEach((cm) => {
-          if (!hidden.includes(cm)) {
-            const opt = document.createElement('option');
-            opt.value = cm;
-            opt.textContent = `${cm} (Custom)`;
-            datalist.appendChild(opt);
+    if (effectiveProv === 'ollama') {
+      const hidden = hiddenMap.ollama || [];
+      const ollamaModels = keyData.ollamaModels || [];
+      if (ollamaModels.length > 0) {
+        ollamaModels.forEach((m) => {
+          if (m?.name && !hidden.includes(m.name) && !seen.has(m.name)) {
+            seen.add(m.name);
+            items.push({ id: m.name, label: 'Local', providerId: 'ollama' });
+          }
+        });
+      } else {
+        YOUSUB_PROVIDERS.getCatalogModelsForProvider('ollama', remoteMap).forEach((m) => {
+          if (!hidden.includes(m.id) && !seen.has(m.id)) {
+            seen.add(m.id);
+            items.push({ id: m.id, label: m.name !== m.id ? m.name : 'Local', providerId: '' });
           }
         });
       }
+      (customMap.ollama || []).forEach((cm) => {
+        if (cm && !hidden.includes(cm) && !seen.has(cm)) {
+          seen.add(cm);
+          items.push({ id: cm, label: 'Custom', providerId: 'ollama' });
+        }
+      });
+      return items;
+    }
+
+    if (effectiveProv !== 'auto') {
+      const provObj = YOUSUB_PROVIDERS.getProvider(effectiveProv);
+      const defaultId = provObj?.defaultModel || '';
+      const hidden = hiddenMap[effectiveProv] || [];
+      const catalog = YOUSUB_PROVIDERS.getCatalogModelsForProvider(effectiveProv, remoteMap);
+
+      catalog.forEach((m) => {
+        if (!hidden.includes(m.id) && !seen.has(m.id)) {
+          seen.add(m.id);
+          let label = m.name && m.name !== m.id ? m.name : '';
+          if (m.id === defaultId) {
+            label = label ? `${label} · Default` : 'Default';
+          }
+          items.push({ id: m.id, label, providerId: effectiveProv });
+        }
+      });
+
+      (customMap[effectiveProv] || []).forEach((cm) => {
+        if (cm && !hidden.includes(cm) && !seen.has(cm)) {
+          seen.add(cm);
+          items.push({ id: cm, label: 'Custom', providerId: effectiveProv });
+        }
+      });
+      return items;
+    }
+
+    // When Provider is still "-- Auto-Detect --" without a key, surface top models across providers
+    YOUSUB_PROVIDERS.providers.forEach((p) => {
+      if (p.id === 'ollama') return;
+      const hidden = hiddenMap[p.id] || [];
+      const topModels = YOUSUB_PROVIDERS.getCatalogModelsForProvider(p.id, remoteMap).slice(0, 6);
+      topModels.forEach((m) => {
+        const compositeKey = `${p.id}:${m.id}`;
+        if (!hidden.includes(m.id) && !seen.has(compositeKey)) {
+          seen.add(compositeKey);
+          items.push({ id: m.id, label: p.name, providerId: p.id });
+        }
+      });
+    });
+
+    return items;
+  };
+
+  const renderDropdownMenu = () => {
+    if (!modelDropdownMenu) return;
+    modelDropdownMenu.replaceChildren();
+
+    const rawVal = (modelInput.value || '').trim();
+    const query = filterByTypedQuery && rawVal && rawVal !== 'auto' ? rawVal.toLowerCase() : '';
+
+    filteredOptions = query
+      ? availableOptions.filter(
+          (opt) =>
+            opt.id.toLowerCase().includes(query) ||
+            (opt.label && opt.label.toLowerCase().includes(query))
+        )
+      : [...availableOptions];
+
+    if (
+      rawVal &&
+      rawVal !== 'auto' &&
+      !filteredOptions.some((opt) => opt.id.toLowerCase() === rawVal.toLowerCase())
+    ) {
+      filteredOptions.unshift({
+        id: rawVal,
+        label: 'Use custom model ID',
+        providerId: '',
+        isCustomTyped: true,
+      });
+    }
+
+    if (filteredOptions.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'model-dropdown-empty';
+      emptyEl.textContent = 'No matching models — press Enter to use custom ID';
+      modelDropdownMenu.appendChild(emptyEl);
+      highlightedIdx = -1;
+      return;
+    }
+
+    if (highlightedIdx < 0 || highlightedIdx >= filteredOptions.length) {
+      const currentIdx = filteredOptions.findIndex((o) => o.id === (modelInput.value || 'auto'));
+      highlightedIdx = currentIdx >= 0 ? currentIdx : 0;
+    }
+
+    filteredOptions.forEach((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'model-dropdown-item';
+      btn.setAttribute('role', 'option');
+      const isSelected = opt.id === (modelInput.value || 'auto');
+      btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      if (isSelected) btn.classList.add('is-selected');
+      if (idx === highlightedIdx) btn.classList.add('is-highlighted');
+
+      const idSpan = document.createElement('span');
+      idSpan.className = 'model-dropdown-id';
+      idSpan.textContent = opt.id;
+      btn.appendChild(idSpan);
+
+      if (opt.label) {
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'model-dropdown-label';
+        labelSpan.textContent = opt.label;
+        btn.appendChild(labelSpan);
+      }
+
+      btn.addEventListener('mousedown', (e) => {
+        // Prevent input blur before selection commits
+        e.preventDefault();
+      });
+      btn.addEventListener('click', () => {
+        selectDropdownOption(opt);
+      });
+
+      modelDropdownMenu.appendChild(btn);
+    });
+  };
+
+  const isDropdownOpen = () =>
+    Boolean(modelDropdownMenu && !modelDropdownMenu.classList.contains('hidden'));
+
+  const openDropdown = ({ filterMode = false } = {}) => {
+    if (!modelDropdownMenu) return;
+    filterByTypedQuery = filterMode;
+    availableOptions = buildModelOptionsList();
+    if (!filterMode) {
+      highlightedIdx = -1;
+    }
+    renderDropdownMenu();
+    modelDropdownMenu.classList.remove('hidden');
+    if (modelDropdownBtn) modelDropdownBtn.setAttribute('aria-expanded', 'true');
+    const selectedEl =
+      modelDropdownMenu.querySelector('.model-dropdown-item.is-highlighted') ||
+      modelDropdownMenu.querySelector('.model-dropdown-item.is-selected');
+    if (selectedEl && typeof selectedEl.scrollIntoView === 'function') {
+      selectedEl.scrollIntoView({ block: 'nearest' });
     }
   };
+
+  const closeDropdown = () => {
+    if (!modelDropdownMenu) return;
+    modelDropdownMenu.classList.add('hidden');
+    if (modelDropdownBtn) modelDropdownBtn.setAttribute('aria-expanded', 'false');
+    filterByTypedQuery = false;
+  };
+
+  const selectDropdownOption = (opt) => {
+    if (!opt) return;
+    const prevProvider = keyData.provider;
+    if (providerSelect.value === 'auto' && opt.providerId && opt.providerId !== 'auto') {
+      providerSelect.value = opt.providerId;
+      keyData.provider = opt.providerId;
+      updateOllamaUI();
+    }
+    keyData.model = opt.id;
+    keyData._dirtyInput = true;
+    modelInput.value = opt.id;
+    populateModels();
+    checkCustomModelStatus();
+    if (prevProvider && prevProvider !== keyData.provider) {
+      clearKeyRotationState(prevProvider, keyData.apiKey).catch(() => {});
+    }
+    clearKeyRotationState(keyData.provider, keyData.apiKey).catch(() => {});
+    refreshActiveModel();
+    closeDropdown();
+    debouncedSave();
+  };
+
+  const populateModels = () => {
+    availableOptions = buildModelOptionsList();
+    if (isDropdownOpen()) {
+      renderDropdownMenu();
+    }
+  };
+
+  rowDev._refreshModelsCatalog = populateModels;
 
   const checkCustomModelStatus = () => {
     const val = modelInput.value;
@@ -395,20 +583,103 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
   refreshActiveModel();
 
   providerSelect.addEventListener('change', (e) => {
+    const prevProvider = keyData.provider;
     keyData.provider = e.target.value;
+    keyData._dirtyInput = true;
     updateOllamaUI();
-    populateModels();
     keyData.model = 'auto';
     modelInput.value = 'auto';
+    populateModels();
+    closeDropdown();
     checkCustomModelStatus();
+    if (prevProvider && prevProvider !== keyData.provider) {
+      clearKeyRotationState(prevProvider, keyData.apiKey).catch(() => {});
+    }
     clearKeyRotationState(keyData.provider, keyData.apiKey).catch(() => {});
     refreshActiveModel();
     debouncedSave();
   });
 
+  if (modelDropdownBtn) {
+    modelDropdownBtn.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+    });
+    modelDropdownBtn.addEventListener('click', () => {
+      if (isDropdownOpen()) {
+        closeDropdown();
+      } else {
+        modelInput.focus();
+        openDropdown({ filterMode: false });
+      }
+    });
+  }
+
+  modelInput.addEventListener('focus', () => {
+    openDropdown({ filterMode: false });
+  });
+
+  modelInput.addEventListener('click', () => {
+    if (!isDropdownOpen()) {
+      openDropdown({ filterMode: false });
+    }
+  });
+
+  modelInput.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!isDropdownOpen()) {
+        openDropdown({ filterMode: false });
+        return;
+      }
+      if (filteredOptions.length > 0) {
+        highlightedIdx = (highlightedIdx + 1) % filteredOptions.length;
+        renderDropdownMenu();
+        const hi = modelDropdownMenu?.querySelector('.model-dropdown-item.is-highlighted');
+        hi?.scrollIntoView?.({ block: 'nearest' });
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!isDropdownOpen()) {
+        openDropdown({ filterMode: false });
+        return;
+      }
+      if (filteredOptions.length > 0) {
+        highlightedIdx = (highlightedIdx - 1 + filteredOptions.length) % filteredOptions.length;
+        renderDropdownMenu();
+        const hi = modelDropdownMenu?.querySelector('.model-dropdown-item.is-highlighted');
+        hi?.scrollIntoView?.({ block: 'nearest' });
+      }
+    } else if (e.key === 'Enter' && isDropdownOpen()) {
+      if (highlightedIdx >= 0 && highlightedIdx < filteredOptions.length) {
+        e.preventDefault();
+        selectDropdownOption(filteredOptions[highlightedIdx]);
+      } else {
+        closeDropdown();
+      }
+    } else if (e.key === 'Escape') {
+      if (isDropdownOpen()) {
+        e.preventDefault();
+        closeDropdown();
+      }
+    }
+  });
+
+  if (modelCombobox) {
+    modelCombobox.addEventListener('focusout', (e) => {
+      if (!modelCombobox.contains(e.relatedTarget)) {
+        closeDropdown();
+      }
+    });
+  }
+
   modelInput.addEventListener('input', (e) => {
     keyData.model = e.target.value;
+    keyData._dirtyInput = true;
     checkCustomModelStatus();
+    if (document.activeElement === modelInput) {
+      highlightedIdx = 0;
+      openDropdown({ filterMode: true });
+    }
     clearKeyRotationState(keyData.provider, keyData.apiKey).catch(() => {});
     refreshActiveModel();
     debouncedSave();
@@ -419,7 +690,10 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
       .then((granted) => {
         if (granted) {
           updateOllamaUI();
-          alert('Permission granted! YouSub can now connect to your local Ollama instance.');
+          const msg = 'Permission granted! YouSub can now connect to your local Ollama instance.';
+          statusText.className = 'status-text ok';
+          statusText.textContent = msg;
+          if (typeof notifyStatus === 'function') notifyStatus(msg);
         }
       })
       .catch(() => {});
@@ -438,14 +712,24 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
           keyData.ollamaModels = res.models;
           populateModels();
           debouncedSave();
-          alert(`Successfully found ${res.models.length} local models!`);
+          const msg = `Successfully found ${res.models.length} local models!`;
+          statusText.className = 'status-text ok';
+          statusText.textContent = msg;
+          if (typeof notifyStatus === 'function') notifyStatus(msg);
         } else {
-          alert('Failed to reach Ollama. Make sure Ollama is running at http://localhost:11434');
+          const msg =
+            'Failed to reach Ollama. Make sure Ollama is running at http://localhost:11434';
+          statusText.className = 'status-text failed';
+          statusText.textContent = msg;
+          if (typeof notifyStatus === 'function') notifyStatus(msg);
         }
       })
       .catch((err) => {
         fetchOllamaBtn.textContent = 'Refresh Models';
-        alert('Error: ' + err.message);
+        const msg = 'Error: ' + err.message;
+        statusText.className = 'status-text failed';
+        statusText.textContent = msg;
+        if (typeof notifyStatus === 'function') notifyStatus(msg);
       });
   });
 
@@ -462,7 +746,8 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
         customModelsRegistry[provId] = customModelsRegistry[provId].filter((m) => m !== val);
       }
 
-      const models = YOUSUB_PROVIDERS.getModelsForProvider(provId);
+      const remoteMap = typeof getRemoteModels === 'function' ? getRemoteModels() : null;
+      const models = YOUSUB_PROVIDERS.getCatalogModelsForProvider(provId, remoteMap);
       const isBuiltin = models.some((m) => m.id === val);
       if (isBuiltin) {
         if (!hiddenModelsRegistry[provId]) hiddenModelsRegistry[provId] = [];
@@ -482,6 +767,7 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
   apiKeyInput.value = keyData.apiKey || '';
   apiKeyInput.addEventListener('input', (e) => {
     keyData.apiKey = e.target.value.trim();
+    keyData._dirtyInput = true;
     if (providerSelect.value === 'auto' && keyData.apiKey.length > 3) {
       const detected = YOUSUB_PROVIDERS.detectProviderFromKey(keyData.apiKey);
       if (detected) {
@@ -549,12 +835,19 @@ export function renderSingleRow(keyData, index, healthStats = {}, ctx) {
                 : keyData.provider;
             existingQuota.innerHTML = buildQuotaDisplay(response, resolvedProvider);
 
-            const provId = keyData.provider;
+            const provId = keyData.provider === 'auto' ? resolvedProvider : keyData.provider;
             const currentModel = keyData.model;
-            if (provId && provId !== 'auto' && currentModel && currentModel !== 'auto') {
-              const builtinModels = YOUSUB_PROVIDERS.getModelsForProvider(provId);
-              const isBuiltin = builtinModels.some((m) => m.id === currentModel);
-              if (!isBuiltin) {
+            if (
+              provId &&
+              provId !== 'auto' &&
+              provId !== 'unknown' &&
+              currentModel &&
+              currentModel !== 'auto'
+            ) {
+              const remoteMap = typeof getRemoteModels === 'function' ? getRemoteModels() : null;
+              const catalogModels = YOUSUB_PROVIDERS.getCatalogModelsForProvider(provId, remoteMap);
+              const isKnown = catalogModels.some((m) => m.id === currentModel);
+              if (!isKnown) {
                 const customModelsRegistry = getCustomModels();
                 if (!customModelsRegistry[provId]) customModelsRegistry[provId] = [];
                 if (!customModelsRegistry[provId].includes(currentModel)) {

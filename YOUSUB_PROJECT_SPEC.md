@@ -2,9 +2,9 @@
 
 > **Document purpose**: This is the single source of truth for the YouSub project. It is written as an AI-readable prompt/specification so that any AI coding assistant (Gemini, Claude, etc.) can read this document and understand the full scope, architecture, decisions, and constraints of the project. It is also readable by human developers.
 >
-> **Document version**: 2.11
-> **Last updated**: 2026-11-19
-> **Status**: **All Milestones & Post-M9 Polishing COMPLETE (`v0.2.7`)** — [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android) & [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **802/802 tests**, 54 suites)
+> **Document version**: 2.13
+> **Last updated**: 2026-11-27
+> **Status**: **Milestone 10 + `v0.3.0` COMPLETE (`v0.3.0`)** — [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android) & [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **860/860 tests**, 60 suites)
 >
 > **Structure**: This file is the navigation hub and architecture reference. For active/pending development phases, see [ROADMAP.md](ROADMAP.md). For completed phases, see [ROADMAP_DONE.md](ROADMAP_DONE.md).
 
@@ -99,8 +99,8 @@ Step 7:  Isolated content script coalesces ASR fragments into semantic cues (`Su
 Step 8:  Opens `yousub-stream` port (`playheadMs` + live `SEEK_PRIORITY`) and checks versioned cache (`CACHE_SCHEMA_VERSION = 2`)
 Step 9:  `translator.js` partitions into batches and prioritizes `[playheadBatch, lookahead, forward, backfill]` across key/model failover groups
 Step 10: Prompting & parsing:
-     - **JSON Structured Output**: Each batch encodes `{"lines": [{"n": 0, "t": "..."}]}` with JSON schema/object enforcement (`supportsJsonMode`) + `[HH:MM:SS]` fallback for non-JSON providers.
-     - **JSON-Isolated Quality Repair**: `MergeFixer` validates misplaced tokens/untranslated lines without shifting JSON-indexed arrays.
+     - **JSON Source-Anchor Lock**: Each batch encodes `{"lines": [{"n": 0, "a": "<anchor>", "s": "..."}]}` (when `yousub_source_anchor_lock` is enabled) and parses `{"n", "a", "t"}` with deterministic `realignBySourceAnchors` (`delta ∈ [-3..+3]`, zero extra API calls) + `[HH:MM:SS]` fallback for non-JSON providers.
+     - **Zero-Token Heuristic Fallback & Recovery**: `MergeFixer` validates misplaced CJK/Latin tokens, sliding-window length correlation, full-span `[k..convergence]` cascade shifts (`<= 12` lines), and partial JSON `missingIndices` targeted retranslation.
 Step 11: Cache clean translated results in `chrome.storage.local` keyed by `(videoId, sourceLang, targetLang)` with `version: CACHE_SCHEMA_VERSION`.
 ```
 
@@ -153,63 +153,68 @@ YouSub/
 |   |   +-- main-world-extractor.js     # MAIN world extractor (manifest world: "MAIN", silent Innertube first)
 |   |   +-- main-world-fetcher.js       # MAIN world XHR fetch helper (manifest world: "MAIN")
 |   |   +-- main-world-translator.js    # MAIN world on-device Translator IIFE (manifest world: "MAIN")
-|   |   +-- main-world-resume.js        # MAIN world YouTube watchtime guard & startSeconds bridge (manifest world: "MAIN")
-|   |   +-- playback-resume.js          # Content auto-resume controller, sleep timer, A-B loop & bookmark/seek bridge
-|   |   +-- mobile-drawer.js            # Mobile in-page floating pill & Glassmorphism bottom sheet control drawer (Phase 86)
+|   |   +-- main-world-resume.js        # MAIN world YouTube watchtime guard, startSeconds & Shorts quality bridge (manifest world: "MAIN")
+|   |   +-- playback-resume.js          # Content auto-resume controller, sleep timer, A-B loop & context-invalidation guard
+|   |   +-- mobile-drawer.js            # Mobile in-page floating pill & persistent-DOM Studio bottom sheet drawer (2s reorder, Shorts, Source Mode)
+|   |   +-- shorts-controller.js        # Global YouTube Shorts Option A hide filter, MAIN-world quality switcher & /watch fallback (Phase 94)
+|   |   +-- dark-reader-shield.js       # Dark Reader Filter/Filter+/Dynamic counter-inversion, inline-attr strip & host theme sync (Phase 95)
 |   +-- background/                     # Background service worker
 |   |   +-- service-worker.js           # Entry point — message & streaming port router
 |   |   +-- translator.js               # Seek-aware translation orchestrator & completeness sweep
-|   |   +-- translator-prompts.js       # Prompt builders, JSON/text parsers, sanitization
-|   |   +-- translator-quality.js       # MergeFixer retranslation, LLM verify, debug batch log
+|   |   +-- translator-prompts.js       # Prompt builders, {"n","a","t"} source-anchor lock, realignBySourceAnchors, JSON/text parsers
+|   |   +-- translator-quality.js       # MergeFixer retranslation, missingIndices recovery, LLM verify, debug batch log
 |   |   +-- translator-failover.js      # Key grouping, cooldowns, retry loop, Groq waterfall
 |   |   +-- video-transcriber.js        # Gemini YouTube URL multimodal transcription/translation (Phase 78)
-|   |   +-- providers.js                # Provider registry & API implementations
+|   |   +-- providers.js                # Provider registry & API implementations (Gemini schema with "a" anchor)
 |   |   +-- api-manager.js              # API key manager + failover logic
 |   |   +-- health.js                   # Provider health tracking + circuit breaker + model resolution
 |   |   +-- cache.js                    # Translation cache (chrome.storage.local + sl='gen' generated cache)
-|   |   +-- merge-fixer.js              # Detect & repair merged/misaligned translated lines
+|   |   +-- merge-fixer.js              # Detect & repair merged/misaligned translated lines (CJK tokens, length correlation, full-span cascade)
 |   |   +-- rough-translator.js         # Inert worker seam (Privacy P0: zero network fallback)
-|   +-- options/                        # Options page (full settings UI)
-|   |   +-- options.html                # Options page shell
-|   |   +-- options.css                 # Options page styles (dark theme)
-|   |   +-- options.js                  # Options page logic + ARIA tab controller
-|   |   +-- options-modal.js            # Shared accessible confirmation dialog & i18n modal helpers
-|   |   +-- tab-translation.js          # Translation tab state, failover toggles, cache clear
-|   |   +-- translation-row.js          # API key row rendering, quota/active-model boxes, Ollama (up to 11 keys)
-|   |   +-- tab-features.js             # Categorized Features & Controls tab with live toggles & visual previews
-|   |   +-- tab-appearance.js           # Appearance tab (font, color, position, live preview)
-|   |   +-- tab-resume.js               # Playback Resume & Sync tab (history vs. bookmark limits, rewind, clear actions)
-|   |   +-- tab-bookmarks.js            # Dedicated Bookmarked Videos manager tab (search, inline rename/delete, jump)
-|   |                                   # (About tab markup is inline in options.html — no separate module)
+|   +-- options/                        # Options page (Left-Sidebar Studio Neutral settings UI, 7 ARIA tabs)
+|   |   +-- options.html                # Options page shell (248px sticky left sidebar + 7 tab panels)
+|   |   +-- options.css                 # Options page styles (uses ui-tokens.css Dark/Light/System)
+|   |   +-- options.js                  # Options page logic, 7-tab ARIA keyboard nav, Shorts & theme sync, modal reset
+|   |   +-- options-modal.js            # Shared accessible confirmation dialog & i18n modal helpers (zero native alert/confirm)
+|   |   +-- tab-translation.js          # Translation & Glossary + API Keys & Quota tabs, source mode, anchor lock, cache clear
+|   |   +-- translation-row.js          # API key row rendering, quota/active-model boxes, inline Ollama status (up to 11 keys)
+|   |   +-- tab-features.js             # Customize Panel tab: 15 vector-icon feature toggle cards + Popup/Drawer Section Order manager
+|   |   +-- tab-appearance.js           # Appearance & Theme tab (uiTheme dark/light/system, font, color, truthful preview)
+|   |   +-- tab-resume.js               # Playback & Shorts tab (auto-resume, YouTube Shorts controls, retention limits, clear actions)
+|   |   +-- tab-bookmarks.js            # Dedicated Bookmarked Videos manager tab (search, SVG rename/delete, jump)
+|   |                                   # (Diagnostics & About tab markup is inline in options.html — no separate module)
 |   +-- popup/                          # Extension popup (quick actions)
-|   |   +-- popup.html                  # Popup page (simplified + pipeline visualizer)
-|   |   +-- popup.css                   # Popup styles (soft dark palette, 380px timeline width)
-|   |   +-- popup.js                    # Popup logic
-|   |   +-- pipeline-flow-view.js       # Sparrow-style SVG flow, stepper, batch timeline & horizon renderer
-|   |   +-- popup-resume-view.js        # Playback Resume card, Linear Timeline tree, bookmarks & recent history view
+|   |   +-- popup.html                  # Popup page (46px sticky bar + 6 collapsible 2s-reorderable section cards)
+|   |   +-- popup.css                   # Popup styles (ui-tokens.css Studio Neutral Dark/Light/System, 380px width)
+|   |   +-- popup.js                    # Popup logic (3-mode Source Selector, Shorts controls, section reorder, progressive diagnostics)
+|   |   +-- pipeline-flow-view.js       # Sparrow-style SVG flow, stepper, batch timeline, horizon & compact summary renderer
+|   |   +-- popup-resume-view.js        # Playback Resume card, Linear Timeline tree, SVG bookmarks, Listening Tools & recent history
 |   +-- shared/                         # Shared between content/background/popup/options
-|   |   +-- constants.js                # Shared constants (message types, limits, defaults)
-|   |   +-- feature-toggles.js          # 13 categorized UI visibility toggles synced via storage.onChanged
+|   |   +-- constants.js                # Shared constants (message types, limits, defaults, per-video resume & panel order keys)
+|   |   +-- ui-tokens.css               # Scoped --ys-* Studio Neutral design system (Dark/Light/System tokens & shared primitives, Phase 95)
+|   |   +-- ui-icons.js                 # Trusted-Types-safe pure SVG icon factory (document.createElementNS, zero innerHTML, Phase 95)
+|   |   +-- section-reorder.js          # 2,000ms press-and-hold drag & drop + Alt+Arrow reorder + collapse persistence engine (Phase 95)
+|   |   +-- feature-toggles.js          # 15 categorized UI visibility toggles synced via storage.onChanged
 |   |   +-- model-rotation-state.js     # Persistent 24h daily-quota model rotation state & active fallback tracking
 |   |   +-- i18n.js                     # chrome.i18n DOM localization helper
-|   |   +-- providers-registry.js       # Provider/model definitions (shared data)
-|   |   +-- pipeline-telemetry.js       # Unified cross-context pipeline state store (Phase 80a)
+|   |   +-- providers-registry.js       # Provider/model definitions, live catalog snapshot & remote normalization
+|   |   +-- remote-models.js            # 24h public Cloudflare Worker (/v1/config) model catalog sync & local cache
+|   |   +-- pipeline-telemetry.js       # Unified cross-context pipeline state store + verification metrics (Phase 80a/93)
 |   |   +-- logger.js                   # Structured JSONL logging
 |   |   +-- trusted-types.js            # Trusted Types policy (safe innerHTML sinks)
 |   |   +-- utils.js                    # Shared helpers (escapeHtml)
-|   |   +-- playback-resume-store.js    # 3-tier LRU + sync resume, Linear Timeline model, 10m checkpoints, bookmarks & speed memory
+|   |   +-- playback-resume-store.js    # Per-video keys (yousub_resume_v_<id>) + compact index (v: 2) + sync mirror, checkpoints, bookmarks & speed
 |   |   +-- video-context.js            # Smart Auto-Enable heuristics, 'auto' AI style detection, glossary & variant hashing
 |   |   +-- usage-stats.js              # Local-only token & 30-day cache savings tracker (Phase 91)
 |   |   +-- libs/
 |   |       +-- browser-polyfill.js     # Vendored webextension-polyfill (cross-browser)
-|   +-- debug/                          # Advanced diagnostics & interactive DAG panel (opened from popup)
-|       +-- debug.html                  # Inspector UI
-|       +-- debug.css                   # Inspector styles (soft dark palette)
-|       +-- debug.js                    # Inspector logic & batch filter
-+-- _locales/                           # Extension UI localization catalogs (en, ja)
+|   +-- debug/                          # Advanced diagnostics & interactive DAG panel (opened from popup or About)
+|       +-- debug.html                  # Inspector UI (ui-tokens.css themed)
+|       +-- debug.css                   # Inspector styles (Studio Neutral Dark/Light/System)
+|       +-- debug.js                    # Inspector logic, accessible confirm modal, verification chips & batch filter
++-- _locales/                           # Extension UI localization catalogs (en, ja — 306 keys each, 100% parity)
 +-- assets/
 |   +-- icons/                          # Extension icons (icon16/19/32/38/48/128/618.png)
-|   +-- previews/                       # 13 cropped 300x110 visual preview PNGs for Options -> Features tab
 |   +-- preview_bg.jpg                  # Options appearance live-preview backdrop
 |   +-- store/                          # Store media kit (5x 1280x800 PNGs + animated demo GIF; excluded from ZIPs)
 +-- scripts/
@@ -220,7 +225,7 @@ YouSub/
 +-- .github/workflows/
 |   +-- test.yml                        # CI quality gates (lint, format, test coverage, package)
 |   +-- release.yml                     # Automated Store publish & artifact release workflow
-+-- tests/                              # Test files (Phase 21+, 54 unit suites / 802 tests)
++-- tests/                              # Test files (Phase 21+, 59 unit suites / 839 tests)
 |   +-- unit/
 |   +-- integration/
 +-- logs/                               # Debug log output (gitignored)
@@ -274,19 +279,23 @@ manifest.json
   |     +-- src/content/main-world-extractor.js   (silent Innertube transcript + DOM fallback w/ auto-close)
   |     +-- src/content/main-world-fetcher.js     (credentialed XHR fetch bridge)
   |     +-- src/content/main-world-translator.js  (on-device Translator API bridge)
-  |     +-- src/content/main-world-resume.js      (watchtime ping guard & startSeconds extractor)
+  |     +-- src/content/main-world-resume.js      (watchtime ping guard, startSeconds & Shorts quality bridge)
   |
-  +-- content_scripts (ISOLATED, run_at: document_idle): [ src/content/loader.js, src/content/overlay.css ]
+  +-- content_scripts (ISOLATED, run_at: document_idle): [ src/content/loader.js; css: src/shared/ui-tokens.css, src/content/overlay.css ]
   |     loader.js  --(dynamic import)-->  src/content/main.js   <- ESM orchestrator
   |       +-- import src/shared/constants.js
   |       +-- import src/shared/trusted-types.js
   |       +-- import src/shared/pipeline-telemetry.js
+  |       +-- import src/shared/ui-icons.js
+  |       +-- import src/shared/section-reorder.js
   |       +-- import src/content/page-detector.js
   |       +-- import src/content/video-binder.js
   |       +-- import src/content/subtitle-extractor.js
   |       +-- import src/content/subtitle-parser.js
   |       +-- import src/content/subtitle-coalescer.js
   |       +-- import src/content/rough-translate-bridge.js
+  |       +-- import src/content/dark-reader-shield.js
+  |       +-- import src/content/shorts-controller.js
   |       +-- import src/content/overlay.js
   |       +-- import src/content/sync-engine.js
   |       +-- import src/content/playback-resume.js
@@ -294,7 +303,7 @@ manifest.json
   |       +-- import src/shared/video-context.js
   |       +-- import src/content/gemini-fallback-scheduler.js
   |     (each module also self-registers on the window.YouSub shim)
-  |     web_accessible_resources exposes the 22 isolated ESM modules + polyfill (23 entries) so loader.js can import() them.
+  |     web_accessible_resources exposes the 26 isolated ESM modules + polyfill (27 entries) so loader.js can import() them.
   |
   +-- background.service_worker (ES modules, import/export):
   |     src/background/service-worker.js  <- Entry point (message + stream port router)
@@ -363,6 +372,13 @@ manifest.json
 - **Dedicated Bookmarks Tab & History/Bookmark Split Retention (`tab-bookmarks.js`, `tab-resume.js`)**: Adds the 6th ARIA Options tab (`Bookmarked`) to search, edit, launch, or clear bookmarks independently from auto-pruned watch history limits (`historyLimit` 500 / `bookmarkedLimit` 1000).
 - **Horizontal Bottom-Anchored Overlay (`overlay.js`, `overlay.css`)**: Defaults to horizontal `width: max-content; max-width: 90%;`, unwraps jagged mid-sentence newlines while keeping speaker dialogue lines (`normalizeSubtitleDisplayText()`), adds left/right edge handles (`w`, `e`) across 8 resize handles, and anchors extra wrapped lines upward from `{ customMode: true, leftPct, widthPct, bottomPct }`.
 - **24h Quota Model Rotation & 10 Backup Keys (`model-rotation-state.js`, `api-manager.js`, `translator-failover.js`, `translation-row.js`)**: Raises capacity to `MAX_BACKUP_KEYS = 10` (`11` total keys), persists daily/credit quota locks (`QUOTA_ROTATION_LOCK_MS = 24h`) separately from transient RPM/TPM 429 cooldowns so rotated fallback models remain active until 24h expiry / primary edit / `Reset Stats`, and displays a read-only `.active-model-box` below `Model`.
+
+### 3.9 Milestone 10 Studio Neutral UI/UX Overhaul, Dark-Reader Shield, Alignment Hardening, Per-Video Storage & Shorts Suite (Phases 92–99, Decisions 26–29)
+**Summary**:
+- **Per-Video `PlaybackResumeStore` & Zombie Context Guard (`playback-resume-store.js`, `playback-resume.js`)**: Migrated from monolithic map writes (`yousub_playback_resume_v1`) to per-video keys (`yousub_resume_v_<videoId>`) + compact `v: 2` index (`yousub_resume_index`), eliminating 3-second write amplification and cross-tab overwrites while cleanly detaching stale-tab listeners on `Extension context invalidated`.
+- **Hybrid `{"n","a","t"}` Source-Anchor Lock & `MergeFixer` Hardening (`translator-prompts.js`, `providers.js`, `merge-fixer.js`, `translator-failover.js`, `translator-quality.js`)**: Echoes short source anchors `"a"` in JSON mode for zero-API-call deterministic realignment (`realignBySourceAnchors`, `delta ∈ [-3..+3]`), removes the CJK preserved-token blind spot, adds sliding-window length correlation (`detectLengthCorrelationShift`), expands cascade repair across `[k..convergence]` (`<= 12` lines), recovers partial JSON `missingIndices`, and surfaces `anchorRealignments`/`cascadeShifts`/`retranslatedLines` telemetry in `src/debug/`.
+- **3-Mode Translation Source Selector & YouTube Shorts Control Suite (`shorts-controller.js`, `main-world-resume.js`, `main.js`, `overlay.css`)**: Supports persistent `auto` / `transcript_only` plus ephemeral per-video `ai_video` (auto-resetting on navigation/leave to protect Gemini quota), global Option A `html.yousub-hide-shorts` live CSS filtering keeping direct `/shorts/<id>` URLs playable, and `MAIN`-world Shorts quality selection with 1-tap `/watch` fallback.
+- **Studio Neutral UI/UX, Dark-Reader Shield & 2s Reorder Engine (`ui-tokens.css`, `ui-icons.js`, `dark-reader-shield.js`, `section-reorder.js`, `src/popup/*`, `src/content/mobile-drawer.js`, `src/options/*`, `src/debug/*`)**: Unified `--ys-*` Dark/Light/System design tokens (zero gradients, zero `-webkit-background-clip: text`, zero native `alert()`/`confirm()`), Trusted-Types-safe SVG icons, Dark Reader `Filter`/`Filter+`/`Dynamic` resilience (`--yousub-font-color` + `.yousub-dr-counter-invert`), persistent-DOM Mobile Drawer fixing the 3s rebuild wipe bug, `2000ms` press-and-hold section reordering across Popup & Drawer, 7-tab Left-Sidebar Options redesign retiring all 13 `assets/previews/*.png` files (shrinking ZIPs `90 → 77` files), and 100% EN/JA parity (`306` keys each).
 
 ---
 
@@ -584,3 +600,4 @@ self.YouSub_Health && self.YouSub_Health.getStats()
 | 2.9 | 2026-11-19 | Added Post-85 dark-theme UI polish, Store release automation (`scripts/publish.js`, `scripts/amo-metadata.json`, `.github/workflows/release.yml`, `.env.example`, `tests/unit/publish.test.js`), Privacy Gist sync, **Firefox AMO `v0.2.5` live approval** (`https://addons.mozilla.org/addon/yousub/`), and Chrome Web Store `v0.2.5` resubmission (`Pending review` after `Yellow Argon` `en`+`ja` listing description fix). |
 | 2.10 | 2026-11-19 | Completed Milestone 9 (`v0.2.6`, Phases 86–91 + Post-91 Visual Media Kit, Decision 24): mobile in-page pill & Bottom Sheet (`mobile-drawer.js`), Smart Sleep Timer, labeled bookmarks / channel speed memory / A–B loop, opt-in Smart Auto-Enable & Style/Glossary/Metadata context (`video-context.js`), 30s BYOK wizard & local cache savings (`usage-stats.js`), and `assets/store/` (`1280x800` PNGs + demo GIF). **773/773** tests across **51** suites; Firefox AMO `v0.2.6` submitted (`6731209`). |
 | 2.11 | 2026-11-19 | Completed Post-M9 UX, Quota & Playback Timeline Release (`v0.2.7`, Decision 25): categorized Options `Features` tab with live toggles & `assets/previews/`, dedicated 6th `Bookmarked` tab + split history/bookmark quotas, `'auto'` AI-detected default Style preset, unified Linear Playback Timeline with 10m checkpoints, `Furthest` auto-resume toast with full quick-jump buttons & `✕` spacing fix, horizontal bottom-anchored subtitle overlay (`w`/`e` edge resize), 24h persistent quota model rotation + read-only active fallback model readout, and 10 max backup keys (**802/802** tests across **54** suites; `v0.2.7` Chrome & Firefox Store submissions). |
+| 2.12 | 2026-11-24 | Completed Milestone 10 (`Phases 92–99`, Decisions 26–29): Per-video `PlaybackResumeStore` (`yousub_resume_v_<id>` + `yousub_resume_index`) & zombie context guard, hybrid `{"n","a","t"}` Source-Anchor Lock & CJK/sliding-window `MergeFixer` hardening, 3-mode Translation Source Selector & YouTube Shorts Control Suite (`shorts-controller.js`), Studio Neutral `--ys-*` Dark/Light/System design system (`ui-tokens.css`), Trusted-Types-safe SVG icon library (`ui-icons.js`), `DarkReaderShield`, `2000ms` press-and-hold `section-reorder.js`, Popup & persistent-DOM Mobile Drawer overhauls, 7-tab Left-Sidebar Options redesign retiring all 13 `assets/previews/*.png` files, zero native `alert()`/`confirm()`, Inspector verification chips, 100% EN/JA parity (`306` keys), and permanent manifest/hygiene contract tests (**839/839** tests across **59** suites; `77`-file ZIPs `[VERIFY OK]`). |

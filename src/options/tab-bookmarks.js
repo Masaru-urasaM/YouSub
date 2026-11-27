@@ -1,6 +1,12 @@
 import '../shared/libs/browser-polyfill.js';
-import { RESUME_STORAGE_KEY, RESUME_SYNC_KEY } from '../shared/constants.js';
+import {
+  RESUME_STORAGE_KEY,
+  RESUME_VIDEO_KEY_PREFIX,
+  RESUME_INDEX_KEY,
+  RESUME_SYNC_KEY,
+} from '../shared/constants.js';
 import { PlaybackResumeStore, formatTimestamp } from '../shared/playback-resume-store.js';
+import { createIcon } from '../shared/ui-icons.js';
 import { Logger } from '../shared/logger.js';
 import { getConfirmModalEls, resolveOptionsMsg, showConfirmModal } from './options-modal.js';
 
@@ -11,22 +17,12 @@ function createEl(tag, className, text) {
   return el;
 }
 
-/**
- * Build a YouTube watch URL, optionally starting at `timeSec`.
- * @param {string} videoId
- * @param {number} [timeSec]
- */
 export function buildWatchUrl(videoId, timeSec = 0) {
   const t = Math.max(0, Math.floor(Number(timeSec) || 0));
   const suffix = t > 0 ? `&t=${t}s` : '';
   return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}${suffix}`;
 }
 
-/**
- * Case-insensitive filter over video title, channel, and bookmark labels.
- * @param {Object[]} records
- * @param {string} query
- */
 export function filterBookmarkedVideos(records, query) {
   const q = String(query || '')
     .trim()
@@ -52,12 +48,6 @@ async function openUrl(url) {
   window.open(url, '_blank', 'noopener');
 }
 
-/**
- * Initialize the "Bookmarked" tab: lists ALL bookmarked videos (unlike the
- * popup / drawer which only show the 10 most recent videos).
- * @param {(key: string, fallback?: string) => string} [i18nFn]
- * @param {() => void} [saveIndicatorCallback]
- */
 export async function initBookmarksTab(i18nFn, saveIndicatorCallback) {
   const listEl = document.getElementById('bookmarks-list');
   if (!listEl) return null;
@@ -79,9 +69,10 @@ export async function initBookmarksTab(i18nFn, saveIndicatorCallback) {
     jumpBtn.appendChild(createEl('span', 'bm-label', bm.label || ''));
     jumpBtn.addEventListener('click', () => openUrl(buildWatchUrl(rec.videoId, bm.timeSec)));
 
-    const editBtn = createEl('button', 'bm-icon-btn', '✎');
+    const editBtn = createEl('button', 'bm-icon-btn');
     editBtn.type = 'button';
     editBtn.setAttribute('aria-label', `Edit bookmark ${bm.label || ''}`.trim());
+    editBtn.appendChild(createIcon('edit', { size: 14 }));
     editBtn.addEventListener('click', () => {
       const inp = document.createElement('input');
       inp.type = 'text';
@@ -96,17 +87,19 @@ export async function initBookmarksTab(i18nFn, saveIndicatorCallback) {
         if (e.key === 'Enter') commit();
         if (e.key === 'Escape') render();
       });
-      const saveBtn = createEl('button', 'bm-icon-btn', '✓');
+      const saveBtn = createEl('button', 'bm-icon-btn');
       saveBtn.type = 'button';
       saveBtn.setAttribute('aria-label', 'Save bookmark');
+      saveBtn.appendChild(createIcon('check', { size: 14 }));
       saveBtn.addEventListener('click', commit);
       row.replaceChildren(createEl('span', 'bm-time', formatTimestamp(bm.timeSec)), inp, saveBtn);
       inp.focus();
     });
 
-    const delBtn = createEl('button', 'bm-icon-btn bm-del', '×');
+    const delBtn = createEl('button', 'bm-icon-btn bm-del');
     delBtn.type = 'button';
     delBtn.setAttribute('aria-label', `Remove bookmark ${bm.label || ''}`.trim());
+    delBtn.appendChild(createIcon('close', { size: 14 }));
     delBtn.addEventListener('click', async () => {
       await PlaybackResumeStore.removeBookmark(rec.videoId, bm.id);
       await refresh();
@@ -204,7 +197,16 @@ export async function initBookmarksTab(i18nFn, saveIndicatorCallback) {
 
   const onStorageChanged = (changes, area) => {
     if (area !== 'local' && area !== 'sync') return;
-    if (changes && (RESUME_STORAGE_KEY in changes || RESUME_SYNC_KEY in changes)) {
+    if (!changes) return;
+    const indexOrSyncChanged =
+      RESUME_INDEX_KEY in changes || RESUME_STORAGE_KEY in changes || RESUME_SYNC_KEY in changes;
+    const bookmarkVideoChanged = Object.entries(changes).some(([key, delta]) => {
+      if (!key.startsWith(RESUME_VIDEO_KEY_PREFIX)) return false;
+      const oldBms = Array.isArray(delta?.oldValue?.bookmarks) ? delta.oldValue.bookmarks : [];
+      const newBms = Array.isArray(delta?.newValue?.bookmarks) ? delta.newValue.bookmarks : [];
+      return JSON.stringify(oldBms) !== JSON.stringify(newBms);
+    });
+    if (indexOrSyncChanged || bookmarkVideoChanged) {
       refresh().catch(() => {});
     }
   };

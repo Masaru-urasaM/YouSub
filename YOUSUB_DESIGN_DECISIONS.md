@@ -495,3 +495,95 @@ Layout stored in `yousub_overlay_layout` (separate from `yousub_appearance`). Re
 5. **`Furthest` Auto-Resume + Always-Available Toast Buttons & 10-Min Checkpoints**: Reopening a video previously resumed to `lastTimeSec` and suppressed identical `Last`/`Furthest` buttons or lost `Last Active` when `F5`/`Ctrl+R`/auto-seek fired. **Decision**: Auto-resume to `Furthest` (`resolveResumeTarget()`), ALWAYS show `[0:00]`, `[Last]`, `[Last Active]` (hidden only if uninteracted `< 5s`), and `[Furthest]` buttons below the toast (with `.yousub-status-dismissible` `padding-right: 28px`), protect `Last` & `Last Active` from `F5`/`Ctrl+R`/unload/synthetic `auto-seek` writes, render a unified Linear Playback Timeline with `10-minute` (`600s`, max `18`) rolling checkpoints, and split history (`500`) vs bookmarked (`1000`) local retention with a dedicated `Bookmarked` Options tab (`tab-bookmarks.js`).
 
 **References**: `src/shared/{feature-toggles,model-rotation-state,playback-resume-store,video-context,constants}.js`, `src/content/{overlay,playback-resume,mobile-drawer,main}.js`, `src/background/{api-manager,translator-failover,service-worker}.js`, `src/options/{tab-features,tab-bookmarks,tab-resume,tab-translation,translation-row,options-modal}.js`, `src/popup/{popup,popup-resume-view}.js`.
+
+---
+
+### Decision 26 — Per-Video `PlaybackResumeStore` Architecture (`yousub_resume_v_<id>` + `yousub_resume_index`) & Zombie Context Guard (Phase 92)
+
+**Date**: 2026-11-24
+**Status**: RESOLVED (developer-approved)
+
+**Problem**: Prior versions persisted the entire watch history & bookmarks map (`500–3,000` records) under a single monolithic `chrome.storage.local` key (`yousub_playback_resume_v1`). Every 3-second `timeupdate` tick serialized and rewrote the entire map, causing storage write amplification, cross-tab race overwrites when two YouTube tabs played concurrently, and noisy UI refreshes across unrelated views. Additionally, stale tabs left open after an extension reload emitted repeating `Extension context invalidated` `WARN` logs every 3 seconds.
+
+**Options considered**:
+1. **Increase throttle interval (e.g., 15–30s) while keeping a single monolithic key** — Pros: minimal diff. Cons: increases timestamp loss on mobile tab kills and does not solve cross-tab overwrites or O(N) serialization.
+2. **Per-video keys (`yousub_resume_v_<videoId>`) + compact `v: 2` index (`yousub_resume_index`) + one-time lossless migration + context-invalidation detach guard** — Pros: routine 3s saves touch only ~350–500 bytes for the active video, two tabs never overwrite each other's records, `storage.onChanged` listeners scope tightly to active video + index, and stale tabs cleanly tear down on context invalidation. Cons: requires atomic migration from `yousub_playback_resume_v1` and LRU eviction cleanup across individual keys.
+
+**Resolution**: Option 2 chosen. Routine 3s `updateProgress(..., { forceSyncFlush: false })` writes only `yousub_resume_v_<videoId>` once the video is indexed; `yousub_resume_index` updates only on first entry, bookmark/metadata changes, explicit flushes (`pause`/`seeked`/`visibilitychange`/`pagehide`), or LRU pruning. `ensureMigrated()` migrates `yousub_playback_resume_v1` once losslessly and removes the legacy key while keeping 100% of exported API signatures and `yousub_resume_sync_v1` (`storage.sync` top-40 mirror) unchanged.
+
+**References**: `src/shared/{constants,playback-resume-store}.js`, `src/content/{playback-resume,mobile-drawer}.js`, `src/popup/popup-resume-view.js`, `src/options/tab-bookmarks.js`.
+
+---
+
+### Decision 27 — Hybrid `{"n","a","t"}` Source-Anchor Alignment Lock & CJK/Sliding-Window `MergeFixer` Fallback (Phase 93)
+
+**Date**: 2026-11-24
+**Status**: RESOLVED (developer-approved)
+
+**Problem**: Even in JSON indexed mode (`{"lines": [{"n": i, "t": "..."}]}`), LLMs occasionally skipped or merged a mid-batch line and shifted subsequent translations by `±1..±3` cues ("domino shift") while continuing to emit sequential `"n"` integers. Meanwhile, `MergeFixer.extractPreservedTokens()` returned `[]` on CJK strings, `detectCascadeShifts()` repaired only 2 lines instead of the shifted tail span, and partially valid JSON batches could leave omitted indices stuck as untranslated source text.
+
+**Options considered**:
+1. **Post-hoc LLM verification pass on every batch** — Pros: semantic checking. Cons: doubles API token cost and latency on every translation.
+2. **Hybrid `{"n","a","t"}` Source-Anchor Lock + zero-token `MergeFixer` heuristic fallback** — Pros: forces the model to echo a compact 4–6 char / 2–3 word source anchor `"a"` verbatim before translating `"t"`, enabling deterministic O(N) `realignBySourceAnchors()` over `delta ∈ [-3..+3]` with **zero extra API calls** and exact `missingIndices` recovery; when `"a"` is absent/disabled, falls back to CJK-aware preserved tokens, sliding-window length cross-correlation (`detectLengthCorrelationShift`), and bounded full-span `[k..convergence]` (`<= 12` lines) cascade repair. Cons: ~4–6% extra prompt/output tokens when anchor lock is enabled (user-togglable via `yousub_source_anchor_lock`, default `true`).
+
+**Resolution**: Option 2 chosen (`SOURCE_ANCHOR_LOCK_KEY = 'yousub_source_anchor_lock'`, Gemini structured `responseSchema` extended with `"a"` while remaining tolerant of providers omitting `"a"`). Wired `anchorRealignments`, `cascadeShifts`, and `retranslatedLines` end-to-end into `result.stats.verification`, `PipelineTelemetry`, and `src/debug/`. `MAX_LINES_PER_BATCH` (`50`) remains untouched per Rule 12.
+
+**References**: `src/background/{translator-prompts,providers,merge-fixer,translator-failover,translator-quality,translator,service-worker}.js`, `src/shared/{constants,pipeline-telemetry}.js`, `src/debug/debug.js`.
+
+---
+
+### Decision 28 — 3-Mode Translation Source Selector (Ephemeral Per-Video `ai_video`) & YouTube Shorts Control Suite (Phase 94)
+
+**Date**: 2026-11-24
+**Status**: RESOLVED (developer-approved)
+
+**Problem**: Users wanted explicit control over whether YouSub translates YouTube captions or runs Gemini direct audio/video transcription (`Auto` vs `Transcript only` vs `AI Audio/Video`), without accidentally burning Gemini video quota on subsequent videos. Separately, users requested (1) a live toggle to completely hide YouTube Shorts across Home/Search/Subscriptions/Sidebar/Recommendations while keeping direct `/shorts/<id>` links playable, and (2) an in-UI Shorts video quality selector for Desktop and Firefox Android.
+
+**Options considered**:
+1. **Persist `ai_video` globally in `storage.local` + redirect `/shorts/` pages automatically when Hide Shorts is on** — Pros: fewer state rules. Cons: silent Gemini quota drain across every subsequent video; breaks shared direct `/shorts/<id>` links.
+2. **3-Mode Source Selector with ephemeral per-video `ai_video` override + Option A Hide-Only Shorts CSS filter + `MAIN`-world Shorts quality bridge with `/watch` mobile fallback** — Pros: `auto` and `transcript_only` persist safely, whereas `ai_video` resets automatically on navigation/leave and requires an active Google Gemini key; `html.yousub-hide-shorts` with `data-yousub-shorts-direct="true"` hides every Shorts shelf, nav tab, and card with zero reload while preserving direct `/shorts/<id>` playback; `main-world-resume.js` applies requested quality (`setPlaybackQualityRange`/`setPlaybackQuality`) with best-effort nearest-level clamping and a 1-tap `"Open as standard video (/watch)"` fallback for Mobile Web ABR limits. Cons: Mobile Web `m.youtube.com/shorts/` player APIs occasionally ignore programmatic quality hints (mitigated cleanly by the 1-tap `/watch` fallback).
+
+**Resolution**: Option 2 chosen (`src/content/shorts-controller.js` initialized globally across all `*://*.youtube.com/*` routes, `YOUSUB_SHORTS_APPLY_QUALITY` in `src/content/main-world-resume.js`, `html.yousub-hide-shorts` in `src/content/overlay.css`, and `popupSourceSelector` / `shortsControls` toggles in `src/shared/feature-toggles.js`).
+
+**References**: `src/content/{shorts-controller,main-world-resume,main,overlay.css}`, `src/shared/{constants,feature-toggles}.js`, `src/background/service-worker.js`, `manifest.json`.
+
+---
+
+### Decision 29 — Studio Neutral Design System (`ui-tokens.css`), Dark-Reader Shield, Persistent-DOM Mobile Drawer, 2s Reorder Engine & 7-Tab Left-Sidebar Options (Phases 95–98)
+
+**Date**: 2026-11-24
+**Status**: RESOLVED (developer-approved)
+
+**Problem**: Across Milestones 1–9, YouSub accumulated inconsistent dark-slate palettes, decorative CSS gradients, `-webkit-background-clip: text` preview hacks, raw Unicode emojis instead of vector icons, blocking `window.alert()`/`confirm()` dialogs, an overloaded 500-line `Translation` Options tab, 13 stale raster preview PNGs (`assets/previews/feat-*.png`), a Mobile Drawer bug that wiped and rebuilt the entire DOM on every 3-second playback storage tick (killing input focus, slider drags, and scroll position), and broken subtitle/drawer readability whenever Dark Reader ran in `Filter`, `Filter+`, or `Dynamic` mode.
+
+**Options considered**:
+1. **Shadow DOM encapsulation + third-party UI framework / build step** — Pros: isolated CSS. Cons: violates zero-build-step Vanilla ESM architecture and breaks Light DOM `document.getElementById(...)` selectors and YouTube fullscreen player reparenting.
+2. **Scoped `--ys-*` Studio Neutral Token System (`ui-tokens.css`) + Pure-SVG `ui-icons.js` + `DarkReaderShield` + Persistent-DOM Drawer + 2s Press-and-Hold `section-reorder.js` + 7-Tab Left-Sidebar Options** — Pros:
+   - Zero build step, Light DOM preserved, zero gradients, zero `-webkit-background-clip: text`, zero native `alert()`/`confirm()`, and full Dark / Light / System (`yousub_appearance.uiTheme`) support across Popup, Mobile Drawer, Options, and Batch Inspector (`src/debug/`).
+   - `DarkReaderShield` (`src/content/dark-reader-shield.js`) counter-inverts `Filter`/`Filter+` without double-inversion, strips `data-darkreader-inline-*` in `Dynamic` mode, and pairs with `--yousub-font-color` CSS variable (`!important`) on `#yousub-text-translated`.
+   - Persistent `mountDrawerStructure()` + in-place section patching eliminates the 3s DOM wipe bug completely.
+   - `initSectionReorder()` (`src/shared/section-reorder.js`) supports exact `2000ms` press-and-hold drag-and-drop (canceling cleanly on `> 8px` scroll movement) plus `Alt+ArrowUp`/`Alt+ArrowDown` keyboard reordering across Popup and Mobile Drawer.
+   - Retiring all 13 `assets/previews/feat-*.png` files in favor of 15 inline vector-icon cards shrinks packaged release ZIPs from `90` → `77` files while splitting Options cleanly into 7 focused ARIA tabs (`Translation`, `Keys`, `Features`, `Appearance`, `Playback & Shorts`, `Bookmarks`, `About`) with 100% EN/JA locale parity (`306` keys each).
+
+**Resolution**: Option 2 chosen across Phases 95–98 and permanently guarded by automated contract tests (`tests/unit/manifest-hygiene.test.js`).
+
+**References**: `src/shared/{ui-tokens.css,ui-icons.js,section-reorder.js}`, `src/content/{dark-reader-shield.js,mobile-drawer.js,overlay.js,overlay.css}`, `src/popup/*`, `src/options/*`, `src/debug/*`, `_locales/{en,ja}/messages.json`, `manifest.json`, `tests/unit/manifest-hygiene.test.js`.
+
+---
+
+### Decision 30 — Anthropic Claude 5.5 Adaptive Thinking + JSON Schema (`output_config`), 24h Public Model Catalog Sync & Searchable Options Combobox
+
+**Date**: 2026-11-27
+**Status**: RESOLVED (developer-approved)
+
+**Problem**:
+1. Anthropic's Claude 5.5 generation (`claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5`) removed sampling parameters (`temperature` throws `HTTP 400`) and keeps Adaptive Thinking always active (emitting `{ type: "thinking" }` at `data.content[0]` before `{ type: "text" }` at `data.content[1]`, causing `data.content?.[0]?.text` to fail with `Empty response text from provider`), while legacy built-in `claude-3-5-*` IDs were retired by Anthropic.
+2. Native HTML `<datalist>` on Options `.model-select` filtered options strictly by `input.value`, hiding 100% of provider models whenever the field held default `'auto'`, and `updateRealtimeStatuses()` reassigned `apiKeys = keys` on `storage.onChanged`, detaching row closures so newly added Backup Keys reverted `Active Model:` to `auto (Primary)` and dropped edits.
+
+**Options considered**:
+1. **Minimal text-mode patch + static hardcoded model array** — Pros: small diff. Cons: misses Source-Anchor Lock JSON alignment on Anthropic and goes stale as providers ship new models.
+2. **Option B: Full Anthropic `output_config` (`effort` + `json_schema` with `400` fallback) + 24h CORS Model Catalog Sync (`crosstrans /v1/config`, `credentials: 'omit'`) + Searchable `.model-combobox` + In-Place `apiKeys` Sync** — Pros: enables hybrid `{"n","a","t"}` Source-Anchor Lock on Anthropic (`additionalProperties: false`, no unsupported `minItems`/`maxItems`) with automatic retry safety for older proxies, keeps core rotation pools curated while refreshing the full provider dropdown catalog every 24h without new `host_permissions` or secrets in `src/`, reveals all models immediately even when `Model` is `'auto'`, and preserves live row object references across `storage.onChanged`.
+
+**Resolution**: Option 2 chosen across `src/shared/{constants,providers-registry,remote-models}.js`, `src/background/{providers,translator-prompts,service-worker}.js`, and `src/options/{options.html,options.css,translation-row.js,tab-translation.js}`.
+
+**References**: `src/shared/providers-registry.js`, `src/shared/remote-models.js`, `src/background/providers.js`, `src/background/translator-prompts.js`, `src/options/translation-row.js`, `src/options/tab-translation.js`.

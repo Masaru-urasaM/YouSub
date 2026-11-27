@@ -1113,8 +1113,11 @@ describe('extractPreservedTokens', () => {
     expect(tokens).not.toContain('A');
   });
 
-  test('returns empty array for CJK input', () => {
-    expect(extractPreservedTokens('これはNASAのテストです')).toEqual([]);
+  test('extracts acronyms, ASCII & full-width digits/percentages inside CJK text (Phase 93)', () => {
+    const tokens = extractPreservedTokens('これはNASAの２０２４年テストで９５％成功しました');
+    expect(tokens).toContain('NASA');
+    expect(tokens).toContain('2024');
+    expect(tokens).toContain('95%');
   });
 
   test('returns empty for null/empty', () => {
@@ -1433,5 +1436,81 @@ describe('detectCascadeShifts', () => {
     });
     expect(res.lines).toEqual(outputs);
     expect(res.pendingIndices).toEqual([]);
+  });
+
+  test('Phase 93: detects CJK domino shift via preserved tokens and bridges contiguous shifted span [k..convergence]', async () => {
+    const segments = [
+      { text: 'NASAは2024年に新しい計画を発表しました。' },
+      { text: '予算は500億円です。' },
+      { text: '次の段階ではチーム全体で検証を進めます。' },
+      { text: 'ESAも2026年までに参加します。' },
+      { text: '最後の行はそのまま正しく翻訳されます。' },
+    ];
+    const outputs = [
+      'Chuong trinh moi da duoc cong bo',
+      'NASA cong bo ke hoach moi nam 2024',
+      'Ngan sach la 500 ty yen',
+      'Toan bo doi se tien hanh kiem chung',
+      'ESA cung se tham gia truoc nam 2026.',
+    ];
+
+    const res = await MergeFixer.fix(segments, outputs, 'ja', 'vi', undefined, {
+      isIndexedJson: true,
+      anchorsVerified: false,
+    });
+    expect(res.cascadeShifts).toBeGreaterThanOrEqual(1);
+    // Bridges full contiguous shifted span including middle line 2 (between cascade anchors 0/1 and 3/4)
+    expect(res.pendingIndices).toEqual(expect.arrayContaining([0, 1, 2, 3, 4]));
+  });
+
+  test('Phase 93: detectLengthCorrelationShift catches systematic domino shift without acronyms/numbers and has zero false positives when aligned', async () => {
+    const segments = [
+      {
+        text: 'This is a very long opening explanation describing every single detail of how the system operates today',
+      },
+      { text: 'Yes indeed' },
+      {
+        text: 'Another remarkably lengthy sentence explaining the second architectural pillar in complete narrative detail here',
+      },
+      { text: 'Okay' },
+      {
+        text: 'Yet another extended paragraph sentence walking through all the subtle edge cases we discovered yesterday',
+      },
+      { text: 'Sure' },
+      {
+        text: 'One more elaborate sentence summarizing all the remaining details clearly for the entire engineering team',
+      },
+      { text: 'Right' },
+    ];
+    // Shifted by +1 (every output line appears 1 slot later than its matching source)
+    const shiftedOutputs = [
+      'Dung vay',
+      'Day la phan giai thich mo dau rat dai mo ta tung chi tiet ve cach he thong hoat dong hom nay',
+      'Vang dung',
+      'Mot cau rat dai khac giai thich tru cot kien truc thu hai voi day du chi tiet o day',
+      'Duoc thoi',
+      'Mot cau doan van dai khac di qua tat ca cac truong hop bien tinh te ma chung ta phat hien hom qua',
+      'Chac chan',
+      'Them mot cau chi tiet khac tom tat tat ca cac chi tiet con lai ro rang cho ca nhom ky su',
+    ];
+
+    const corrRes = _internals.detectLengthCorrelationShift(segments, shiftedOutputs);
+    expect(corrRes.detected).toBe(true);
+    expect(corrRes.shift).toBe(1);
+    expect(corrRes.pendingIndices.length).toBeGreaterThanOrEqual(6);
+
+    // Properly aligned outputs -> zero false positives
+    const alignedOutputs = [
+      'Day la phan giai thich mo dau rat dai mo ta tung chi tiet ve cach he thong hoat dong hom nay',
+      'Vang dung',
+      'Mot cau rat dai khac giai thich tru cot kien truc thu hai voi day du chi tiet o day',
+      'Duoc thoi',
+      'Mot cau doan van dai khac di qua tat ca cac truong hop bien tinh te ma chung ta phat hien hom qua',
+      'Chac chan',
+      'Them mot cau chi tiet khac tom tat tat ca cac chi tiet con lai ro rang cho ca nhom ky su',
+      'Dung vay',
+    ];
+    const cleanCorr = _internals.detectLengthCorrelationShift(segments, alignedOutputs);
+    expect(cleanCorr.detected).toBe(false);
   });
 });

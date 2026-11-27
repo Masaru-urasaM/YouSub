@@ -123,7 +123,8 @@ function deriveFlowVisualState(snapshot) {
   const verFixes =
     (snapshot?.verification?.mergeFixes || 0) +
     (snapshot?.verification?.foreignScriptFixes || 0) +
-    (snapshot?.verification?.untranslatedFixes || 0);
+    (snapshot?.verification?.untranslatedFixes || 0) +
+    (snapshot?.verification?.anchorRealignments || 0);
   const syncedCues = snapshot?.sink?.syncedCues || 0;
   const totalCues = snapshot?.sink?.totalCues || 0;
   const hasSynced = syncedCues > 0;
@@ -451,11 +452,39 @@ export function renderHorizonsHtml(snapshot, i18nFn) {
   `;
 }
 
+export function formatCompactSummary(snapshot, i18nFn) {
+  if (!snapshot || !snapshot.stage || snapshot.stage === 'IDLE') {
+    return t(i18nFn, 'popupDiagIdle', 'Idle');
+  }
+  const stage = snapshot.stage;
+  const synced = snapshot.sink?.syncedCues || 0;
+  const total = snapshot.sink?.totalCues || 0;
+  const model = String(snapshot.router?.activeModel || '').replace(/^models\//, '');
+  if (stage === 'ERROR') {
+    return t(i18nFn, 'popupDiagError', 'Error · inspect details');
+  }
+  if (snapshot.mode === 'cache' && stage === 'COMPLETE') {
+    return t(i18nFn, 'popupDiagCached', 'Loaded from cache');
+  }
+  if (stage === 'COMPLETE') {
+    const cuesText = total > 0 ? `${synced}/${total} cues` : `${synced} cues`;
+    return model ? `${cuesText} · ${model}` : `Complete · ${cuesText}`;
+  }
+  if (stage === 'EXTRACT' || stage === 'COALESCE') {
+    return t(i18nFn, 'popupDiagExtracting', 'Extracting captions...');
+  }
+  if (total > 0) {
+    return model ? `${synced}/${total} cues · ${model}` : `Translating ${synced}/${total} cues`;
+  }
+  return model ? `Translating · ${model}` : t(i18nFn, 'popupDiagRunning', 'Translating...');
+}
+
 export const PipelineFlowView = {
   renderStepperHtml,
   renderFlowSvg,
   renderBatchTimelineHtml,
   renderHorizonsHtml,
+  formatCompactSummary,
 
   renderPopupFlow(containerEl, snapshot, i18nFn) {
     if (!containerEl) return;

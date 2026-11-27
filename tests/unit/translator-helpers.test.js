@@ -4,6 +4,9 @@ import { _internals } from '../../src/background/translator.js';
 const {
   formatTimestamp,
   normalizeTs,
+  extractSourceAnchor,
+  normalizeAnchorText,
+  realignBySourceAnchors,
   buildSystemPrompt,
   buildJsonSystemPrompt,
   buildJsonUserPrompt,
@@ -125,16 +128,27 @@ describe('buildJsonSystemPrompt', () => {
 // ─── buildJsonUserPrompt ──────────────────────────────────────────────
 
 describe('buildJsonUserPrompt', () => {
-  test('returns JSON.stringify({lines:[{n,t}...]}) with correct shape and indices', () => {
-    const segments = [{ text: 'Hello' }, { text: 'World' }, { text: 'Bye' }];
-    const json = buildJsonUserPrompt(segments);
-    const parsed = JSON.parse(json);
+  test('returns anchored {n,a,s} by default and legacy {n,t} when sourceAnchorLock=false', () => {
+    const segments = [
+      { text: 'Hello there my friend' },
+      { text: 'World peace today' },
+      { text: 'Bye' },
+    ];
+    const anchored = JSON.parse(buildJsonUserPrompt(segments));
 
-    expect(Array.isArray(parsed.lines)).toBe(true);
-    expect(parsed.lines).toHaveLength(3);
-    expect(parsed.lines[0]).toEqual({ n: 0, t: 'Hello' });
-    expect(parsed.lines[1]).toEqual({ n: 1, t: 'World' });
-    expect(parsed.lines[2]).toEqual({ n: 2, t: 'Bye' });
+    expect(Array.isArray(anchored.lines)).toBe(true);
+    expect(anchored.lines).toHaveLength(3);
+    expect(anchored.lines[0]).toEqual({
+      n: 0,
+      a: 'Hello there my',
+      s: 'Hello there my friend',
+    });
+    expect(anchored.lines[1]).toEqual({ n: 1, a: 'World peace today', s: 'World peace today' });
+    expect(anchored.lines[2]).toEqual({ n: 2, a: 'Bye', s: 'Bye' });
+
+    const legacy = JSON.parse(buildJsonUserPrompt(segments, { sourceAnchorLock: false }));
+    expect(legacy.lines[0]).toEqual({ n: 0, t: 'Hello there my friend' });
+    expect(legacy.lines[2]).toEqual({ n: 2, t: 'Bye' });
   });
 
   test('produces a 0-based n index matching array position', () => {
@@ -145,6 +159,72 @@ describe('buildJsonUserPrompt', () => {
 
   test('handles an empty segment list', () => {
     expect(JSON.parse(buildJsonUserPrompt([]))).toEqual({ lines: [] });
+  });
+});
+
+describe('Source-Anchor Lock (Phase 93)', () => {
+  test('extractSourceAnchor handles Latin words, 24-char cap, and CJK/Thai scripts cleanly', () => {
+    expect(extractSourceAnchor('Today we discuss modern web architecture')).toBe(
+      'Today we discuss'
+    );
+    expect(extractSourceAnchor('Supercalifragilisticexpialidocious word here')).toBe(
+      'Supercalifragilisticexpi'
+    );
+    expect(extractSourceAnchor('こんにちは、今日はいい天気ですね！')).toBe('こんにちは今');
+    expect(extractSourceAnchor('')).toBe('');
+    expect(normalizeAnchorText('  Hello, WORLD! ')).toBe('helloworld');
+  });
+
+  test('getProviderJsonConfig includes "a" field in Gemini schema when sourceAnchorLock=true and omits when false', () => {
+    const anchored = getProviderJsonConfig('google', 5, { sourceAnchorLock: true });
+    expect(anchored.responseSchema.properties.lines.items.properties.a).toEqual({ type: 'STRING' });
+    expect(anchored.responseSchema.properties.lines.items.required).toEqual(['n', 'a', 't']);
+
+    const unanchored = getProviderJsonConfig('google', 5, { sourceAnchorLock: false });
+    expect(unanchored.responseSchema.properties.lines.items.properties.a).toBeUndefined();
+    expect(unanchored.responseSchema.properties.lines.items.required).toEqual(['n', 't']);
+  });
+
+  test('parseJsonResponse deterministically realigns -1 and +2 domino shifts via echoed "a" anchors with zero API calls', () => {
+    const segs = [
+      { text: 'Welcome back everyone today' },
+      { text: 'First let us open the editor' },
+      { text: 'Next create a new module' },
+      { text: 'Then write the unit tests' },
+      { text: 'Finally run the build script' },
+    ];
+    // Simulate LLM dropping line 1 and shifting translations 2,3,4 up by -1 into slots 1,2,3!
+    const shiftedResp = JSON.stringify({
+      lines: [
+        { n: 0, a: 'Welcome back everyone', t: 'Chao mung moi nguoi tro lai' },
+        { n: 1, a: 'Next create a', t: 'Tiep theo tao mot module moi' },
+        { n: 2, a: 'Then write the', t: 'Sau do viet cac unit test' },
+        { n: 3, a: 'Finally run the', t: 'Cuoi cung chay script build' },
+      ],
+    });
+
+    const res = parseJsonResponse(shiftedResp, segs);
+    expect(res.usedAnchors).toBe(true);
+    expect(res.anchorRealignments).toBe(3);
+    expect(res.missingIndices).toEqual([1]);
+    expect(res.lines[0]).toBe('Chao mung moi nguoi tro lai');
+    expect(res.lines[1]).toBe('First let us open the editor'); // genuinely missing -> queued
+    expect(res.lines[2]).toBe('Tiep theo tao mot module moi');
+    expect(res.lines[3]).toBe('Sau do viet cac unit test');
+    expect(res.lines[4]).toBe('Cuoi cung chay script build');
+
+    // Also test +2 shift via direct realignBySourceAnchors
+    const shiftPlus2 = realignBySourceAnchors(
+      [
+        { idx: 2, arrayPos: 0, anchor: 'Welcome back everyone', text: 'T0' },
+        { idx: 3, arrayPos: 1, anchor: 'First let us', text: 'T1' },
+      ],
+      segs
+    );
+    expect(shiftPlus2.anchorRealignments).toBe(2);
+    expect(shiftPlus2.lines[0]).toBe('T0');
+    expect(shiftPlus2.lines[1]).toBe('T1');
+    expect(shiftPlus2.missingIndices).toEqual([2, 3, 4]);
   });
 });
 
@@ -187,8 +267,29 @@ describe('getProviderJsonConfig', () => {
     expect(config).toEqual({ responseFormat: { type: 'json_object' } });
   });
 
-  test('provider without JSON mode returns null (anthropic)', () => {
-    expect(getProviderJsonConfig('anthropic', 5)).toBeNull(); // supportsJsonMode: false
+  test('anthropic provider returns strict json_schema config without unsupported minItems/maxItems', () => {
+    const configWithAnchor = getProviderJsonConfig('anthropic', 5, { sourceAnchorLock: true });
+    expect(configWithAnchor).not.toBeNull();
+    expect(configWithAnchor.responseFormat).toBe(true);
+    expect(configWithAnchor.anthropicOutputFormat.type).toBe('json_schema');
+
+    const schema = configWithAnchor.anthropicOutputFormat.schema;
+    expect(schema.type).toBe('object');
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties.lines.minItems).toBeUndefined();
+    expect(schema.properties.lines.maxItems).toBeUndefined();
+    expect(schema.properties.lines.items.additionalProperties).toBe(false);
+    expect(schema.properties.lines.items.required).toEqual(['n', 'a', 't']);
+
+    const configNoAnchor = getProviderJsonConfig('anthropic', 5, { sourceAnchorLock: false });
+    expect(configNoAnchor.anthropicOutputFormat.schema.properties.lines.items.required).toEqual([
+      'n',
+      't',
+    ]);
+  });
+
+  test('provider without JSON mode returns null (openrouter)', () => {
+    expect(getProviderJsonConfig('openrouter', 5)).toBeNull(); // supportsJsonMode: false
   });
 
   test('unknown provider returns null', () => {

@@ -2,6 +2,8 @@ import '../shared/libs/browser-polyfill.js';
 import {
   devWarn,
   RESUME_STORAGE_KEY,
+  RESUME_VIDEO_KEY_PREFIX,
+  RESUME_INDEX_KEY,
   RESUME_SYNC_KEY,
   RESUME_SETTINGS_KEY,
   RESUME_CHANNEL_SPEEDS_KEY,
@@ -20,7 +22,21 @@ export const CHECKPOINT_INTERVAL_SEC = 600;
 export const MAX_BOOKMARKS_PER_VIDEO = 20;
 export const MAX_CHANNEL_SPEEDS = 200;
 export const SYNC_FLUSH_MIN_INTERVAL_MS = 60000;
+export const SYNC_IO_TIMEOUT_MS = 2500;
+export const SYNC_BACKOFF_MS = 5 * 60 * 1000;
 export const SLEEP_TIMER_PRESETS = Object.freeze([15, 30, 45, 60]);
+
+export function resumeVideoKey(videoId) {
+  return `${RESUME_VIDEO_KEY_PREFIX}${videoId}`;
+}
+
+export function isExtensionContextInvalidated(err) {
+  const msg = typeof err === 'string' ? err : err?.message || '';
+  if (/Extension context invalidated/i.test(msg)) return true;
+  const root =
+    typeof browser !== 'undefined' ? browser : typeof chrome !== 'undefined' ? chrome : null;
+  return Boolean(root && root.runtime && !root.runtime.id);
+}
 
 function sanitizePlaybackRate(val) {
   const n = Number(val);
@@ -51,6 +67,37 @@ export function formatCountdown(totalSeconds) {
 
 let writeQueue = Promise.resolve();
 let lastSyncFlushAt = 0;
+let syncBackoffUntil = 0;
+let inFlightMigration = null;
+
+function isSyncBackedOff(now = Date.now()) {
+  return syncBackoffUntil > now;
+}
+
+/**
+ * Guard browser.storage.sync operations with a strict timeout + temporary backoff so
+ * GeckoView / Firefox Android sync stalls (Bugzilla 1625257) never deadlock writeQueue.
+ */
+async function runSyncIo(opFn, opLabel = 'storage.sync') {
+  if (isSyncBackedOff()) {
+    throw new Error(`${opLabel} skipped during sync timeout backoff`);
+  }
+  let timer = null;
+  let timedOut = false;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      syncBackoffUntil = Date.now() + SYNC_BACKOFF_MS;
+      reject(new Error(`${opLabel} timed out after ${SYNC_IO_TIMEOUT_MS}ms`));
+    }, SYNC_IO_TIMEOUT_MS);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  });
+  try {
+    return await Promise.race([Promise.resolve().then(opFn), timeoutPromise]);
+  } finally {
+    if (timer && !timedOut) clearTimeout(timer);
+  }
+}
 
 function enqueueWrite(task) {
   const next = writeQueue.then(task, task);
@@ -190,10 +237,17 @@ export function buildResumeTimelineModel(
   const rec = record && typeof record === 'object' ? record : {};
   const savedLastSec = Math.max(0, Math.floor(Number(rec.lastTimeSec) || 0));
   const liveSec = Math.max(0, Math.floor(Number(currentTimeSec) || 0));
-  const lastSec = savedLastSec > 0 ? savedLastSec : liveSec >= 5 ? liveSec : 0;
-  const isLiveFallback = savedLastSec <= 0 && lastSec > 0;
+  const useLivePlayhead =
+    liveSec >= 5 && (savedLastSec <= 0 || Math.abs(liveSec - savedLastSec) >= 3);
+  const lastSec = useLivePlayhead ? liveSec : savedLastSec > 0 ? savedLastSec : 0;
+  const isLiveFallback = useLivePlayhead && savedLastSec <= 0;
   const activeSec = Math.max(0, Math.floor(Number(rec.lastInteractionTimeSec) || 0));
-  const furthestSec = Math.max(0, Math.floor(Number(rec.furthestTimeSec) || 0));
+  const rawFurthestSec = Math.max(0, Math.floor(Number(rec.furthestTimeSec) || 0), savedLastSec);
+  const furthestSec = liveSec >= 5 ? Math.max(rawFurthestSec, liveSec) : rawFurthestSec;
+  const knownDurationSec = Math.max(
+    Math.floor(Number(rec.durationSec) || 0),
+    Math.floor(Number(durationSec) || 0)
+  );
 
   const rawCheckpoints = Array.isArray(rec.checkpoints) ? rec.checkpoints : [];
   const uniqueCpSecs = [];
@@ -253,6 +307,29 @@ export function buildResumeTimelineModel(
         isCheckpoint: false,
         allowResetToZero: true,
       });
+    } else if (qjNodes.length === 0 && knownDurationSec > 0) {
+      // Newly opened video at 0:00..0:04 with known duration: render Start (and live Current if > 0s)
+      // immediately so Playback Timeline is always visible on active /watch pages.
+      qjNodes.push({
+        id: 'start',
+        kind: 'start',
+        label: msgFn('popupResumeStartLabel', 'Start'),
+        timeSec: 0,
+        primary: liveSec <= 0,
+        isCheckpoint: false,
+        allowResetToZero: true,
+      });
+      if (liveSec > 0) {
+        qjNodes.push({
+          id: 'last',
+          kind: 'last',
+          label: msgFn('popupResumeNowLabel', 'Current'),
+          timeSec: liveSec,
+          primary: true,
+          isCheckpoint: false,
+          allowResetToZero: false,
+        });
+      }
     }
   }
 
@@ -732,43 +809,66 @@ export function buildCompactSyncMap(localMap, maxEntries = MAX_SYNC_VIDEOS) {
   return compact;
 }
 
-async function readMaps() {
-  const { local, sync } = getStorageRoots();
-  let localMap = {};
-  let syncMap = {};
-
-  if (local) {
-    try {
-      const res = await local.get([RESUME_STORAGE_KEY]);
-      if (res && res[RESUME_STORAGE_KEY] && typeof res[RESUME_STORAGE_KEY] === 'object') {
-        localMap = res[RESUME_STORAGE_KEY];
-      }
-    } catch (e) {
-      Logger.warn('ResumeStore', 'Failed reading local resume map', { error: e?.message });
-      devWarn('[YouSub] ResumeStore: Failed reading local map:', e);
-    }
-  }
-
-  if (sync) {
-    try {
-      const res = await sync.get([RESUME_SYNC_KEY]);
-      if (res && res[RESUME_SYNC_KEY] && typeof res[RESUME_SYNC_KEY] === 'object') {
-        syncMap = res[RESUME_SYNC_KEY];
-      }
-    } catch (e) {
-      Logger.warn('ResumeStore', 'Failed reading sync resume map', { error: e?.message });
-    }
-  }
-
-  return { localMap, syncMap };
+function buildIndexEntry(rec) {
+  return {
+    u: Math.round(toFiniteNonNegative(rec?.updatedAt, 0)),
+    d: Math.round(toFiniteNonNegative(rec?.durationSec, 0)),
+    l: Math.round(toFiniteNonNegative(rec?.lastTimeSec, 0)),
+    f: Math.round(toFiniteNonNegative(rec?.furthestTimeSec, 0)),
+    b: Array.isArray(rec?.bookmarks) ? rec.bookmarks.length : 0,
+    t: typeof rec?.title === 'string' ? rec.title.slice(0, 120) : '',
+    c: typeof rec?.channelName === 'string' ? rec.channelName.slice(0, 100) : '',
+  };
 }
 
-async function persistMaps(
-  localMap,
-  syncMap = {},
-  { forceSyncFlush = false, syncEnabled = true, excludeVideoId = null } = {}
+function normalizeIndex(raw) {
+  const out = { v: 2, entries: {} };
+  if (!raw || typeof raw !== 'object' || !raw.entries || typeof raw.entries !== 'object') {
+    return out;
+  }
+  for (const [id, e] of Object.entries(raw.entries)) {
+    if (!id || !e || typeof e !== 'object') continue;
+    out.entries[id] = {
+      u: Math.round(toFiniteNonNegative(e.u, 0)),
+      d: Math.round(toFiniteNonNegative(e.d, 0)),
+      l: Math.round(toFiniteNonNegative(e.l, 0)),
+      f: Math.round(toFiniteNonNegative(e.f, 0)),
+      b: Math.max(0, Math.floor(Number(e.b) || 0)),
+      t: typeof e.t === 'string' ? e.t.slice(0, 120) : '',
+      c: typeof e.c === 'string' ? e.c.slice(0, 100) : '',
+    };
+  }
+  return out;
+}
+
+function pruneIndexEntries(
+  index,
+  historyLimit = MAX_LOCAL_VIDEOS,
+  bookmarkedLimit = MAX_BOOKMARKED_VIDEOS
 ) {
-  const { local, sync } = getStorageRoots();
+  const entries = Object.entries(index?.entries || {});
+  entries.sort((a, b) => (b[1]?.u || 0) - (a[1]?.u || 0));
+
+  const bookmarked = entries.filter(([, e]) => (e?.b || 0) > 0);
+  const plain = entries.filter(([, e]) => (e?.b || 0) === 0);
+
+  const keptBookmarked = bookmarked.slice(0, Math.max(0, bookmarkedLimit));
+  const keptPlain = plain.slice(0, Math.max(0, historyLimit));
+  const keptSet = new Set([...keptBookmarked.map(([id]) => id), ...keptPlain.map(([id]) => id)]);
+
+  const nextEntries = {};
+  const evictedIds = [];
+  for (const [id, entry] of entries) {
+    if (keptSet.has(id)) {
+      nextEntries[id] = entry;
+    } else {
+      evictedIds.push(id);
+    }
+  }
+  return { nextIndex: { v: 2, entries: nextEntries }, evictedIds };
+}
+
+async function getRetentionLimits() {
   let historyLimit = MAX_LOCAL_VIDEOS;
   let bookmarkedLimit = MAX_BOOKMARKED_VIDEOS;
   try {
@@ -782,10 +882,270 @@ async function persistMaps(
   } catch {
     // Fall back to defaults
   }
-  const prunedLocal = pruneRecordsMap(localMap, historyLimit, bookmarkedLimit);
+  return { historyLimit, bookmarkedLimit };
+}
 
+async function migrateLegacyData(local, legacyMap, existingIndexRaw) {
+  if (!local || !legacyMap || typeof legacyMap !== 'object') {
+    return { migratedCount: 0, index: normalizeIndex(existingIndexRaw), recordsById: {} };
+  }
+  if (inFlightMigration) return inFlightMigration;
+
+  const task = (async () => {
+    let baseIndexRaw = existingIndexRaw;
+    if (baseIndexRaw === undefined) {
+      try {
+        const idxRes = await local.get([RESUME_INDEX_KEY]);
+        baseIndexRaw = idxRes?.[RESUME_INDEX_KEY];
+      } catch {
+        baseIndexRaw = null;
+      }
+    }
+    const index = normalizeIndex(baseIndexRaw);
+
+    const legacyIds = Object.keys(legacyMap);
+    const existingV2Map = {};
+    if (legacyIds.length > 0 && Object.keys(index.entries).length > 0) {
+      const overlapKeys = legacyIds.filter((id) => id in index.entries).map(resumeVideoKey);
+      if (overlapKeys.length > 0) {
+        try {
+          const existingRes = await local.get(overlapKeys);
+          for (const id of legacyIds) {
+            const k = resumeVideoKey(id);
+            if (existingRes?.[k]) existingV2Map[id] = existingRes[k];
+          }
+        } catch {
+          // Proceed with legacy records
+        }
+      }
+    }
+
+    const toWrite = {};
+    const recordsById = {};
+    let migratedCount = 0;
+
+    for (const [id, raw] of Object.entries(legacyMap)) {
+      const normLegacy = normalizeVideoRecord(raw, id);
+      if (!normLegacy) continue;
+      const merged = existingV2Map[id]
+        ? mergeRecords(normalizeVideoRecord(existingV2Map[id], id), normLegacy, id)
+        : normLegacy;
+      if (!merged) continue;
+      toWrite[resumeVideoKey(id)] = merged;
+      recordsById[id] = merged;
+      index.entries[id] = buildIndexEntry(merged);
+      migratedCount++;
+    }
+
+    if (migratedCount > 0 || Object.keys(index.entries).length > 0) {
+      toWrite[RESUME_INDEX_KEY] = index;
+      await local.set(toWrite);
+    }
+    await local.remove([RESUME_STORAGE_KEY]).catch(() => {});
+
+    if (migratedCount > 0) {
+      Logger.info('ResumeStore', 'Migrated legacy resume map to per-video keys', {
+        migratedCount,
+      });
+    }
+    return { migratedCount, index, recordsById };
+  })();
+
+  inFlightMigration = task;
+  try {
+    return await task;
+  } finally {
+    if (inFlightMigration === task) {
+      inFlightMigration = null;
+    }
+  }
+}
+
+async function readSyncMap(sync) {
+  if (!sync || isSyncBackedOff()) return {};
+  try {
+    const res = await runSyncIo(() => sync.get([RESUME_SYNC_KEY]), 'storage.sync.get');
+    if (res && res[RESUME_SYNC_KEY] && typeof res[RESUME_SYNC_KEY] === 'object') {
+      return { ...res[RESUME_SYNC_KEY] };
+    }
+  } catch (e) {
+    if (!isExtensionContextInvalidated(e)) {
+      Logger.warn('ResumeStore', 'Failed reading sync resume map', { error: e?.message });
+    }
+  }
+  return {};
+}
+
+async function readLocalVideoAndIndex(local, videoId) {
+  let localRaw = null;
+  let index = { v: 2, entries: {} };
+  if (!local) return { localRaw, index };
+
+  const vKey = resumeVideoKey(videoId);
+  try {
+    const res = await local.get([vKey, RESUME_INDEX_KEY, RESUME_STORAGE_KEY]);
+    if (res && res[RESUME_STORAGE_KEY] && typeof res[RESUME_STORAGE_KEY] === 'object') {
+      const migrated = await migrateLegacyData(
+        local,
+        res[RESUME_STORAGE_KEY],
+        res[RESUME_INDEX_KEY]
+      );
+      index = migrated.index;
+      localRaw = migrated.recordsById[videoId] || res?.[vKey] || null;
+    } else {
+      localRaw = res?.[vKey] || null;
+      index = normalizeIndex(res?.[RESUME_INDEX_KEY]);
+    }
+  } catch (e) {
+    if (isExtensionContextInvalidated(e)) throw e;
+    Logger.warn('ResumeStore', 'Failed reading local video record', { error: e?.message });
+    devWarn('[YouSub] ResumeStore: Failed reading local video record:', e);
+  }
+  return { localRaw, index };
+}
+
+async function readLocalIndex(local) {
+  if (!local) return { v: 2, entries: {} };
+  try {
+    const res = await local.get([RESUME_INDEX_KEY, RESUME_STORAGE_KEY]);
+    if (res && res[RESUME_STORAGE_KEY] && typeof res[RESUME_STORAGE_KEY] === 'object') {
+      const migrated = await migrateLegacyData(
+        local,
+        res[RESUME_STORAGE_KEY],
+        res[RESUME_INDEX_KEY]
+      );
+      return migrated.index;
+    }
+    return normalizeIndex(res?.[RESUME_INDEX_KEY]);
+  } catch (e) {
+    if (!isExtensionContextInvalidated(e)) {
+      Logger.warn('ResumeStore', 'Failed reading local resume index', { error: e?.message });
+      devWarn('[YouSub] ResumeStore: Failed reading local index:', e);
+    }
+    return { v: 2, entries: {} };
+  }
+}
+
+async function readLocalRecordsByIds(local, ids) {
+  const out = {};
+  if (!local || !Array.isArray(ids) || ids.length === 0) return out;
+  const keys = ids.map(resumeVideoKey);
+  try {
+    const res = await local.get(keys);
+    for (const id of ids) {
+      const raw = res?.[resumeVideoKey(id)];
+      if (raw) out[id] = raw;
+    }
+  } catch (e) {
+    if (!isExtensionContextInvalidated(e)) {
+      Logger.warn('ResumeStore', 'Failed reading local video batch', { error: e?.message });
+    }
+  }
+  return out;
+}
+
+async function flushSyncFromIndex(
+  local,
+  sync,
+  index,
+  syncMap = {},
+  { currentRecord = null, excludeVideoId = null } = {}
+) {
+  if (!sync || isSyncBackedOff()) return;
+  try {
+    const sortedLocalIds = Object.entries(index?.entries || {})
+      .sort((a, b) => (b[1]?.u || 0) - (a[1]?.u || 0))
+      .map(([id]) => id)
+      .filter((id) => !excludeVideoId || id !== excludeVideoId);
+
+    const topIds = sortedLocalIds.slice(0, MAX_SYNC_VIDEOS);
+    if (
+      currentRecord?.videoId &&
+      currentRecord.videoId !== excludeVideoId &&
+      !topIds.includes(currentRecord.videoId)
+    ) {
+      topIds.unshift(currentRecord.videoId);
+    }
+
+    const idsToRead = topIds.filter((id) => id !== currentRecord?.videoId);
+    const localBatch = await readLocalRecordsByIds(local, idsToRead);
+    if (currentRecord?.videoId && currentRecord.videoId !== excludeVideoId) {
+      localBatch[currentRecord.videoId] = currentRecord;
+    }
+
+    const combinedForSync = {};
+    const allIds = new Set([...Object.keys(syncMap || {}), ...Object.keys(localBatch)]);
+    for (const id of allIds) {
+      if (excludeVideoId && id === excludeVideoId) continue;
+      const merged = mergeRecords(
+        normalizeVideoRecord(localBatch[id], id),
+        normalizeVideoRecord(syncMap?.[id], id),
+        id
+      );
+      if (merged) combinedForSync[id] = merged;
+    }
+    const compactSync = buildCompactSyncMap(combinedForSync, MAX_SYNC_VIDEOS);
+    await runSyncIo(() => sync.set({ [RESUME_SYNC_KEY]: compactSync }), 'storage.sync.set');
+    lastSyncFlushAt = Date.now();
+  } catch (e) {
+    if (!isExtensionContextInvalidated(e)) {
+      Logger.warn('ResumeStore', 'storage.sync flush failed (continuing with local)', {
+        error: e?.message,
+      });
+    }
+  }
+}
+
+async function persistSingleVideoWrite({
+  local,
+  sync,
+  videoId,
+  record,
+  index,
+  syncMap = {},
+  forceIndexUpdate = false,
+  forceSyncFlush = false,
+  syncEnabled = true,
+}) {
+  const vKey = resumeVideoKey(videoId);
+  const prevIdx = index.entries[videoId] || null;
+  const nextEntry = buildIndexEntry(record);
+  const isFirstEntry = !prevIdx;
+  const metadataOrBookmarksChanged =
+    !prevIdx ||
+    prevIdx.t !== nextEntry.t ||
+    prevIdx.c !== nextEntry.c ||
+    prevIdx.d !== nextEntry.d ||
+    prevIdx.b !== nextEntry.b;
+
+  const shouldUpdateIndex = Boolean(
+    forceIndexUpdate || forceSyncFlush || isFirstEntry || metadataOrBookmarksChanged
+  );
+
+  let nextIndex = index;
   if (local) {
-    await local.set({ [RESUME_STORAGE_KEY]: prunedLocal });
+    if (shouldUpdateIndex) {
+      const draftIndex = {
+        v: 2,
+        entries: {
+          ...index.entries,
+          [videoId]: nextEntry,
+        },
+      };
+      const { historyLimit, bookmarkedLimit } = await getRetentionLimits();
+      const pruned = pruneIndexEntries(draftIndex, historyLimit, bookmarkedLimit);
+      nextIndex = pruned.nextIndex;
+      await local.set({
+        [vKey]: record,
+        [RESUME_INDEX_KEY]: nextIndex,
+      });
+      if (pruned.evictedIds.length > 0) {
+        await local.remove(pruned.evictedIds.map(resumeVideoKey)).catch(() => {});
+      }
+    } else {
+      // Routine 3s timeupdate: write ONLY the single per-video key (~350-500 bytes).
+      await local.set({ [vKey]: record });
+    }
   }
 
   const now = Date.now();
@@ -794,35 +1154,31 @@ async function persistMaps(
     syncEnabled &&
     (forceSyncFlush || now - lastSyncFlushAt >= SYNC_FLUSH_MIN_INTERVAL_MS)
   ) {
-    try {
-      // Preserve records synced from other devices before pruning top-N for storage.sync
-      const combinedForSync = {};
-      const allIds = new Set([...Object.keys(syncMap || {}), ...Object.keys(prunedLocal)]);
-      for (const id of allIds) {
-        if (excludeVideoId && id === excludeVideoId) continue;
-        const merged = mergeRecords(
-          normalizeVideoRecord(prunedLocal[id], id),
-          normalizeVideoRecord(syncMap?.[id], id)
-        );
-        if (merged) combinedForSync[id] = merged;
-      }
-      const compactSync = buildCompactSyncMap(combinedForSync, MAX_SYNC_VIDEOS);
-      await sync.set({ [RESUME_SYNC_KEY]: compactSync });
-      lastSyncFlushAt = now;
-    } catch (e) {
-      Logger.warn('ResumeStore', 'storage.sync flush failed (continuing with local)', {
-        error: e?.message,
-      });
-    }
+    await flushSyncFromIndex(local, sync, nextIndex, syncMap, { currentRecord: record });
   }
-
-  return prunedLocal;
 }
 
 export const PlaybackResumeStore = {
+  async ensureMigrated() {
+    const { local } = getStorageRoots();
+    if (!local || isExtensionContextInvalidated()) return false;
+    try {
+      const res = await local.get([RESUME_STORAGE_KEY, RESUME_INDEX_KEY]);
+      if (res && res[RESUME_STORAGE_KEY] && typeof res[RESUME_STORAGE_KEY] === 'object') {
+        await migrateLegacyData(local, res[RESUME_STORAGE_KEY], res[RESUME_INDEX_KEY]);
+        return true;
+      }
+    } catch (e) {
+      if (!isExtensionContextInvalidated(e)) {
+        Logger.warn('ResumeStore', 'Migration check failed', { error: e?.message });
+      }
+    }
+    return false;
+  },
+
   async getSettings() {
     const { local } = getStorageRoots();
-    if (!local) return { ...DEFAULT_RESUME_SETTINGS };
+    if (!local || isExtensionContextInvalidated()) return { ...DEFAULT_RESUME_SETTINGS };
     try {
       const res = await local.get([RESUME_SETTINGS_KEY]);
       const saved = res && res[RESUME_SETTINGS_KEY];
@@ -831,7 +1187,9 @@ export const PlaybackResumeStore = {
         ...(saved && typeof saved === 'object' ? saved : {}),
       };
     } catch (e) {
-      Logger.warn('ResumeStore', 'Failed loading resume settings', { error: e?.message });
+      if (!isExtensionContextInvalidated(e)) {
+        Logger.warn('ResumeStore', 'Failed loading resume settings', { error: e?.message });
+      }
       return { ...DEFAULT_RESUME_SETTINGS };
     }
   },
@@ -871,10 +1229,30 @@ export const PlaybackResumeStore = {
 
   async getVideoRecord(videoId) {
     if (!videoId) return { localRecord: null, syncRecord: null, mergedRecord: null };
-    const { localMap, syncMap } = await readMaps();
-    const localRecord = normalizeVideoRecord(localMap[videoId], videoId);
+    const { local, sync } = getStorageRoots();
+    let localRaw = null;
+    if (local) {
+      try {
+        const vKey = resumeVideoKey(videoId);
+        const res = await local.get([vKey, RESUME_STORAGE_KEY]);
+        if (res && res[RESUME_STORAGE_KEY] && typeof res[RESUME_STORAGE_KEY] === 'object') {
+          const migrated = await migrateLegacyData(local, res[RESUME_STORAGE_KEY]);
+          localRaw = migrated.recordsById[videoId] || res?.[vKey] || null;
+        } else {
+          localRaw = res?.[vKey] || null;
+        }
+      } catch (e) {
+        if (!isExtensionContextInvalidated(e)) {
+          Logger.warn('ResumeStore', 'Failed reading local video record', { error: e?.message });
+          devWarn('[YouSub] ResumeStore: Failed reading local video record:', e);
+        }
+      }
+    }
+
+    const syncMap = await readSyncMap(sync);
+    const localRecord = normalizeVideoRecord(localRaw, videoId);
     const syncRecord = normalizeVideoRecord(syncMap[videoId], videoId);
-    const mergedRecord = mergeRecords(localRecord, syncRecord);
+    const mergedRecord = mergeRecords(localRecord, syncRecord, videoId);
     return { localRecord, syncRecord, mergedRecord };
   },
 
@@ -892,12 +1270,25 @@ export const PlaybackResumeStore = {
     } = {}
   ) {
     if (!videoId) return null;
+    if (isExtensionContextInvalidated()) {
+      throw new Error('Extension context invalidated');
+    }
 
     return enqueueWrite(async () => {
-      const { localMap, syncMap } = await readMaps();
+      const { local, sync } = getStorageRoots();
+      const { localRaw, index } = await readLocalVideoAndIndex(local, videoId);
+      const now = Date.now();
+      const needsSyncFlush = Boolean(
+        sync &&
+        syncEnabled &&
+        (forceSyncFlush || now - lastSyncFlushAt >= SYNC_FLUSH_MIN_INTERVAL_MS)
+      );
+      const syncMap = sync && (needsSyncFlush || !localRaw) ? await readSyncMap(sync) : {};
+
       const prev = mergeRecords(
-        normalizeVideoRecord(localMap[videoId], videoId),
-        normalizeVideoRecord(syncMap[videoId], videoId)
+        normalizeVideoRecord(localRaw, videoId),
+        normalizeVideoRecord(syncMap[videoId], videoId),
+        videoId
       );
 
       const safeCurrent = toFiniteNonNegative(currentTimeSec, 0);
@@ -913,7 +1304,6 @@ export const PlaybackResumeStore = {
         return prev;
       }
 
-      const now = Date.now();
       const base = prev || {
         videoId,
         title: '',
@@ -974,8 +1364,17 @@ export const PlaybackResumeStore = {
         createdAt: base.createdAt || now,
       };
 
-      localMap[videoId] = updated;
-      await persistMaps(localMap, syncMap, { forceSyncFlush, syncEnabled });
+      await persistSingleVideoWrite({
+        local,
+        sync,
+        videoId,
+        record: updated,
+        index,
+        syncMap,
+        forceIndexUpdate: false,
+        forceSyncFlush,
+        syncEnabled,
+      });
       return updated;
     });
   },
@@ -987,10 +1386,13 @@ export const PlaybackResumeStore = {
     if (!videoId) return null;
 
     return enqueueWrite(async () => {
-      const { localMap, syncMap } = await readMaps();
+      const { local, sync } = getStorageRoots();
+      const { localRaw, index } = await readLocalVideoAndIndex(local, videoId);
+      const syncMap = await readSyncMap(sync);
       const prev = mergeRecords(
-        normalizeVideoRecord(localMap[videoId], videoId),
-        normalizeVideoRecord(syncMap[videoId], videoId)
+        normalizeVideoRecord(localRaw, videoId),
+        normalizeVideoRecord(syncMap[videoId], videoId),
+        videoId
       );
 
       const now = Date.now();
@@ -1038,8 +1440,17 @@ export const PlaybackResumeStore = {
         updatedAt: now,
       };
 
-      localMap[videoId] = updated;
-      await persistMaps(localMap, syncMap, { forceSyncFlush: true, syncEnabled: true });
+      await persistSingleVideoWrite({
+        local,
+        sync,
+        videoId,
+        record: updated,
+        index,
+        syncMap,
+        forceIndexUpdate: true,
+        forceSyncFlush: true,
+        syncEnabled: true,
+      });
       Logger.info('ResumeStore', 'Bookmark added', {
         videoId,
         timeSec: safeTime,
@@ -1053,10 +1464,13 @@ export const PlaybackResumeStore = {
     if (!videoId || !bookmarkId) return null;
 
     return enqueueWrite(async () => {
-      const { localMap, syncMap } = await readMaps();
+      const { local, sync } = getStorageRoots();
+      const { localRaw, index } = await readLocalVideoAndIndex(local, videoId);
+      const syncMap = await readSyncMap(sync);
       const prev = mergeRecords(
-        normalizeVideoRecord(localMap[videoId], videoId),
-        normalizeVideoRecord(syncMap[videoId], videoId)
+        normalizeVideoRecord(localRaw, videoId),
+        normalizeVideoRecord(syncMap[videoId], videoId),
+        videoId
       );
       if (!prev) return null;
 
@@ -1065,8 +1479,17 @@ export const PlaybackResumeStore = {
         bookmarks: prev.bookmarks.filter((b) => b.id !== bookmarkId),
         updatedAt: Date.now(),
       };
-      localMap[videoId] = updated;
-      await persistMaps(localMap, syncMap, { forceSyncFlush: true, syncEnabled: true });
+      await persistSingleVideoWrite({
+        local,
+        sync,
+        videoId,
+        record: updated,
+        index,
+        syncMap,
+        forceIndexUpdate: true,
+        forceSyncFlush: true,
+        syncEnabled: true,
+      });
       return updated;
     });
   },
@@ -1075,10 +1498,13 @@ export const PlaybackResumeStore = {
     if (!videoId || !bookmarkId) return null;
 
     return enqueueWrite(async () => {
-      const { localMap, syncMap } = await readMaps();
+      const { local, sync } = getStorageRoots();
+      const { localRaw, index } = await readLocalVideoAndIndex(local, videoId);
+      const syncMap = localRaw ? {} : await readSyncMap(sync);
       const prev = mergeRecords(
-        normalizeVideoRecord(localMap[videoId], videoId),
-        normalizeVideoRecord(syncMap[videoId], videoId)
+        normalizeVideoRecord(localRaw, videoId),
+        normalizeVideoRecord(syncMap[videoId], videoId),
+        videoId
       );
       if (!prev) return null;
 
@@ -1099,8 +1525,17 @@ export const PlaybackResumeStore = {
         bookmarks,
         updatedAt: Date.now(),
       };
-      localMap[videoId] = updated;
-      await persistMaps(localMap, syncMap, { forceSyncFlush: false, syncEnabled: true });
+      await persistSingleVideoWrite({
+        local,
+        sync,
+        videoId,
+        record: updated,
+        index,
+        syncMap,
+        forceIndexUpdate: true,
+        forceSyncFlush: false,
+        syncEnabled: true,
+      });
       return updated;
     });
   },
@@ -1112,14 +1547,21 @@ export const PlaybackResumeStore = {
   ) {
     const safeRate = sanitizePlaybackRate(playbackRate);
     if (!videoId || safeRate === null) return null;
+    if (isExtensionContextInvalidated()) {
+      throw new Error('Extension context invalidated');
+    }
 
     return enqueueWrite(async () => {
-      const { localMap, syncMap } = await readMaps();
-      const prev = mergeRecords(
-        normalizeVideoRecord(localMap[videoId], videoId),
-        normalizeVideoRecord(syncMap[videoId], videoId)
-      );
+      const { local, sync } = getStorageRoots();
+      const { localRaw, index } = await readLocalVideoAndIndex(local, videoId);
       const now = Date.now();
+      const needsSyncFlush = Boolean(sync && now - lastSyncFlushAt >= SYNC_FLUSH_MIN_INTERVAL_MS);
+      const syncMap = sync && (needsSyncFlush || !localRaw) ? await readSyncMap(sync) : {};
+      const prev = mergeRecords(
+        normalizeVideoRecord(localRaw, videoId),
+        normalizeVideoRecord(syncMap[videoId], videoId),
+        videoId
+      );
       const cleanChannel =
         typeof channelName === 'string' && channelName.trim()
           ? channelName.trim().slice(0, 100)
@@ -1149,11 +1591,19 @@ export const PlaybackResumeStore = {
         playbackRate: safeRate,
         updatedAt: now,
       };
-      localMap[videoId] = updated;
-      await persistMaps(localMap, syncMap, { forceSyncFlush: false, syncEnabled: true });
+      await persistSingleVideoWrite({
+        local,
+        sync,
+        videoId,
+        record: updated,
+        index,
+        syncMap,
+        forceIndexUpdate: false,
+        forceSyncFlush: false,
+        syncEnabled: true,
+      });
 
       const chKey = normalizeChannelKey(cleanChannel);
-      const { local } = getStorageRoots();
       if (chKey && local) {
         try {
           const res = await local.get([RESUME_CHANNEL_SPEEDS_KEY]);
@@ -1199,20 +1649,36 @@ export const PlaybackResumeStore = {
   },
 
   async listRecentVideos(limit = 20) {
-    const { localMap, syncMap } = await readMaps();
-    const allIds = new Set([...Object.keys(localMap), ...Object.keys(syncMap)]);
-    const records = [];
+    const safeLimit = Math.max(0, Number(limit) || 0);
+    if (safeLimit === 0) return [];
+    const { local, sync } = getStorageRoots();
+    const [index, syncMap] = await Promise.all([readLocalIndex(local), readSyncMap(sync)]);
+    const allIds = Array.from(new Set([...Object.keys(index.entries), ...Object.keys(syncMap)]));
+    if (allIds.length === 0) return [];
 
-    for (const id of allIds) {
+    allIds.sort((a, b) => {
+      const ua = Math.max(index.entries[a]?.u || 0, syncMap[a]?.u || 0);
+      const ub = Math.max(index.entries[b]?.u || 0, syncMap[b]?.u || 0);
+      return ub - ua;
+    });
+
+    const candidateIds =
+      safeLimit < allIds.length ? allIds.slice(0, Math.min(allIds.length, safeLimit + 20)) : allIds;
+    const localIdsToFetch = candidateIds.filter((id) => id in index.entries);
+    const localBatch = await readLocalRecordsByIds(local, localIdsToFetch);
+
+    const records = [];
+    for (const id of candidateIds) {
       const merged = mergeRecords(
-        normalizeVideoRecord(localMap[id], id),
-        normalizeVideoRecord(syncMap[id], id)
+        normalizeVideoRecord(localBatch[id], id),
+        normalizeVideoRecord(syncMap[id], id),
+        id
       );
       if (merged) records.push(merged);
     }
 
     records.sort((a, b) => b.updatedAt - a.updatedAt);
-    return records.slice(0, Math.max(0, limit));
+    return records.slice(0, safeLimit);
   },
 
   /**
@@ -1221,25 +1687,63 @@ export const PlaybackResumeStore = {
    * @returns {Promise<Object[]>}
    */
   async listBookmarkedVideos() {
-    const all = await this.listRecentVideos(Number.MAX_SAFE_INTEGER);
+    const { local, sync } = getStorageRoots();
+    const [index, syncMap] = await Promise.all([readLocalIndex(local), readSyncMap(sync)]);
+
+    const bookmarkedIds = new Set();
+    for (const [id, entry] of Object.entries(index.entries)) {
+      if ((entry?.b || 0) > 0) bookmarkedIds.add(id);
+    }
+    for (const [id, raw] of Object.entries(syncMap)) {
+      if (Array.isArray(raw?.bookmarks) && raw.bookmarks.length > 0) {
+        bookmarkedIds.add(id);
+      }
+    }
+
+    const idList = Array.from(bookmarkedIds);
+    if (idList.length === 0) return [];
+
+    const localIdsToFetch = idList.filter((id) => id in index.entries);
+    const localBatch = await readLocalRecordsByIds(local, localIdsToFetch);
+
+    const records = [];
+    for (const id of idList) {
+      const merged = mergeRecords(
+        normalizeVideoRecord(localBatch[id], id),
+        normalizeVideoRecord(syncMap[id], id),
+        id
+      );
+      if (merged && Array.isArray(merged.bookmarks) && merged.bookmarks.length > 0) {
+        records.push(merged);
+      }
+    }
+
     const latestBm = (rec) =>
       rec.bookmarks.reduce((max, bm) => Math.max(max, bm.createdAt || 0), 0) || rec.updatedAt;
-    return all
-      .filter((rec) => Array.isArray(rec.bookmarks) && rec.bookmarks.length > 0)
-      .sort((a, b) => latestBm(b) - latestBm(a));
+    return records.sort((a, b) => latestBm(b) - latestBm(a));
   },
 
   async clearVideoRecord(videoId) {
     if (!videoId) return;
     return enqueueWrite(async () => {
-      const { localMap, syncMap } = await readMaps();
-      delete localMap[videoId];
+      const { local, sync } = getStorageRoots();
+      const [index, syncMap] = await Promise.all([readLocalIndex(local), readSyncMap(sync)]);
+
+      delete index.entries[videoId];
       delete syncMap[videoId];
-      await persistMaps(localMap, syncMap, {
-        forceSyncFlush: true,
-        syncEnabled: true,
-        excludeVideoId: videoId,
-      });
+
+      if (local) {
+        await local.remove([resumeVideoKey(videoId)]).catch(() => {});
+        if (Object.keys(index.entries).length === 0) {
+          await local.remove([RESUME_INDEX_KEY]).catch(() => {});
+        } else {
+          await local.set({ [RESUME_INDEX_KEY]: index });
+        }
+      }
+
+      if (sync) {
+        await flushSyncFromIndex(local, sync, index, syncMap, { excludeVideoId: videoId });
+      }
     });
   },
 
@@ -1249,33 +1753,60 @@ export const PlaybackResumeStore = {
    */
   async clearHistoryRecords() {
     return enqueueWrite(async () => {
-      const [{ localMap, syncMap }, settings] = await Promise.all([readMaps(), this.getSettings()]);
-      const allIds = new Set([...Object.keys(localMap), ...Object.keys(syncMap)]);
-      const keptLocal = {};
+      const { local, sync } = getStorageRoots();
+      const [index, syncMap, settings] = await Promise.all([
+        readLocalIndex(local),
+        readSyncMap(sync),
+        this.getSettings(),
+      ]);
+      const allIds = new Set([...Object.keys(index.entries), ...Object.keys(syncMap)]);
+      const keptIndexEntries = {};
       const keptSync = {};
+      const removedIds = [];
       let removed = 0;
+
       for (const id of allIds) {
-        const merged = mergeRecords(
-          normalizeVideoRecord(localMap[id], id),
-          normalizeVideoRecord(syncMap[id], id)
-        );
-        if (merged && merged.bookmarks.length > 0) {
-          keptLocal[id] = merged;
+        const hasLocalBm = (index.entries[id]?.b || 0) > 0;
+        const hasSyncBm = Array.isArray(syncMap[id]?.bookmarks) && syncMap[id].bookmarks.length > 0;
+        if (hasLocalBm || hasSyncBm) {
+          if (index.entries[id]) {
+            keptIndexEntries[id] = index.entries[id];
+          }
           if (syncMap[id]) keptSync[id] = syncMap[id];
-        } else if (merged) {
+        } else {
+          removedIds.push(id);
           removed++;
         }
       }
-      const { local, sync } = getStorageRoots();
-      if (Object.keys(keptLocal).length === 0) {
-        if (local) await local.remove([RESUME_STORAGE_KEY]).catch(() => {});
-        if (sync) await sync.remove([RESUME_SYNC_KEY]).catch(() => {});
+
+      if (local && removedIds.length > 0) {
+        await local.remove(removedIds.map(resumeVideoKey)).catch(() => {});
+      }
+
+      const keptIdsCount = Object.keys(keptIndexEntries).length;
+      const nextIndex = { v: 2, entries: keptIndexEntries };
+
+      if (keptIdsCount === 0 && Object.keys(keptSync).length === 0) {
+        if (local) await local.remove([RESUME_INDEX_KEY, RESUME_STORAGE_KEY]).catch(() => {});
+        if (sync && !isSyncBackedOff()) {
+          await runSyncIo(() => sync.remove([RESUME_SYNC_KEY]), 'storage.sync.remove').catch(
+            () => {}
+          );
+        }
         lastSyncFlushAt = 0;
-      } else if (settings.syncEnabled === false) {
-        if (sync) await sync.remove([RESUME_SYNC_KEY]).catch(() => {});
-        await persistMaps(keptLocal, {}, { forceSyncFlush: false, syncEnabled: false });
       } else {
-        await persistMaps(keptLocal, keptSync, { forceSyncFlush: true, syncEnabled: true });
+        if (local) {
+          await local.set({ [RESUME_INDEX_KEY]: nextIndex });
+        }
+        if (settings.syncEnabled === false) {
+          if (sync && !isSyncBackedOff()) {
+            await runSyncIo(() => sync.remove([RESUME_SYNC_KEY]), 'storage.sync.remove').catch(
+              () => {}
+            );
+          }
+        } else if (sync) {
+          await flushSyncFromIndex(local, sync, nextIndex, keptSync);
+        }
       }
       Logger.info('ResumeStore', 'Cleared watch history (bookmarks kept)', { removed });
       return removed;
@@ -1288,21 +1819,45 @@ export const PlaybackResumeStore = {
    */
   async clearAllBookmarks() {
     return enqueueWrite(async () => {
-      const { localMap, syncMap } = await readMaps();
+      const { local } = getStorageRoots();
+      const index = await readLocalIndex(local);
+      const bookmarkedIds = Object.entries(index.entries)
+        .filter(([, entry]) => (entry?.b || 0) > 0)
+        .map(([id]) => id);
+
+      if (bookmarkedIds.length === 0) {
+        Logger.info('ResumeStore', 'Cleared all bookmarks', { removed: 0 });
+        return 0;
+      }
+
+      const localBatch = await readLocalRecordsByIds(local, bookmarkedIds);
       let removed = 0;
-      const nextLocal = {};
-      for (const [id, raw] of Object.entries(localMap)) {
-        const rec = normalizeVideoRecord(raw, id);
+      const toWrite = {};
+
+      for (const id of bookmarkedIds) {
+        const rec = normalizeVideoRecord(localBatch[id], id);
         if (!rec) continue;
         if (rec.bookmarks.length > 0) {
           removed += rec.bookmarks.length;
-          nextLocal[id] = { ...rec, bookmarks: [] };
-        } else {
-          nextLocal[id] = rec;
+          const clearedRec = { ...rec, bookmarks: [] };
+          toWrite[resumeVideoKey(id)] = clearedRec;
+          index.entries[id] = buildIndexEntry(clearedRec);
+        } else if (index.entries[id]) {
+          index.entries[id] = { ...index.entries[id], b: 0 };
         }
       }
-      if (removed > 0) {
-        await persistMaps(nextLocal, syncMap, { forceSyncFlush: false, syncEnabled: false });
+
+      if (removed > 0 && local) {
+        const { historyLimit, bookmarkedLimit } = await getRetentionLimits();
+        const { nextIndex, evictedIds } = pruneIndexEntries(index, historyLimit, bookmarkedLimit);
+        for (const evId of evictedIds) {
+          delete toWrite[resumeVideoKey(evId)];
+        }
+        toWrite[RESUME_INDEX_KEY] = nextIndex;
+        await local.set(toWrite);
+        if (evictedIds.length > 0) {
+          await local.remove(evictedIds.map(resumeVideoKey)).catch(() => {});
+        }
       }
       Logger.info('ResumeStore', 'Cleared all bookmarks', { removed });
       return removed;
@@ -1312,9 +1867,34 @@ export const PlaybackResumeStore = {
   async clearAllRecords() {
     return enqueueWrite(async () => {
       const { local, sync } = getStorageRoots();
-      if (local)
-        await local.remove([RESUME_STORAGE_KEY, RESUME_CHANNEL_SPEEDS_KEY]).catch(() => {});
-      if (sync) await sync.remove([RESUME_SYNC_KEY]).catch(() => {});
+      if (local) {
+        const keysToRemove = new Set([
+          RESUME_INDEX_KEY,
+          RESUME_STORAGE_KEY,
+          RESUME_CHANNEL_SPEEDS_KEY,
+        ]);
+        try {
+          const allLocal = await local.get(null);
+          if (allLocal && typeof allLocal === 'object') {
+            for (const key of Object.keys(allLocal)) {
+              if (key.startsWith(RESUME_VIDEO_KEY_PREFIX)) {
+                keysToRemove.add(key);
+              }
+            }
+          }
+        } catch {
+          const index = await readLocalIndex(local);
+          for (const id of Object.keys(index.entries)) {
+            keysToRemove.add(resumeVideoKey(id));
+          }
+        }
+        await local.remove(Array.from(keysToRemove)).catch(() => {});
+      }
+      if (sync && !isSyncBackedOff()) {
+        await runSyncIo(() => sync.remove([RESUME_SYNC_KEY]), 'storage.sync.remove').catch(
+          () => {}
+        );
+      }
       lastSyncFlushAt = 0;
     });
   },
@@ -1326,10 +1906,14 @@ export const PlaybackResumeStore = {
   formatTimestamp,
   formatCountdown,
   SLEEP_TIMER_PRESETS,
+  resumeVideoKey,
+  isExtensionContextInvalidated,
 
   _resetInternalForTests() {
     writeQueue = Promise.resolve();
     lastSyncFlushAt = 0;
+    syncBackoffUntil = 0;
+    inFlightMigration = null;
   },
 };
 

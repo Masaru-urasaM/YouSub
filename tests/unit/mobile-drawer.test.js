@@ -25,12 +25,13 @@ jest.unstable_mockModule('../../src/content/playback-resume.js', () => ({
   PlaybackResume: mockPlaybackResume,
 }));
 
-const { RESUME_STORAGE_KEY } = await import('../../src/shared/constants.js');
+const { RESUME_STORAGE_KEY, RESUME_VIDEO_KEY_PREFIX } =
+  await import('../../src/shared/constants.js');
 const { PlaybackResumeStore } = await import('../../src/shared/playback-resume-store.js');
 const { MobileDrawer, shouldShowMobileFab, MOBILE_FAB_POS_KEY } =
   await import('../../src/content/mobile-drawer.js');
 
-async function flushMicrotasks(turns = 10) {
+async function flushMicrotasks(turns = 20) {
   for (let i = 0; i < turns; i++) {
     await Promise.resolve();
   }
@@ -252,7 +253,7 @@ describe('MobileDrawer & In-Page Control Pill (Phase 86)', () => {
     const delBmBtn = document.querySelector('.yousub-drawer-bookmark-del');
     delBmBtn.click();
     await flushMicrotasks();
-    const storedAfterDel = chrome.storage.local.store[RESUME_STORAGE_KEY]['vid-mob-1'];
+    const storedAfterDel = chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}vid-mob-1`];
     expect(storedAfterDel.bookmarks).toEqual([]);
 
     // Navigate to Shorts: hides + Bookmark & quick pills while keeping Recent list
@@ -380,5 +381,170 @@ describe('MobileDrawer & In-Page Control Pill (Phase 86)', () => {
     );
     await flushMicrotasks();
     expect(document.getElementById('ys-drawer-bookmark-btn')).not.toBeNull();
+  });
+
+  test('preserves bookmark input DOM & focus across 3s storage ticks and wires Source Mode, Shorts, and section reorder (Phase 97)', async () => {
+    const onChangeSourceMode = jest.fn();
+    chrome.storage.local.store = {
+      yousub_appearance: { showDesktopFab: true, uiTheme: 'light' },
+      yousub_api_keys: [{ provider: 'google', model: 'gemini-2.5-flash', apiKey: 'AIzaTest' }],
+      yousub_panel_order_drawer: ['shorts', 'subs', 'resume', 'tools', 'recent'],
+    };
+
+    MobileDrawer.init({ onChangeSourceMode });
+    await MobileDrawer.onEnter('vid-mob-1');
+    MobileDrawer.open();
+    await flushMicrotasks();
+
+    // DarkReaderShield applied theme to #yousub-mobile-fab-root
+    expect(document.getElementById('yousub-mobile-fab-root').getAttribute('data-ys-theme')).toBe(
+      'light'
+    );
+
+    // Persisted section order applied + reset order button restores default order
+    const sectionsHost = document.getElementById('ys-drawer-sections-host');
+    expect(sectionsHost.firstElementChild.dataset.ysSection).toBe('shorts');
+    document.getElementById('ys-drawer-reset-order-btn').click();
+    await flushMicrotasks();
+    expect(sectionsHost.firstElementChild.dataset.ysSection).toBe('subs');
+
+    // Type inside #ys-drawer-bookmark-note and trigger a 3s playback progress storage tick:
+    // the exact input node, value, and focus MUST be preserved (no full-DOM wipe!)
+    const noteInput = document.getElementById('ys-drawer-bookmark-note');
+    noteInput.focus();
+    noteInput.value = 'Important quote';
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn({ [`${RESUME_VIDEO_KEY_PREFIX}vid-mob-1`]: { newValue: { lastTimeSec: 1205 } } }, 'local')
+    );
+    await flushMicrotasks();
+    expect(document.getElementById('ys-drawer-bookmark-note')).toBe(noteInput);
+    expect(noteInput.value).toBe('Important quote');
+    expect(document.activeElement).toBe(noteInput);
+
+    // Source mode change inside Drawer
+    const srcSel = document.getElementById('ys-drawer-source-select');
+    srcSel.value = 'transcript_only';
+    srcSel.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+    expect(chrome.storage.local.store.yousub_source_mode).toBe('transcript_only');
+    expect(onChangeSourceMode).toHaveBeenCalledWith('transcript_only');
+
+    // Shorts Hide toggle + Shorts Quality selector inside Drawer
+    const hideShorts = document.getElementById('ys-drawer-hide-shorts-toggle');
+    hideShorts.checked = true;
+    hideShorts.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+    expect(chrome.storage.local.store.yousub_hide_shorts).toBe(true);
+
+    const shortsQuality = document.getElementById('ys-drawer-shorts-quality-select');
+    shortsQuality.value = 'hd720';
+    shortsQuality.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+    expect(chrome.storage.local.store.yousub_shorts_quality).toBe('hd720');
+
+    // On /watch, open-as-watch button is hidden; on /shorts/<id>, it becomes visible
+    expect(
+      document.getElementById('ys-drawer-shorts-open-watch-btn').classList.contains('hidden')
+    ).toBe(true);
+
+    window.history.replaceState({}, '', '/shorts/shMob99');
+    await MobileDrawer.onEnter('shMob99');
+    MobileDrawer.open();
+    await flushMicrotasks();
+    expect(
+      document.getElementById('ys-drawer-shorts-open-watch-btn').classList.contains('hidden')
+    ).toBe(false);
+
+    // Public setters, Escape close, font-dec, pos-slider, resume toggle, and storage live sync
+    MobileDrawer.setTranslationActive(true);
+    MobileDrawer.setDualMode(true);
+    MobileDrawer.setSourceMode('ai_video');
+    MobileDrawer.setBadgeText('5m');
+    MobileDrawer.refresh();
+    await flushMicrotasks();
+    expect(document.getElementById('ys-drawer-source-select').value).toBe('ai_video');
+    expect(document.querySelector('.yousub-fab-badge').textContent).toBe('5m');
+
+    document.getElementById('ys-drawer-font-dec').click();
+    const posSlider = document.getElementById('ys-drawer-pos-slider');
+    posSlider.value = '80';
+    posSlider.dispatchEvent(new Event('input'));
+    document.getElementById('ys-drawer-resume-toggle').click();
+    await flushMicrotasks();
+    expect(chrome.storage.local.store.yousub_appearance.posBottom).toBe(80);
+
+    // Live storage.onChanged sync for source mode, shorts hide/quality, lang, dual, api keys
+    Object.assign(chrome.storage.local.store, {
+      targetLang: 'en',
+      yousub_dual_mode: false,
+      yousub_hide_shorts: false,
+      yousub_shorts_quality: 'hd1080',
+      yousub_source_mode: 'auto',
+      yousub_api_keys: [],
+    });
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn(
+        {
+          targetLang: { newValue: 'en' },
+          yousub_dual_mode: { newValue: false },
+          yousub_hide_shorts: { newValue: false },
+          yousub_shorts_quality: { newValue: 'hd1080' },
+          yousub_source_mode: { newValue: 'auto' },
+          yousub_api_keys: { newValue: [] },
+        },
+        'local'
+      )
+    );
+    await flushMicrotasks();
+    expect(document.getElementById('ys-drawer-shorts-quality-select').value).toBe('hd1080');
+
+    // Escape closes drawer; Hide Floating Pill tears down FAB
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(MobileDrawer.isOpen()).toBe(false);
+    MobileDrawer.open();
+    await flushMicrotasks();
+    document.getElementById('ys-drawer-hide-fab-btn').click();
+    expect(MobileDrawer.isVisible()).toBe(false);
+  });
+
+  test('renders Playback Timeline immediately at 0:02 on new videos and live-ticks every 1.5s while open', async () => {
+    jest.useFakeTimers();
+    chrome.storage.local.store = { yousub_appearance: { showDesktopFab: true } };
+    let liveCurrent = 2;
+    mockPlaybackResume.getCurrentState.mockImplementation(async () => ({
+      videoId: 'vid-live-tick',
+      title: 'New Episode',
+      currentTimeSec: liveCurrent,
+      durationSec: 10722,
+      settings: { enabled: false }, // Even with Auto: OFF, Timeline stays live!
+      record: null,
+    }));
+
+    await MobileDrawer.onEnter('vid-live-tick');
+    MobileDrawer.open();
+    await flushMicrotasks();
+
+    // Timeline visible immediately at 0:02 (Start 0:00 + Current 0:02)
+    expect(document.getElementById('ys-drawer-timeline')).not.toBeNull();
+    let times = Array.from(
+      document.querySelectorAll('#ys-drawer-timeline-tree .yousub-tl-time')
+    ).map((el) => el.textContent);
+    expect(times).toEqual(['0:00', '0:02']);
+
+    // Video advances to 2:03:04 (7384s) while Drawer stays open -> 1.5s ticker updates Timeline!
+    liveCurrent = 7384;
+    await jest.advanceTimersByTimeAsync(1600);
+    await flushMicrotasks();
+
+    times = Array.from(document.querySelectorAll('#ys-drawer-timeline-tree .yousub-tl-time')).map(
+      (el) => el.textContent
+    );
+    expect(times).toEqual(['0:00', '2:03:04']);
+
+    MobileDrawer.close();
+    mockPlaybackResume.getCurrentState.mockClear();
+    await jest.advanceTimersByTimeAsync(3500);
+    expect(mockPlaybackResume.getCurrentState).not.toHaveBeenCalled();
+    jest.useRealTimers();
   });
 });

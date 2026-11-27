@@ -1,5 +1,11 @@
 import '../shared/libs/browser-polyfill.js';
-import { DEFAULT_RESUME_SETTINGS, RESUME_SETTINGS_KEY } from '../shared/constants.js';
+import {
+  DEFAULT_RESUME_SETTINGS,
+  RESUME_SETTINGS_KEY,
+  HIDE_SHORTS_KEY,
+  SHORTS_QUALITY_KEY,
+  SHORTS_QUALITY_OPTIONS,
+} from '../shared/constants.js';
 import { PlaybackResumeStore } from '../shared/playback-resume-store.js';
 import { Logger } from '../shared/logger.js';
 import { getConfirmModalEls, resolveOptionsMsg, showConfirmModal } from './options-modal.js';
@@ -12,7 +18,7 @@ function applySelectValue(selectEl, numValue, defaultVal) {
 }
 
 /**
- * Initialize the Playback Resume & Sync tab inside options.html.
+ * Initialize the Playback Resume, Sync & YouTube Shorts tab inside options.html.
  * @param {() => void} saveIndicatorCallback
  * @param {(key: string, fallback?: string) => string} [i18nFn]
  */
@@ -25,12 +31,38 @@ export async function initResumeTab(saveIndicatorCallback, i18nFn) {
   const minDurationSelect = document.getElementById('resume-min-duration');
   const historyLimitSelect = document.getElementById('resume-history-limit');
   const bookmarkedLimitSelect = document.getElementById('resume-bookmarked-limit');
+  const hideShortsInput = document.getElementById('options-hide-shorts');
+  const shortsQualitySelect = document.getElementById('options-shorts-quality');
 
   if (!enabledInput && !syncInput && !preventResetInput && !rewindSelect && !minDurationSelect) {
     return null;
   }
 
+  if (shortsQualitySelect && shortsQualitySelect.options.length === 0) {
+    SHORTS_QUALITY_OPTIONS.forEach((optCfg) => {
+      const opt = document.createElement('option');
+      opt.value = optCfg.id;
+      opt.textContent = optCfg.label;
+      shortsQualitySelect.appendChild(opt);
+    });
+  }
+
   const modalEls = getConfirmModalEls();
+
+  async function loadShortsIntoForm() {
+    if (!hideShortsInput && !shortsQualitySelect) return;
+    try {
+      const res = await browser.storage.local.get([HIDE_SHORTS_KEY, SHORTS_QUALITY_KEY]);
+      if (hideShortsInput) hideShortsInput.checked = Boolean(res?.[HIDE_SHORTS_KEY]);
+      if (shortsQualitySelect) {
+        const val = res?.[SHORTS_QUALITY_KEY] || 'auto';
+        const valid = SHORTS_QUALITY_OPTIONS.some((o) => o.id === val);
+        shortsQualitySelect.value = valid ? val : 'auto';
+      }
+    } catch {
+      /* ignore */
+    }
+  }
 
   async function loadSettingsIntoForm() {
     const settings = await PlaybackResumeStore.getSettings();
@@ -54,6 +86,7 @@ export async function initResumeTab(saveIndicatorCallback, i18nFn) {
       settings.bookmarkedLimit,
       DEFAULT_RESUME_SETTINGS.bookmarkedLimit
     );
+    await loadShortsIntoForm();
     return settings;
   }
 
@@ -125,6 +158,22 @@ export async function initResumeTab(saveIndicatorCallback, i18nFn) {
     });
   }
 
+  if (hideShortsInput) {
+    hideShortsInput.addEventListener('change', async () => {
+      await browser.storage.local.set({ [HIDE_SHORTS_KEY]: Boolean(hideShortsInput.checked) });
+      if (typeof saveIndicatorCallback === 'function') saveIndicatorCallback();
+    });
+  }
+
+  if (shortsQualitySelect) {
+    shortsQualitySelect.addEventListener('change', async () => {
+      await browser.storage.local.set({
+        [SHORTS_QUALITY_KEY]: shortsQualitySelect.value || 'auto',
+      });
+      if (typeof saveIndicatorCallback === 'function') saveIndicatorCallback();
+    });
+  }
+
   const clearActions = [
     {
       btn: document.getElementById('clear-resume-history-btn'),
@@ -173,8 +222,11 @@ export async function initResumeTab(saveIndicatorCallback, i18nFn) {
   }
 
   const onStorageChanged = (changes, area) => {
-    if (area === 'local' && changes && RESUME_SETTINGS_KEY in changes) {
+    if (area !== 'local' || !changes) return;
+    if (RESUME_SETTINGS_KEY in changes) {
       loadSettingsIntoForm().catch(() => {});
+    } else if (HIDE_SHORTS_KEY in changes || SHORTS_QUALITY_KEY in changes) {
+      loadShortsIntoForm().catch(() => {});
     }
   };
 

@@ -22,9 +22,17 @@ const CASCADE_TOKEN_WEIGHT = 0.4;
 const CASCADE_BOUNDARY_WEIGHT = 0.3;
 const CASCADE_LENGTH_WEIGHT = 0.3;
 const CASCADE_MIN_BATCH_SIZE = 5;
-const TOKEN_REGEX = /\b[A-Z]{2,}\b|\b\d[\d.,]*\b/g;
-const TERMINAL_PUNCT_REGEX = /[.?!]$/;
+const MAX_CASCADE_SPAN = 12;
+const LENGTH_CORR_WINDOW_SIZE = 6;
+const LENGTH_CORR_MAX_SHIFT = 3;
+const TOKEN_REGEX = /(?<![A-Za-z])[A-Z]{2,}(?![A-Za-z])|\d+(?:[.,]\d+)*%?/g;
+const TERMINAL_PUNCT_REGEX = /[.?!。？！]$/;
 const CJK_REGEX = /[぀-ゟ゠-ヿ一-鿿가-힯]/;
+
+function normalizeFullWidthAscii(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text.replace(/[\uFF01-\uFF5E]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+}
 
 function wordCount(text) {
   if (!text) return 0;
@@ -137,17 +145,18 @@ function computeWordOverlap(a, b) {
 }
 
 function extractPreservedTokens(text) {
-  if (!text || CJK_REGEX.test(text)) return [];
-  const matches = text.match(TOKEN_REGEX);
+  if (!text || typeof text !== 'string') return [];
+  const normalized = normalizeFullWidthAscii(text);
+  const matches = normalized.match(TOKEN_REGEX);
   return matches ? [...new Set(matches)] : [];
 }
 
 function computeTokenAnchorScore(inputTokens, outputLine, prevOutput, nextOutput) {
   if (!inputTokens || inputTokens.length === 0) return null;
 
-  const outputLower = (outputLine || '').toLowerCase();
-  const prevLower = (prevOutput || '').toLowerCase();
-  const nextLower = (nextOutput || '').toLowerCase();
+  const outputLower = normalizeFullWidthAscii(outputLine || '').toLowerCase();
+  const prevLower = normalizeFullWidthAscii(prevOutput || '').toLowerCase();
+  const nextLower = normalizeFullWidthAscii(nextOutput || '').toLowerCase();
 
   let misplaced = 0;
   for (const token of inputTokens) {
@@ -236,8 +245,10 @@ function detectCascadeShifts(segments, outputLines) {
       const inputTokens = extractPreservedTokens(segments[i].text);
       let direction = 1;
       if (inputTokens.length > 0) {
-        const prevLower = (i > 0 ? outputLines[i - 1] : '').toLowerCase();
-        const nextLower = (i < outputLines.length - 1 ? outputLines[i + 1] : '').toLowerCase();
+        const prevLower = normalizeFullWidthAscii(i > 0 ? outputLines[i - 1] : '').toLowerCase();
+        const nextLower = normalizeFullWidthAscii(
+          i < outputLines.length - 1 ? outputLines[i + 1] : ''
+        ).toLowerCase();
         let inPrev = 0,
           inNext = 0;
         for (const token of inputTokens) {
@@ -252,6 +263,201 @@ function detectCascadeShifts(segments, outputLines) {
   }
 
   return cascades;
+}
+
+function pearsonCorrelation(arrA, arrB) {
+  const n = Math.min(arrA.length, arrB.length);
+  if (n < 4) return { corr: 0, stdA: 0, stdB: 0 };
+  let sumA = 0;
+  let sumB = 0;
+  for (let i = 0; i < n; i++) {
+    sumA += arrA[i];
+    sumB += arrB[i];
+  }
+  const meanA = sumA / n;
+  const meanB = sumB / n;
+  let cov = 0;
+  let varA = 0;
+  let varB = 0;
+  for (let i = 0; i < n; i++) {
+    const da = arrA[i] - meanA;
+    const db = arrB[i] - meanB;
+    cov += da * db;
+    varA += da * da;
+    varB += db * db;
+  }
+  const stdA = Math.sqrt(varA / n);
+  const stdB = Math.sqrt(varB / n);
+  if (stdA === 0 || stdB === 0) return { corr: 0, stdA, stdB };
+  return { corr: cov / (n * stdA * stdB), stdA, stdB };
+}
+
+/**
+ * Zero-token sliding-window length cross-correlation detector for systematic
+ * domino shifts (+/-1..+/-3 lines) when source anchors and RoughTranslator are absent.
+ */
+function detectLengthCorrelationShift(
+  segments,
+  outputLines,
+  { windowSize = LENGTH_CORR_WINDOW_SIZE, maxShift = LENGTH_CORR_MAX_SHIFT } = {}
+) {
+  const N = Math.min(segments?.length || 0, outputLines?.length || 0);
+  const W = Math.max(5, windowSize);
+  if (N < W + 1) {
+    return { detected: false, shift: 0, pendingIndices: [], correlation: 0 };
+  }
+
+  const srcLens = segments.slice(0, N).map((s) => wordCount(s?.text || ''));
+  const outLens = outputLines.slice(0, N).map((line) => wordCount(line || ''));
+
+  const hits = [];
+  for (let start = 0; start <= N - W; start++) {
+    const sWin = srcLens.slice(start, start + W);
+    const oWin0 = outLens.slice(start, start + W);
+    const base = pearsonCorrelation(sWin, oWin0);
+    if (base.stdA < 1.5 || base.stdB < 1.5) continue;
+    if (base.corr > 0.35) continue;
+
+    let bestDelta = 0;
+    let bestCorr = base.corr;
+    for (let delta = -maxShift; delta <= maxShift; delta++) {
+      if (delta === 0) continue;
+      if (start + delta < 0 || start + delta + W > N) continue;
+      const oWinD = outLens.slice(start + delta, start + delta + W);
+      const res = pearsonCorrelation(sWin, oWinD);
+      if (res.stdB < 1.5) continue;
+      if (res.corr > bestCorr) {
+        bestCorr = res.corr;
+        bestDelta = delta;
+      }
+    }
+
+    if (bestDelta !== 0 && bestCorr >= 0.85 && bestCorr - base.corr >= 0.55) {
+      hits.push({
+        start,
+        end: start + W - 1,
+        delta: bestDelta,
+        corr: bestCorr,
+        baseCorr: base.corr,
+      });
+    }
+  }
+
+  if (hits.length === 0) {
+    return { detected: false, shift: 0, pendingIndices: [], correlation: 0 };
+  }
+
+  // Group hits by delta and pick strongest direction
+  const byDelta = new Map();
+  for (const h of hits) {
+    if (!byDelta.has(h.delta)) byDelta.set(h.delta, []);
+    byDelta.get(h.delta).push(h);
+  }
+
+  let chosenDelta = 0;
+  let chosenHits = [];
+  for (const [delta, group] of byDelta.entries()) {
+    if (group.length > chosenHits.length) {
+      chosenDelta = delta;
+      chosenHits = group;
+    }
+  }
+
+  const strongSingle =
+    chosenHits.length === 1 &&
+    chosenHits[0].corr >= 0.9 &&
+    chosenHits[0].corr - chosenHits[0].baseCorr >= 0.65;
+  if (chosenHits.length < 2 && !strongSingle) {
+    return { detected: false, shift: 0, pendingIndices: [], correlation: 0 };
+  }
+
+  const spanStart = Math.max(
+    0,
+    Math.min(...chosenHits.map((h) => h.start), ...chosenHits.map((h) => h.start + chosenDelta))
+  );
+  const spanEnd = Math.min(
+    N - 1,
+    Math.max(...chosenHits.map((h) => h.end), ...chosenHits.map((h) => h.end + chosenDelta))
+  );
+  const cappedEnd = Math.min(spanEnd, spanStart + MAX_CASCADE_SPAN - 1);
+  const pendingIndices = [];
+  for (let i = spanStart; i <= cappedEnd; i++) {
+    pendingIndices.push(i);
+  }
+
+  const maxCorr = Math.max(...chosenHits.map((h) => h.corr));
+  return {
+    detected: pendingIndices.length > 0,
+    shift: chosenDelta,
+    startIndex: spanStart,
+    endIndex: cappedEnd,
+    pendingIndices,
+    correlation: maxCorr,
+  };
+}
+
+function expandCascadePendingIndices(cascades, segments, outputLines) {
+  const N = segments.length;
+  const medianRatio = computeMedianRatio(segments, outputLines);
+  const pendingSet = new Set();
+
+  // Sort cascades by position
+  const sorted = [...cascades].sort((a, b) => a.position - b.position);
+
+  for (let c = 0; c < sorted.length; c++) {
+    const { position, direction } = sorted[c];
+    const step = direction === -1 ? -1 : 1;
+    let spanCount = 0;
+
+    const addIdx = (idx) => {
+      if (Number.isInteger(idx) && idx >= 0 && idx < N) {
+        if (!pendingSet.has(idx)) {
+          pendingSet.add(idx);
+          spanCount++;
+        }
+      }
+    };
+
+    addIdx(position);
+    addIdx(position + step);
+
+    // Bridge gap to next cascade anchor in the same direction within <= 4 lines
+    if (c + 1 < sorted.length && sorted[c + 1].direction === direction) {
+      const gap = sorted[c + 1].position - position;
+      if (gap > 1 && gap <= 4) {
+        for (
+          let k = position + 1;
+          k < sorted[c + 1].position && spanCount < MAX_CASCADE_SPAN;
+          k++
+        ) {
+          addIdx(k);
+        }
+      }
+    }
+
+    // Extend along shift direction through contiguous anomalous lines until convergence
+    let cursor = position + step * 2;
+    while (cursor >= 0 && cursor < N && spanCount < MAX_CASCADE_SPAN) {
+      const line = outputLines[cursor];
+      const isEmpty = !line || !line.trim();
+      const boundaryScore = computeBoundaryAlignmentScore(segments[cursor].text, line);
+      const lengthScore = computeLengthOutlierScore(
+        wordCount(segments[cursor].text),
+        wordCount(line),
+        medianRatio
+      );
+      const tokenCheck = _computeLineCascadeScore(cursor, segments, outputLines, medianRatio);
+      const isAnomalous =
+        isEmpty ||
+        tokenCheck.score >= CASCADE_SCORE_THRESHOLD ||
+        (boundaryScore === 1.0 && lengthScore >= 0.45);
+      if (!isAnomalous) break;
+      addIdx(cursor);
+      cursor += step;
+    }
+  }
+
+  return [...pendingSet].sort((a, b) => a - b);
 }
 
 function detectTailAnomalies(outputLines, segments = null) {
@@ -272,9 +478,15 @@ function detectTailAnomalies(outputLines, segments = null) {
       segments[i] &&
       segments[i - 1] &&
       segments[i].text === segments[i - 1].text;
+    const sameSourceAsNext =
+      Array.isArray(segments) &&
+      segments[i] &&
+      segments[i + 1] &&
+      segments[i].text === segments[i + 1].text;
     const isDuplicate = line && line === outputLines[i - 1] && !sameSourceAsPrev;
     const overlapNext =
       i < outputLines.length - 1 &&
+      !sameSourceAsNext &&
       computeWordOverlap(line, outputLines[i + 1]) > TAIL_OVERLAP_THRESHOLD;
     const overlapPrev =
       i > 1 &&
@@ -509,6 +721,7 @@ export const MergeFixer = {
     const lines = [...outputLines];
     const N = segments.length;
     const isIndexedJson = Boolean(fixOptions && fixOptions.isIndexedJson);
+    const anchorsVerified = Boolean(fixOptions && fixOptions.anchorsVerified);
 
     // Positional shift realignment (buildRealignment) can ONLY apply to unindexed text output;
     // in JSON indexed mode every item carries an explicit slot `n`, so inserting blank slots
@@ -549,20 +762,10 @@ export const MergeFixer = {
 
     const cascades = detectCascadeShifts(segments, lines);
     if (cascades.length > 0) {
-      // Fix A1b: In JSON/indexed mode, never call buildRealignment() for cascade shifts
+      // Fix A1b & Phase 93: In JSON/indexed mode, never call buildRealignment() for cascade shifts
       // because inserting blank slots shifts every subsequent valid line down by +1..+K.
-      // Instead, clear and queue only the flagged [position, neighbor] indices in-place.
-      const pendingSet = new Set();
-      for (const { position, direction } of cascades) {
-        if (Number.isInteger(position) && position >= 0 && position < N) {
-          pendingSet.add(position);
-        }
-        const neighbor = position + (direction === -1 ? -1 : 1);
-        if (Number.isInteger(neighbor) && neighbor >= 0 && neighbor < N) {
-          pendingSet.add(neighbor);
-        }
-      }
-      const pendingIndices = [...pendingSet].sort((a, b) => a - b);
+      // Instead, clear and queue the full contiguous shifted span [k..convergence] (<= 12 lines) in-place.
+      const pendingIndices = expandCascadePendingIndices(cascades, segments, lines);
       for (const idx of pendingIndices) {
         lines[idx] = '';
       }
@@ -571,7 +774,53 @@ export const MergeFixer = {
         pendingIndices,
         batchSize: N,
       });
-      return { lines, pendingIndices };
+      return { lines, pendingIndices, cascadeShifts: cascades.length };
+    }
+
+    // Phase 93: Zero-token sliding-window length cross-correlation fallback when source anchors
+    // were absent or disabled — catches systematic +/-1..+/-3 domino shifts without RoughTranslator.
+    if (!anchorsVerified) {
+      const corrShift = detectLengthCorrelationShift(segments, lines);
+      if (corrShift.detected && corrShift.pendingIndices.length > 0) {
+        for (const idx of corrShift.pendingIndices) {
+          lines[idx] = '';
+        }
+        Logger.info('MergeFixer', '[LENGTH_CORR] Systematic domino shift detected', {
+          shift: corrShift.shift,
+          correlation: Number(corrShift.correlation.toFixed(3)),
+          pendingIndices: corrShift.pendingIndices,
+          batchSize: N,
+        });
+        return { lines, pendingIndices: corrShift.pendingIndices, cascadeShifts: 1 };
+      }
+
+      // Guarded JSON-mode tail anomaly scan when anchors are absent (duplicate/empty/repetitive tail collapse)
+      if (isIndexedJson && N >= CASCADE_MIN_BATCH_SIZE) {
+        const tailBadIndices = [];
+        for (let idx = N - 1; idx > 0 && tailBadIndices.length < MAX_CASCADE_SPAN; idx--) {
+          const line = lines[idx];
+          const isEmpty = !line || !line.trim();
+          const sameSourceAsPrev =
+            segments[idx] && segments[idx - 1] && segments[idx].text === segments[idx - 1].text;
+          const isDuplicate = Boolean(line && line === lines[idx - 1] && !sameSourceAsPrev);
+          const hasRep = detectInternalRepetition(line);
+          if (isEmpty || isDuplicate || hasRep) {
+            tailBadIndices.unshift(idx);
+          } else {
+            break;
+          }
+        }
+        if (tailBadIndices.length >= 2) {
+          for (const idx of tailBadIndices) {
+            lines[idx] = '';
+          }
+          Logger.info('MergeFixer', '[TAIL_ANOMALY] JSON-mode tail collapse queued in-place', {
+            tailCount: tailBadIndices.length,
+            pendingIndices: tailBadIndices,
+          });
+          return { lines, pendingIndices: tailBadIndices, cascadeShifts: 1 };
+        }
+      }
     }
 
     for (let pass = 0; pass < MAX_FIX_PASSES; pass++) {
@@ -738,7 +987,7 @@ export const MergeFixer = {
       );
     }
 
-    return { lines, pendingIndices: [] };
+    return { lines, pendingIndices: [], cascadeShifts: 0 };
   },
 };
 
@@ -759,5 +1008,7 @@ export const _internals = {
   computeLengthOutlierScore,
   computeMedianRatio,
   detectCascadeShifts,
+  detectLengthCorrelationShift,
+  expandCascadePendingIndices,
   _computeLineCascadeScore,
 };

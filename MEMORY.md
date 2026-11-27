@@ -1,9 +1,9 @@
 # AI Memory — YouSub Project
 
 ## Project Overview
-**Status**: All Planned Milestones & Post-M9 Polishing COMPLETE (`v0.2.7`) — **Firefox Add-ons AMO** (`addons.mozilla.org/addon/yousub/`, Desktop + Android `>= 128.0`) & **Chrome Web Store** (`jlpgmjpekhnlncfdkmddoienleiljehk`) (2026-11-19). Latest verified: **802/802 tests green** (**54** suites, `87.75%` stmts / `72.77%` branches / `84.64%` funcs / `90.4%` lines), ESLint `0`, Prettier clean, Chrome & Firefox `v0.2.7` ZIPs (`85` files, `0.77 MB`) `[VERIFY OK]`. Privacy Gist `15f9846972ccb68a120d29e988f42847` synced. Public GitHub repo `Masaru-urasaM/YouSub` (GNU AGPL-3.0-only).
-**Current Milestone**: Post-M9 Complete (`v0.2.7`) — Categorized Feature Controls, Bookmarks Tab, Auto Style, Linear Timeline, Horizontal Overlay, 24h Quota Model Rotation & Furthest Auto-Resume (Decision 25)
-**Last Updated**: 2026-11-19
+**Status**: Milestone 10 + `v0.3.0` Release COMPLETE (`v0.3.0`) — **Firefox Add-ons AMO** (`addons.mozilla.org/addon/yousub/`, Desktop + Android `>= 128.0`) & **Chrome Web Store** (`jlpgmjpekhnlncfdkmddoienleiljehk`) (2026-11-27). Latest verified: **860/860 tests green** (**60** suites), ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.0` ZIPs (`78` files) `[VERIFY OK]`. Privacy Gist `15f9846972ccb68a120d29e988f42847` synced. Public GitHub repo `Masaru-urasaM/YouSub` (GNU AGPL-3.0-only).
+**Current Milestone**: `v0.3.0` Shipped (Claude 5.5 Structured JSON, 24h Cloudflare Model Sync & Options Combobox — Decision 30)
+**Last Updated**: 2026-11-27
 
 ## Implementation Log
 

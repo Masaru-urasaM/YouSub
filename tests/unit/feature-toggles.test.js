@@ -36,6 +36,8 @@ describe('feature-toggles.js UI control visibility flags', () => {
     expect(saved.resumeAbLoop).toBe(false);
     expect(saved.popupPipelineVisualizer).toBe(false);
     expect(saved.resumeSleepTimer).toBe(true);
+    expect(saved.popupSourceSelector).toBe(true);
+    expect(saved.shortsControls).toBe(true);
     expect(chrome.storage.local.store[FEATURE_TOGGLES_KEY]).toEqual(saved);
 
     const presetApplied = await saveFeatureToggles({ ...ESSENTIAL_FEATURE_PRESET });

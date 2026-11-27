@@ -1,4 +1,5 @@
-let fontSizeInput,
+let uiThemeSelect,
+  fontSizeInput,
   fontSizeVal,
   fontColorInput,
   fontColorHex,
@@ -12,10 +13,16 @@ let fontSizeInput,
 let triggerSaveCallback = null;
 let saveTimeout = null;
 
+function applyDocumentTheme(uiTheme) {
+  const resolved =
+    uiTheme === 'light' || uiTheme === 'system' || uiTheme === 'dark' ? uiTheme : 'dark';
+  document.documentElement.setAttribute('data-ys-theme', resolved);
+}
+
 export function initAppearanceTab(saveIndicatorCallback) {
   triggerSaveCallback = saveIndicatorCallback;
 
-  // Input Elements
+  uiThemeSelect = document.getElementById('ui-theme');
   fontSizeInput = document.getElementById('font-size');
   fontSizeVal = document.getElementById('font-size-val');
   fontColorInput = document.getElementById('font-color');
@@ -27,7 +34,6 @@ export function initAppearanceTab(saveIndicatorCallback) {
   showStagePillInput = document.getElementById('show-stage-pill');
   showDesktopFabInput = document.getElementById('show-desktop-fab');
 
-  // Preview Element
   previewOverlay = document.getElementById('subtitle-preview');
 
   loadSettings();
@@ -36,14 +42,24 @@ export function initAppearanceTab(saveIndicatorCallback) {
 
 function loadSettings() {
   browser.storage.local.get(['yousub_appearance']).then((res) => {
-    const styles = res.yousub_appearance || {
+    const styles = {
       fontSize: 1.5,
       fontColor: '#ffffff',
       bgOpacity: 0.25,
       posBottom: 20,
+      uiTheme: 'dark',
+      ...(res.yousub_appearance || {}),
     };
 
-    // Update Inputs
+    if (uiThemeSelect) {
+      const theme =
+        styles.uiTheme === 'light' || styles.uiTheme === 'system' || styles.uiTheme === 'dark'
+          ? styles.uiTheme
+          : 'dark';
+      uiThemeSelect.value = theme;
+      applyDocumentTheme(theme);
+    }
+
     fontSizeInput.value = styles.fontSize;
     fontColorInput.value = styles.fontColor;
     bgOpacityInput.value = styles.bgOpacity;
@@ -71,6 +87,13 @@ function attachEventListeners() {
     });
   });
 
+  if (uiThemeSelect) {
+    uiThemeSelect.addEventListener('change', () => {
+      applyDocumentTheme(uiThemeSelect.value);
+      debouncedSave();
+    });
+  }
+
   if (showStagePillInput) {
     showStagePillInput.addEventListener('change', () => {
       debouncedSave();
@@ -97,10 +120,14 @@ function updatePreview() {
     fontSize: fontSizeInput.value + 'em',
     color: fontColorInput.value,
     backgroundColor: `rgba(0, 0, 0, ${bgOpacityInput.value})`,
-    bottom: posBottomInput.value / 10 + '%', // Scale offset for preview container
+    bottom: posBottomInput.value / 10 + '%',
   };
 
   Object.assign(previewOverlay.style, styles);
+  const translatedLine = previewOverlay.querySelector('.preview-translated');
+  if (translatedLine) {
+    translatedLine.style.color = fontColorInput.value;
+  }
 }
 
 function debouncedSave() {
@@ -116,6 +143,7 @@ function saveAppearance() {
     posBottom: parseInt(posBottomInput.value, 10),
     showStagePill: showStagePillInput ? showStagePillInput.checked : true,
     showDesktopFab: showDesktopFabInput ? showDesktopFabInput.checked : false,
+    uiTheme: uiThemeSelect ? uiThemeSelect.value || 'dark' : 'dark',
   };
 
   browser.storage.local.set({ yousub_appearance: appearance }).then(() => {

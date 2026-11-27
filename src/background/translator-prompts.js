@@ -159,12 +159,174 @@ CRITICAL RULES:
 `;
 }
 
-// Phase 58: JSON Structured Output — returns provider-specific config or null
-export function getProviderJsonConfig(providerId, segmentCount) {
+const ANCHOR_CJK_THAI_REGEX = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\u0e00-\u0e7f]/;
+const ANCHOR_PUNCT_STRIP =
+  /[\s.,!?;:'"()[\]{}<>«»「」『』【】（）—–\-…·。、！？：；~`@#$%^&*+=|/\\]/g;
+
+/**
+ * Extract a short, deterministic source anchor snippet from a subtitle line.
+ * CJK / Kana / Hangul / Thai: first 4-6 non-punctuation chars.
+ * Space-delimited scripts: first 2-3 words (capped at 24 chars).
+ */
+export function extractSourceAnchor(text) {
+  if (!text || typeof text !== 'string') return '';
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+
+  if (ANCHOR_CJK_THAI_REGEX.test(trimmed)) {
+    const cleaned = trimmed.replace(ANCHOR_PUNCT_STRIP, '');
+    return (cleaned || trimmed.replace(/\s+/g, '')).slice(0, 6);
+  }
+
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  return words.slice(0, 3).join(' ').slice(0, 24).trim();
+}
+
+export function normalizeAnchorText(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text.toLowerCase().normalize('NFKC').replace(ANCHOR_PUNCT_STRIP, '').trim();
+}
+
+function anchorsMatch(returnedNorm, expectedNorm) {
+  if (!returnedNorm || !expectedNorm) return false;
+  if (returnedNorm === expectedNorm) return true;
+  const minLen = Math.min(returnedNorm.length, expectedNorm.length);
+  if (minLen >= 3) {
+    return returnedNorm.startsWith(expectedNorm) || expectedNorm.startsWith(returnedNorm);
+  }
+  return false;
+}
+
+/**
+ * Deterministically realign parsed JSON items back to their true source slot
+ * using echoed source anchors ("a") across delta in [-maxShift..+maxShift].
+ * Requires zero extra API calls and reports any genuinely skipped/merged slots.
+ */
+export function realignBySourceAnchors(parsedItems, segments, { maxShift = 3 } = {}) {
+  const expected = Array.isArray(segments) ? segments.length : 0;
+  const placed = new Array(expected).fill(null);
+  const lockedSlots = new Set();
+  const expectedAnchors = (segments || []).map((s) =>
+    normalizeAnchorText(extractSourceAnchor(s?.text || ''))
+  );
+
+  let anyAnchorReturned = false;
+  for (const item of parsedItems || []) {
+    if (normalizeAnchorText(item?.anchor || '')) {
+      anyAnchorReturned = true;
+      break;
+    }
+  }
+
+  let anchorRealignments = 0;
+  let hadReorder = false;
+
+  if (!anyAnchorReturned) {
+    for (const item of parsedItems || []) {
+      const idx = item.idx;
+      if (idx >= 0 && idx < expected && item.text) {
+        placed[idx] = item.text;
+        lockedSlots.add(idx);
+        if (idx !== item.arrayPos) hadReorder = true;
+      }
+    }
+  } else {
+    const mismatched = [];
+
+    // Pass 1: Lock all items whose echoed anchor matches their declared slot (or lack an anchor)
+    for (const item of parsedItems || []) {
+      const idx = item.idx;
+      if (idx < 0 || idx >= expected || !item.text) continue;
+      if (idx !== item.arrayPos) hadReorder = true;
+
+      const itemNorm = normalizeAnchorText(item.anchor || '');
+      if (!itemNorm || anchorsMatch(itemNorm, expectedAnchors[idx])) {
+        if (!lockedSlots.has(idx)) {
+          placed[idx] = item.text;
+          lockedSlots.add(idx);
+        }
+      } else {
+        mismatched.push({ ...item, normAnchor: itemNorm });
+      }
+    }
+
+    // Pass 2: Realign mismatched items deterministically to their unique nearest matching slot
+    const unresolved = [];
+    for (const item of mismatched) {
+      let bestDist = Infinity;
+      let bestCandidates = [];
+      for (let delta = -maxShift; delta <= maxShift; delta++) {
+        if (delta === 0) continue;
+        const candIdx = item.idx + delta;
+        if (candIdx < 0 || candIdx >= expected || lockedSlots.has(candIdx)) continue;
+        if (anchorsMatch(item.normAnchor, expectedAnchors[candIdx])) {
+          const dist = Math.abs(delta);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestCandidates = [candIdx];
+          } else if (dist === bestDist) {
+            bestCandidates.push(candIdx);
+          }
+        }
+      }
+
+      if (bestCandidates.length === 1) {
+        const targetIdx = bestCandidates[0];
+        placed[targetIdx] = item.text;
+        lockedSlots.add(targetIdx);
+        anchorRealignments++;
+      } else {
+        unresolved.push(item);
+      }
+    }
+
+    // Pass 3: If an item's anchor wasn't matched anywhere nearby (e.g., model translated "a"),
+    // keep its translation at its declared slot only if that slot is still unoccupied.
+    for (const item of unresolved) {
+      if (item.idx >= 0 && item.idx < expected && !lockedSlots.has(item.idx)) {
+        placed[item.idx] = item.text;
+        lockedSlots.add(item.idx);
+      }
+    }
+  }
+
+  const lines = [];
+  const missingIndices = [];
+  for (let i = 0; i < expected; i++) {
+    if (placed[i] !== null) {
+      lines.push(placed[i]);
+    } else {
+      lines.push(segments[i]?.text ?? '');
+      missingIndices.push(i);
+    }
+  }
+
+  return {
+    lines,
+    validCount: expected - missingIndices.length,
+    hadReorder,
+    anchorRealignments,
+    missingIndices,
+    usedAnchors: anyAnchorReturned,
+  };
+}
+
+// Phase 58 & 93: JSON Structured Output — returns provider-specific config or null
+export function getProviderJsonConfig(providerId, segmentCount, { sourceAnchorLock = true } = {}) {
   const provider = YOUSUB_PROVIDERS.getProvider(providerId);
   if (!provider || !provider.supportsJsonMode) return null;
 
   if (provider.apiStyle === 'gemini') {
+    const itemProperties = sourceAnchorLock
+      ? {
+          n: { type: 'INTEGER' },
+          a: { type: 'STRING' },
+          t: { type: 'STRING' },
+        }
+      : {
+          n: { type: 'INTEGER' },
+          t: { type: 'STRING' },
+        };
     return {
       responseFormat: true,
       responseSchema: {
@@ -174,11 +336,8 @@ export function getProviderJsonConfig(providerId, segmentCount) {
             type: 'ARRAY',
             items: {
               type: 'OBJECT',
-              properties: {
-                n: { type: 'INTEGER' },
-                t: { type: 'STRING' },
-              },
-              required: ['n', 't'],
+              properties: itemProperties,
+              required: sourceAnchorLock ? ['n', 'a', 't'] : ['n', 't'],
             },
             minItems: segmentCount,
             maxItems: segmentCount,
@@ -193,12 +352,55 @@ export function getProviderJsonConfig(providerId, segmentCount) {
     return { responseFormat: { type: 'json_object' } };
   }
 
+  if (provider.apiStyle === 'anthropic') {
+    const itemProperties = sourceAnchorLock
+      ? {
+          n: { type: 'integer' },
+          a: { type: 'string' },
+          t: { type: 'string' },
+        }
+      : {
+          n: { type: 'integer' },
+          t: { type: 'string' },
+        };
+    return {
+      responseFormat: true,
+      anthropicOutputFormat: {
+        type: 'json_schema',
+        schema: {
+          type: 'object',
+          properties: {
+            lines: {
+              type: 'array',
+              description: `Must contain exact ${segmentCount} items`,
+              items: {
+                type: 'object',
+                properties: itemProperties,
+                required: sourceAnchorLock ? ['n', 'a', 't'] : ['n', 't'],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ['lines'],
+          additionalProperties: false,
+        },
+      },
+    };
+  }
+
   return null;
 }
 
-// Phase 58: JSON-in / JSON-out prompt — symmetric structure reduces merge errors
-export function buildJsonSystemPrompt(context, src, tgt, segmentCount) {
-  return `You are a professional subtitle translator for youtube.
+// Phase 58 & 93: JSON-in / JSON-out prompt with optional Source-Anchor Lock ("a")
+export function buildJsonSystemPrompt(
+  context,
+  src,
+  tgt,
+  segmentCount,
+  { sourceAnchorLock = true } = {}
+) {
+  if (!sourceAnchorLock) {
+    return `You are a professional subtitle translator for youtube.
 VIDEO CONTEXT:
 ${context}
 
@@ -213,11 +415,35 @@ CRITICAL RULES:
 4. If a sentence spans multiple lines, split the translation across the same line numbers.
 5. UNFILTERED & FAITHFUL: Preserve all profanity, slang, and offensive language as-is. Do NOT censor, refine, or "beautify" the translation. If the source is vulgar, the translation MUST be equally vulgar in ${tgt}. 100% honesty to the source is mandatory, even if it is a swear word, slur, curse, profanity, or any other offensive, criminal, illegal language.
 6. Return ONLY the JSON object. No explanations, no markdown.`;
+  }
+
+  return `You are a professional subtitle translator for youtube.
+VIDEO CONTEXT:
+${context}
+
+The input is a JSON object containing ${segmentCount} subtitle lines:
+Input format: {"lines": [{"n": 0, "a": "source anchor", "s": "source text"}, ...]}
+Translate each line's "s" from ${src} to ${tgt} and return:
+Output format: {"lines": [{"n": 0, "a": "source anchor", "t": "translated text"}, ...]}
+
+CRITICAL RULES:
+1. The output "lines" array MUST contain EXACTLY ${segmentCount} objects, same as input.
+2. For every index "n": i, copy "n" unchanged AND copy input "a" (the source anchor) VERBATIM into output "a" BEFORE writing "t". Do NOT translate "a".
+3. Output "t" for "n": i MUST translate ONLY input "s" of that exact same "n": i. NEVER merge adjacent lines or shift translations to another line index.
+4. If a sentence spans multiple lines, split the translation across the exact same line numbers.
+5. UNFILTERED & FAITHFUL: Preserve all profanity, slang, and offensive language as-is. Do NOT censor, refine, or "beautify" the translation. If the source is vulgar, the translation MUST be equally vulgar in ${tgt}. 100% honesty to the source is mandatory, even if it is a swear word, slur, curse, profanity, or any other offensive, criminal, illegal language.
+6. Return ONLY the JSON object. No explanations, no markdown.`;
 }
 
-// Phase 58: User prompt for JSON mode — symmetric JSON input matching output format
-export function buildJsonUserPrompt(segments) {
-  const lines = segments.map((s, i) => ({ n: i, t: s.text }));
+// Phase 58 & 93: User prompt for JSON mode — includes mini source anchor "a" when enabled
+export function buildJsonUserPrompt(segments, { sourceAnchorLock = true } = {}) {
+  const lines = sourceAnchorLock
+    ? segments.map((s, i) => ({
+        n: i,
+        a: extractSourceAnchor(s.text),
+        s: s.text,
+      }))
+    : segments.map((s, i) => ({ n: i, t: s.text }));
   return JSON.stringify({ lines });
 }
 
@@ -305,9 +531,12 @@ export function parseJsonResponse(responseText, segments) {
   }
 
   const expected = segments.length;
-  const result = segments.map((s) => s.text);
+  let result = segments.map((s) => s.text);
   let validCount = 0;
   let hadReorder = false;
+  let anchorRealignments = 0;
+  let missingIndices = [];
+  let usedAnchors = false;
 
   const isObjectFormat =
     rawLines.length > 0 &&
@@ -331,8 +560,9 @@ export function parseJsonResponse(responseText, segments) {
             ? Number(entry.n.trim())
             : -1;
       const text = typeof entry.t === 'string' ? entry.t.trim() : '';
+      const anchor = typeof entry.a === 'string' ? entry.a.trim() : '';
       if (rawN >= 0 && text) {
-        parsedItems.push({ rawIndex: rawN, arrayPos: i, text });
+        parsedItems.push({ rawIndex: rawN, arrayPos: i, text, anchor });
         if (rawN === 0) hasZero = true;
         if (rawN < minIdx) minIdx = rawN;
         if (rawN > maxIdx) maxIdx = rawN;
@@ -347,25 +577,37 @@ export function parseJsonResponse(responseText, segments) {
       (maxIdx === expected || (rawLines.length === expected && parsedItems.length === expected));
     const indexOffset = isOneBased ? 1 : 0;
 
-    for (const item of parsedItems) {
-      const idx = item.rawIndex - indexOffset;
-      if (idx >= 0 && idx < expected) {
-        result[idx] = item.text;
-        validCount++;
-        if (idx !== item.arrayPos) hadReorder = true;
-      }
-    }
+    const normalizedItems = parsedItems.map((item) => ({
+      idx: item.rawIndex - indexOffset,
+      arrayPos: item.arrayPos,
+      text: item.text,
+      anchor: item.anchor,
+    }));
+
+    const aligned = realignBySourceAnchors(normalizedItems, segments);
+    result = aligned.lines;
+    validCount = aligned.validCount;
+    hadReorder = aligned.hadReorder;
+    anchorRealignments = aligned.anchorRealignments;
+    missingIndices = aligned.missingIndices;
+    usedAnchors = aligned.usedAnchors;
+
     Logger.trace(
       'Translator',
-      `[JSON_PARSE] Object format: ${validCount}/${expected} placed by index${isOneBased ? ' (normalized 1-based)' : ''}`
+      `[JSON_PARSE] Object format: ${validCount}/${expected} placed by index${isOneBased ? ' (normalized 1-based)' : ''}${anchorRealignments > 0 ? ` (realigned ${anchorRealignments} via anchors)` : ''}`
     );
   } else {
+    const filled = new Set();
     for (let i = 0; i < rawLines.length && i < expected; i++) {
       const text = typeof rawLines[i] === 'string' ? rawLines[i].trim() : '';
       if (text) {
         result[i] = text;
+        filled.add(i);
         validCount++;
       }
+    }
+    for (let i = 0; i < expected; i++) {
+      if (!filled.has(i)) missingIndices.push(i);
     }
   }
 
@@ -376,7 +618,14 @@ export function parseJsonResponse(responseText, segments) {
     );
   }
 
-  return { lines: result, validCount, hadMismatch: rawLines.length !== expected || hadReorder };
+  return {
+    lines: result,
+    validCount,
+    hadMismatch: rawLines.length !== expected || hadReorder || anchorRealignments > 0,
+    anchorRealignments,
+    missingIndices,
+    usedAnchors,
+  };
 }
 
 // Phase D6 (DEFERRED): timestamp text parser. Mirrors parseJsonResponse's shape.
@@ -443,8 +692,8 @@ export function partitionKeysByProvider(apiKeys) {
   return { groqKeys, nonGroqKeys };
 }
 
-// Phase 57: Split segments into chunks that each fit within MAX_PAYLOAD_BYTES for Groq
-export function splitForGroqPayload(segments, src, tgt, context) {
+// Phase 57 & 93: Split segments into chunks that each fit within MAX_PAYLOAD_BYTES for Groq
+export function splitForGroqPayload(segments, src, tgt, context, { sourceAnchorLock = true } = {}) {
   const chunks = [];
   let start = 0;
 
@@ -453,12 +702,12 @@ export function splitForGroqPayload(segments, src, tgt, context) {
 
     while (end > start + 1) {
       const testSegments = segments.slice(start, end);
-      const groqJson = getProviderJsonConfig('groq', testSegments.length);
+      const groqJson = getProviderJsonConfig('groq', testSegments.length, { sourceAnchorLock });
       const testSystemPrompt = groqJson
-        ? buildJsonSystemPrompt(context, src, tgt, testSegments.length)
+        ? buildJsonSystemPrompt(context, src, tgt, testSegments.length, { sourceAnchorLock })
         : buildSystemPrompt(context, src, tgt, testSegments.length);
       const testUserPrompt = groqJson
-        ? buildJsonUserPrompt(testSegments)
+        ? buildJsonUserPrompt(testSegments, { sourceAnchorLock })
         : testSegments
             .map((s, i) => `#${i + 1} ${formatTimestamp(s.startMs)} ${s.text}`)
             .join('\n');

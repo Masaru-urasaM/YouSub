@@ -1,23 +1,48 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-ys-theme="dark">
   <head>
     <meta charset="UTF-8" />
     <title>YouSub</title>
+    <link rel="stylesheet" href="../shared/ui-tokens.css" />
     <link rel="stylesheet" href="popup.css" />
   </head>
 
   <body>
-    <div class="container">
-      <div class="header">
-        <img src="../../assets/icons/icon48.png" alt="YouSub" class="logo" />
-        <h1>YouSub</h1>
-      </div>
+    <div class="popup-shell">
+      <header class="popup-header">
+        <div class="popup-brand">
+          <img src="../../assets/icons/icon48.png" alt="YouSub" class="logo" />
+          <h1>YouSub</h1>
+        </div>
 
-      <div class="content">
         <div id="health-status" class="health-indicator hidden" role="status" aria-live="polite">
           <span class="health-dot"></span>
           <div id="health-text" data-i18n="popupHealthChecking">Checking APIs...</div>
         </div>
+
+        <div class="popup-header-actions">
+          <button
+            type="button"
+            id="popup-reset-order-btn"
+            class="ys-icon-btn"
+            title="Reset section order"
+            aria-label="Reset section order"
+            data-i18n-title="popupResetOrderTitle"
+            data-i18n-aria-label="popupResetOrderTitle"
+          ></button>
+          <button
+            type="button"
+            id="open-settings-btn"
+            class="ys-icon-btn"
+            title="Settings"
+            aria-label="Settings"
+            data-i18n-title="popupSettingsBtn"
+            data-i18n-aria-label="popupSettingsBtn"
+          ></button>
+        </div>
+      </header>
+
+      <div class="popup-banner-slot">
         <button
           id="popup-setup-wizard-btn"
           class="setup-cta-btn hidden"
@@ -26,97 +51,311 @@
         >
           30s Free API Setup Guide →
         </button>
+      </div>
 
-        <select id="lang-selector" class="lang-selector"></select>
-        <select
-          id="style-selector"
-          class="lang-selector"
-          aria-label="Translation Style"
-          data-i18n-aria-label="popupStyleAriaLabel"
-        ></select>
-        <button id="get-sub-btn" class="primary-btn">Translate to ...</button>
-        <div class="button-group">
-          <button
-            id="clear-page-cache-btn"
-            class="secondary-btn hidden"
-            data-i18n="popupClearCacheBtn"
-          >
-            Clear Cache
-          </button>
-          <button id="open-debug-btn" class="secondary-btn" data-i18n="popupDebugBtn">DEBUG</button>
-        </div>
+      <main id="popup-sections-host" class="popup-sections-host">
+        <!-- 1. Subtitles & Translation -->
+        <section
+          id="popup-section-translation"
+          class="ys-section-card"
+          data-ys-section="translation"
+          aria-label="Subtitles"
+        >
+          <div class="ys-section-header" tabindex="0">
+            <div class="ys-section-header-left">
+              <span class="ys-section-icon" data-ys-icon="translate"></span>
+              <span class="ys-section-title" data-i18n="popupSectionSubtitles">Subtitles</span>
+            </div>
+            <div class="ys-section-header-right">
+              <button
+                type="button"
+                class="ys-collapse-btn"
+                data-ys-collapse-toggle="true"
+                aria-expanded="true"
+                aria-label="Toggle Subtitles section"
+              ></button>
+            </div>
+          </div>
 
-        <div id="loading" class="hidden" role="status" aria-live="polite">
-          <div class="spinner"></div>
-          <p id="loading-text" data-i18n="popupLoadingText">Extracting...</p>
-        </div>
+          <div class="ys-section-body">
+            <button id="get-sub-btn" class="ys-btn ys-btn-primary primary-btn" type="button">
+              Translate to ...
+            </button>
 
-        <div class="toggle-row">
-          <label class="switch">
-            <input type="checkbox" id="dual-mode-toggle" />
-            <span class="slider round"></span>
-          </label>
-          <label for="dual-mode-toggle" class="toggle-label" data-i18n="popupDualSubtitles">
-            Dual Subtitles
-          </label>
-        </div>
+            <div id="loading" class="loading-inline hidden" role="status" aria-live="polite">
+              <div class="spinner"></div>
+              <p id="loading-text" data-i18n="popupLoadingText">Extracting...</p>
+            </div>
 
-        <hr class="divider" />
-
-        <!-- Playback Resume & Quick Bookmarks (Phase 85 / Decision 23) -->
-        <section id="resume-section" class="resume-card" aria-label="Playback Resume">
-          <div class="resume-header">
-            <div class="resume-title-wrap">
-              <label class="switch switch-compact">
-                <input type="checkbox" id="resume-auto-toggle" checked />
-                <span class="slider round"></span>
+            <div class="ys-row toggle-row">
+              <label for="dual-mode-toggle" class="toggle-label" data-i18n="popupDualSubtitles">
+                Dual Subtitles
               </label>
-              <label for="resume-auto-toggle" class="resume-title" data-i18n="popupResumeTitle">
+              <label class="ys-switch">
+                <input type="checkbox" id="dual-mode-toggle" />
+                <span class="ys-switch-track"></span>
+              </label>
+            </div>
+
+            <div class="popup-fields-grid">
+              <div class="ys-field-row">
+                <label class="ys-field-label" for="lang-selector" data-i18n="popupFieldLanguage">
+                  Language
+                </label>
+                <select id="lang-selector" class="ys-select lang-selector"></select>
+              </div>
+
+              <div id="source-mode-row" class="ys-field-row">
+                <label
+                  class="ys-field-label"
+                  for="source-mode-selector"
+                  data-i18n="popupFieldSource"
+                >
+                  Source
+                </label>
+                <select
+                  id="source-mode-selector"
+                  class="ys-select"
+                  aria-label="Translation Source"
+                  data-i18n-aria-label="popupSourceAriaLabel"
+                >
+                  <option value="auto" data-i18n="sourceModeAuto">Auto (Transcript → AI)</option>
+                  <option value="transcript_only" data-i18n="sourceModeTranscriptOnly">
+                    Transcript only
+                  </option>
+                  <option value="ai_video" data-i18n="sourceModeAiVideo">
+                    AI Audio/Video (this video)
+                  </option>
+                </select>
+                <div id="source-mode-hint" class="ys-field-hint hidden"></div>
+              </div>
+
+              <div id="style-mode-row" class="ys-field-row">
+                <label class="ys-field-label" for="style-selector" data-i18n="popupFieldStyle">
+                  Style
+                </label>
+                <select
+                  id="style-selector"
+                  class="ys-select lang-selector"
+                  aria-label="Translation Style"
+                  data-i18n-aria-label="popupStyleAriaLabel"
+                ></select>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. YouTube Shorts -->
+        <section
+          id="popup-shorts-section"
+          class="ys-section-card"
+          data-ys-section="shorts"
+          aria-label="YouTube Shorts"
+        >
+          <div class="ys-section-header" tabindex="0">
+            <div class="ys-section-header-left">
+              <span class="ys-section-icon" data-ys-icon="shorts"></span>
+              <span class="ys-section-title" data-i18n="popupSectionShorts">YouTube Shorts</span>
+            </div>
+            <div class="ys-section-header-right">
+              <span id="popup-shorts-status" class="ys-badge hidden"></span>
+              <button
+                type="button"
+                class="ys-collapse-btn"
+                data-ys-collapse-toggle="true"
+                aria-expanded="true"
+                aria-label="Toggle YouTube Shorts section"
+              ></button>
+            </div>
+          </div>
+
+          <div class="ys-section-body">
+            <div class="ys-row toggle-row">
+              <label
+                for="popup-hide-shorts-toggle"
+                class="toggle-label"
+                data-i18n="shortsHideAllLabel"
+              >
+                Hide All Shorts
+              </label>
+              <label class="ys-switch">
+                <input type="checkbox" id="popup-hide-shorts-toggle" />
+                <span class="ys-switch-track"></span>
+              </label>
+            </div>
+
+            <div class="ys-field-row">
+              <label
+                class="ys-field-label"
+                for="popup-shorts-quality"
+                data-i18n="shortsQualityLabel"
+              >
+                Shorts Quality
+              </label>
+              <select
+                id="popup-shorts-quality"
+                class="ys-select"
+                aria-label="Shorts Quality"
+                data-i18n-aria-label="shortsQualityLabel"
+              ></select>
+            </div>
+
+            <button
+              type="button"
+              id="popup-shorts-open-watch-btn"
+              class="ys-btn ys-btn-sm hidden"
+              data-i18n="shortsOpenAsWatchBtn"
+            >
+              Open as standard video
+            </button>
+          </div>
+        </section>
+
+        <!-- 3. Playback Resume & Timeline -->
+        <section
+          id="resume-section"
+          class="ys-section-card resume-card"
+          data-ys-section="resume"
+          aria-label="Playback Resume"
+        >
+          <div class="ys-section-header resume-header" tabindex="0">
+            <div class="ys-section-header-left resume-title-wrap">
+              <span class="ys-section-icon" data-ys-icon="bookmark"></span>
+              <label
+                for="resume-auto-toggle"
+                class="ys-section-title resume-title"
+                data-i18n="popupResumeTitle"
+              >
                 Playback Resume
               </label>
             </div>
-            <button
-              type="button"
-              id="resume-add-bookmark-btn"
-              class="resume-mini-btn hidden"
-              data-i18n="popupResumeBookmarkBtn"
-            >
-              + Bookmark
-            </button>
+            <div class="ys-section-header-right">
+              <label class="ys-switch ys-switch-sm" title="Auto-Resume">
+                <input type="checkbox" id="resume-auto-toggle" checked />
+                <span class="ys-switch-track"></span>
+              </label>
+              <button
+                type="button"
+                id="resume-add-bookmark-btn"
+                class="resume-mini-btn hidden"
+                data-i18n="popupResumeBookmarkBtn"
+              >
+                + Bookmark
+              </button>
+              <button
+                type="button"
+                class="ys-collapse-btn"
+                data-ys-collapse-toggle="true"
+                aria-expanded="true"
+                aria-label="Toggle Playback Resume section"
+              ></button>
+            </div>
           </div>
 
-          <div id="resume-active-panel" class="resume-active-panel hidden">
-            <div class="resume-note-row">
-              <input
-                type="text"
-                id="resume-bookmark-note"
-                class="resume-note-input"
-                maxlength="80"
-                placeholder="Bookmark note (optional)..."
-                data-i18n-placeholder="popupResumeBookmarkNotePlaceholder"
-              />
-              <span id="resume-speed-badge" class="resume-sleep-badge hidden">1.0x</span>
-            </div>
-            <div id="resume-timeline-wrap" class="resume-timeline-card hidden">
-              <div class="resume-timeline-header">
-                <span class="resume-sub-label" data-i18n="popupResumeTimelineLabel"
-                  >Playback Timeline</span
-                >
-                <span id="resume-timeline-span" class="resume-timeline-span"></span>
+          <div class="ys-section-body">
+            <div id="resume-active-panel" class="resume-active-panel hidden">
+              <div class="resume-note-row">
+                <input
+                  type="text"
+                  id="resume-bookmark-note"
+                  class="ys-input resume-note-input"
+                  maxlength="80"
+                  placeholder="Bookmark note (optional)..."
+                  data-i18n-placeholder="popupResumeBookmarkNotePlaceholder"
+                />
+                <span id="resume-speed-badge" class="ys-badge resume-sleep-badge hidden">1.0x</span>
               </div>
-              <div id="resume-timeline-track" class="resume-timeline-track"></div>
-              <div id="resume-timeline-tree" class="resume-timeline-tree"></div>
+
+              <div id="resume-timeline-wrap" class="resume-timeline-card hidden">
+                <div class="resume-timeline-header">
+                  <span class="resume-sub-label" data-i18n="popupResumeTimelineLabel">
+                    Playback Timeline
+                  </span>
+                  <span id="resume-timeline-span" class="resume-timeline-span"></span>
+                </div>
+                <div id="resume-timeline-track" class="resume-timeline-track"></div>
+                <div id="resume-timeline-tree" class="resume-timeline-tree"></div>
+              </div>
+
+              <div id="resume-bookmarks-list" class="resume-bookmarks-list hidden"></div>
             </div>
-            <div id="resume-bookmarks-list" class="resume-bookmarks-list hidden"></div>
-            <div id="resume-ab-wrap" class="resume-sleep-wrap">
+
+            <div id="resume-idle-hint" class="ys-muted-note hidden" data-i18n="popupResumeIdleHint">
+              Open a YouTube watch page to use timeline markers &amp; bookmarks.
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Listening Tools (Sleep Timer & A-B Loop) -->
+        <section
+          id="popup-tools-section"
+          class="ys-section-card"
+          data-ys-section="tools"
+          aria-label="Listening Tools"
+        >
+          <div class="ys-section-header" tabindex="0">
+            <div class="ys-section-header-left">
+              <span class="ys-section-icon" data-ys-icon="clock"></span>
+              <span class="ys-section-title" data-i18n="popupSectionTools">Listening Tools</span>
+            </div>
+            <div class="ys-section-header-right">
+              <span id="popup-tools-badge" class="ys-badge ys-badge-info hidden"></span>
+              <button
+                type="button"
+                class="ys-collapse-btn"
+                data-ys-collapse-toggle="true"
+                aria-expanded="false"
+                aria-label="Toggle Listening Tools section"
+              ></button>
+            </div>
+          </div>
+
+          <div class="ys-section-body">
+            <div id="resume-sleep-wrap" class="resume-tool-block">
+              <div class="resume-sleep-header">
+                <span class="resume-sub-label" data-i18n="popupResumeSleepLabel">Sleep Timer</span>
+                <span id="resume-sleep-badge" class="ys-badge resume-sleep-badge">Off</span>
+              </div>
+              <div id="resume-sleep-presets" class="resume-pills-row"></div>
+              <div class="resume-sleep-custom-row">
+                <input
+                  type="number"
+                  id="resume-sleep-custom-min"
+                  class="ys-input resume-sleep-input"
+                  min="1"
+                  max="360"
+                  placeholder="Min"
+                  data-i18n-placeholder="popupResumeSleepCustomPlaceholder"
+                />
+                <button
+                  type="button"
+                  id="resume-sleep-custom-btn"
+                  class="resume-mini-btn"
+                  data-i18n="popupResumeSleepSet"
+                >
+                  Set
+                </button>
+                <button
+                  type="button"
+                  id="resume-sleep-off-btn"
+                  class="resume-pill hidden"
+                  data-i18n="popupResumeSleepOff"
+                >
+                  Off
+                </button>
+              </div>
+            </div>
+
+            <div id="resume-ab-wrap" class="resume-tool-block">
               <div class="resume-sleep-header">
                 <span
                   class="resume-sub-label"
                   data-i18n="popupResumeAbLabel"
                   title="Repeat a clip between Start (A) and End (B)"
-                  >A–B Loop</span
                 >
-                <span id="resume-ab-badge" class="resume-sleep-badge">Off</span>
+                  A–B Loop
+                </span>
+                <span id="resume-ab-badge" class="ys-badge resume-sleep-badge">Off</span>
               </div>
               <div class="resume-pills-row">
                 <button
@@ -145,98 +384,124 @@
                 </button>
               </div>
             </div>
-            <div id="resume-sleep-wrap" class="resume-sleep-wrap">
-              <div class="resume-sleep-header">
-                <span class="resume-sub-label" data-i18n="popupResumeSleepLabel">Sleep Timer</span>
-                <span id="resume-sleep-badge" class="resume-sleep-badge">Off</span>
-              </div>
-              <div id="resume-sleep-presets" class="resume-pills-row"></div>
-              <div class="resume-sleep-custom-row">
-                <input
-                  type="number"
-                  id="resume-sleep-custom-min"
-                  class="resume-sleep-input"
-                  min="1"
-                  max="360"
-                  placeholder="Min"
-                  data-i18n-placeholder="popupResumeSleepCustomPlaceholder"
-                />
-                <button
-                  type="button"
-                  id="resume-sleep-custom-btn"
-                  class="resume-mini-btn"
-                  data-i18n="popupResumeSleepSet"
-                >
-                  Set
-                </button>
-                <button
-                  type="button"
-                  id="resume-sleep-off-btn"
-                  class="resume-pill hidden"
-                  data-i18n="popupResumeSleepOff"
-                >
-                  Off
-                </button>
-              </div>
+          </div>
+        </section>
+
+        <!-- 5. Recent Audio / Videos -->
+        <section
+          id="popup-recent-section"
+          class="ys-section-card resume-recent-wrap"
+          data-ys-section="recent"
+          aria-label="Recent Videos"
+        >
+          <div class="ys-section-header" tabindex="0">
+            <div class="ys-section-header-left">
+              <span class="ys-section-icon" data-ys-icon="history"></span>
+              <span class="ys-section-title" data-i18n="popupResumeRecentTitle">
+                Recent Audio / Videos
+              </span>
+            </div>
+            <div class="ys-section-header-right">
+              <span id="resume-recent-count" class="ys-badge resume-recent-count">0</span>
+              <button
+                type="button"
+                id="resume-recent-toggle"
+                class="ys-collapse-btn resume-recent-toggle"
+                aria-expanded="false"
+                aria-label="Toggle Recent Videos"
+              ></button>
             </div>
           </div>
 
-          <div class="resume-recent-wrap">
-            <button
-              type="button"
-              id="resume-recent-toggle"
-              class="resume-recent-toggle"
-              aria-expanded="false"
-            >
-              <span data-i18n="popupResumeRecentTitle">Recent Audio / Videos</span>
-              <span id="resume-recent-count" class="resume-recent-count">0</span>
-            </button>
+          <div class="ys-section-body recent-body-wrap">
             <div id="resume-recent-list" class="resume-recent-list hidden"></div>
           </div>
         </section>
 
-        <hr class="divider" />
-
-        <!-- Live Sparrow-style Pipeline Flow Visualizer (Phase 80b) -->
-        <div id="pipeline-visualizer" class="pipeline-visualizer hidden" aria-live="polite"></div>
-
-        <!-- Execution Stats Section (New Phase 35.13) -->
-        <div id="execution-stats" class="stats-container hidden">
-          <div class="stats-header">
-            <span id="stats-title-text" class="stats-title" data-i18n="popupStatsLastExecution"
-              >Last Execution</span
-            >
-            <span id="stats-source-badge" class="stats-badge">API</span>
-          </div>
-          <div class="stats-model-row">
-            <span id="stats-model-name">gemini-1.5-flash</span>
-          </div>
-          <div class="stats-grid">
-            <div class="stats-item">
-              <span class="stats-label" data-i18n="popupStatsRequests">Requests</span>
-              <span id="stats-requests" class="stats-value">--</span>
+        <!-- 6. Pipeline & Diagnostics (Progressive Disclosure) -->
+        <section
+          id="popup-diagnostics-section"
+          class="ys-section-card"
+          data-ys-section="diagnostics"
+          aria-label="Pipeline & Diagnostics"
+        >
+          <div class="ys-section-header" tabindex="0">
+            <div class="ys-section-header-left">
+              <span class="ys-section-icon" data-ys-icon="activity"></span>
+              <span class="ys-section-title" data-i18n="popupSectionDiagnostics">Diagnostics</span>
+              <span id="popup-diag-summary" class="diag-summary-pill">Idle</span>
             </div>
-            <div class="stats-item">
-              <span class="stats-label" data-i18n="popupStatsDuration">Duration</span>
-              <span id="stats-duration" class="stats-value">--</span>
-            </div>
-            <div class="stats-item">
-              <span class="stats-label" data-i18n="popupStatsInput">Input</span>
-              <span id="stats-input-tokens" class="stats-value">--</span>
-            </div>
-            <div class="stats-item">
-              <span class="stats-label" data-i18n="popupStatsOutput">Output</span>
-              <span id="stats-output-tokens" class="stats-value">--</span>
+            <div class="ys-section-header-right">
+              <button
+                type="button"
+                class="ys-collapse-btn"
+                data-ys-collapse-toggle="true"
+                aria-expanded="false"
+                aria-label="Toggle Diagnostics section"
+              ></button>
             </div>
           </div>
-        </div>
 
-        <div id="popup-usage-savings" class="popup-savings-line hidden"></div>
+          <div class="ys-section-body">
+            <div
+              id="pipeline-visualizer"
+              class="pipeline-visualizer hidden"
+              aria-live="polite"
+            ></div>
 
-        <button id="open-settings-btn" class="secondary-btn" data-i18n="popupSettingsBtn">
-          Settings
-        </button>
-      </div>
+            <div id="execution-stats" class="stats-container hidden">
+              <div class="stats-header">
+                <span id="stats-title-text" class="stats-title" data-i18n="popupStatsLastExecution">
+                  Last Execution
+                </span>
+                <span id="stats-source-badge" class="ys-badge stats-badge">API</span>
+              </div>
+              <div class="stats-model-row">
+                <span id="stats-model-name">gemini-2.5-flash</span>
+              </div>
+              <div class="stats-grid">
+                <div class="stats-item">
+                  <span class="stats-label" data-i18n="popupStatsRequests">Requests</span>
+                  <span id="stats-requests" class="stats-value">--</span>
+                </div>
+                <div class="stats-item">
+                  <span class="stats-label" data-i18n="popupStatsDuration">Duration</span>
+                  <span id="stats-duration" class="stats-value">--</span>
+                </div>
+                <div class="stats-item">
+                  <span class="stats-label" data-i18n="popupStatsInput">Input</span>
+                  <span id="stats-input-tokens" class="stats-value">--</span>
+                </div>
+                <div class="stats-item">
+                  <span class="stats-label" data-i18n="popupStatsOutput">Output</span>
+                  <span id="stats-output-tokens" class="stats-value">--</span>
+                </div>
+              </div>
+            </div>
+
+            <div id="popup-usage-savings" class="popup-savings-line hidden"></div>
+
+            <div class="button-group">
+              <button
+                type="button"
+                id="clear-page-cache-btn"
+                class="ys-btn ys-btn-sm secondary-btn hidden"
+                data-i18n="popupClearCacheBtn"
+              >
+                Clear Cache
+              </button>
+              <button
+                type="button"
+                id="open-debug-btn"
+                class="ys-btn ys-btn-sm secondary-btn"
+                data-i18n="popupDebugBtn"
+              >
+                DEBUG
+              </button>
+            </div>
+          </div>
+        </section>
+      </main>
     </div>
 
     <!-- Confirmation Modal -->
@@ -252,8 +517,20 @@
         <h3 id="modal-title" data-i18n="popupModalConfirm">Confirm</h3>
         <p id="modal-message" data-i18n="popupModalAreYouSure">Are you sure?</p>
         <div class="modal-footer">
-          <button id="modal-cancel-btn" class="secondary-btn" data-i18n="popupModalNo">No</button>
-          <button id="modal-confirm-btn" class="secondary-btn danger-btn" data-i18n="popupModalYes">
+          <button
+            type="button"
+            id="modal-cancel-btn"
+            class="ys-btn ys-btn-sm secondary-btn"
+            data-i18n="popupModalNo"
+          >
+            No
+          </button>
+          <button
+            type="button"
+            id="modal-confirm-btn"
+            class="ys-btn ys-btn-sm ys-btn-danger danger-btn"
+            data-i18n="popupModalYes"
+          >
             Yes
           </button>
         </div>

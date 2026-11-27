@@ -5,6 +5,7 @@ import {
   TRANSLATION_STYLE_KEY,
   CUSTOM_PROMPT_KEY,
   CUSTOM_GLOSSARY_KEY,
+  SOURCE_ANCHOR_LOCK_KEY,
 } from '../shared/constants.js';
 import { buildTranslationGuidanceBlock } from '../shared/video-context.js';
 import { APIManager } from './api-manager.js';
@@ -21,6 +22,9 @@ import {
   formatTimestamp,
   normalizeTs,
   cleanResponse,
+  extractSourceAnchor,
+  normalizeAnchorText,
+  realignBySourceAnchors,
   buildSystemPrompt,
   getProviderJsonConfig,
   buildJsonSystemPrompt,
@@ -395,6 +399,18 @@ async function _translateInternal(
           context = `${guidance}\n${context}`.slice(0, 1200);
         }
 
+        let sourceAnchorLock = options.sourceAnchorLock;
+        if (sourceAnchorLock === undefined) {
+          try {
+            const lockRes = await browser.storage.local.get([SOURCE_ANCHOR_LOCK_KEY]);
+            sourceAnchorLock = lockRes?.[SOURCE_ANCHOR_LOCK_KEY] !== false;
+          } catch {
+            sourceAnchorLock = true;
+          }
+        } else {
+          sourceAnchorLock = sourceAnchorLock !== false;
+        }
+
         const startTimeFull = performance.now();
         const totalLines = segments.length;
         let dispatchSeq = 0;
@@ -404,11 +420,31 @@ async function _translateInternal(
         const recordedFailovers = [];
         const verificationTotals = {
           status: 'clean',
+          anchorRealignments: 0,
           mergeFixes: 0,
           cascadeShifts: 0,
           retranslatedLines: 0,
           foreignScriptFixes: 0,
           untranslatedFixes: 0,
+        };
+        const accumulateVerification = (verif) => {
+          if (!verif) return;
+          verificationTotals.anchorRealignments += verif.anchorRealignments || 0;
+          verificationTotals.mergeFixes += verif.mergeFixes || 0;
+          verificationTotals.cascadeShifts += verif.cascadeShifts || 0;
+          verificationTotals.retranslatedLines += verif.retranslatedLines || 0;
+          verificationTotals.foreignScriptFixes += verif.foreignScriptFixes || 0;
+          verificationTotals.untranslatedFixes += verif.untranslatedFixes || 0;
+          if (
+            verificationTotals.anchorRealignments > 0 ||
+            verificationTotals.mergeFixes > 0 ||
+            verificationTotals.cascadeShifts > 0 ||
+            verificationTotals.retranslatedLines > 0 ||
+            verificationTotals.foreignScriptFixes > 0 ||
+            verificationTotals.untranslatedFixes > 0
+          ) {
+            verificationTotals.status = 'fixed';
+          }
         };
         let failedRanges = [];
 
@@ -531,7 +567,7 @@ async function _translateInternal(
             tabId,
             context,
             globalAbort,
-            { startGroupIndex: selected?.groupIndex || 0, keyGroups }
+            { startGroupIndex: selected?.groupIndex || 0, keyGroups, sourceAnchorLock }
           );
           if (timedOut) {
             Logger.warn(
@@ -592,18 +628,7 @@ async function _translateInternal(
               batchDesc.keyMask = result.stats.keyMask || '';
 
               if (result.stats.verification) {
-                verificationTotals.mergeFixes += result.stats.verification.mergeFixes || 0;
-                verificationTotals.foreignScriptFixes +=
-                  result.stats.verification.foreignScriptFixes || 0;
-                verificationTotals.untranslatedFixes +=
-                  result.stats.verification.untranslatedFixes || 0;
-                if (
-                  verificationTotals.mergeFixes > 0 ||
-                  verificationTotals.foreignScriptFixes > 0 ||
-                  verificationTotals.untranslatedFixes > 0
-                ) {
-                  verificationTotals.status = 'fixed';
-                }
+                accumulateVerification(result.stats.verification);
               }
             }
           } else {
@@ -719,7 +744,7 @@ async function _translateInternal(
               tabId,
               context,
               globalAbort,
-              { startGroupIndex: 0, keyGroups }
+              { startGroupIndex: 0, keyGroups, sourceAnchorLock }
             );
 
             if (r.success) {
@@ -740,6 +765,9 @@ async function _translateInternal(
                 stats.completionTokens += r.stats.usage?.completionTokens || 0;
                 stats.model = r.stats.model || stats.model;
                 stats.provider = r.stats.provider || stats.provider;
+                if (r.stats.verification) {
+                  accumulateVerification(r.stats.verification);
+                }
               }
               if (typeof onBatchComplete === 'function') onBatchComplete(range.start, r.translated);
               sendDebugLog(
@@ -772,6 +800,7 @@ async function _translateInternal(
         }
 
         stats.durationMs = performance.now() - startTimeFull;
+        stats.verification = { ...verificationTotals };
         Logger.info('Translator', '[CHECKPOINT 6] Translation pipeline complete.');
 
         const succeeded = anyBatchSucceeded && !incompleteAfterSweep;
@@ -909,6 +938,9 @@ export const _internals = {
   SWEEP_MAX_WAIT_MS,
   formatTimestamp,
   normalizeTs,
+  extractSourceAnchor,
+  normalizeAnchorText,
+  realignBySourceAnchors,
   buildSystemPrompt,
   buildJsonSystemPrompt,
   buildJsonUserPrompt,

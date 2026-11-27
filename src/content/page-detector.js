@@ -7,10 +7,17 @@ let isInitialized = false;
 let urlPollInterval = null;
 let lastCheckedHref = '';
 
+function isWatchPathname(pathname) {
+  return pathname === '/watch' || pathname === '/watch/' || pathname.startsWith('/live/');
+}
+
 function parseVideoIdFromLocation() {
   const pathname = window.location.pathname;
-  if (pathname === '/watch') {
+  if (pathname === '/watch' || pathname === '/watch/') {
     return new URLSearchParams(window.location.search).get('v') || null;
+  }
+  if (pathname.startsWith('/live/')) {
+    return pathname.split('/')[2] || null;
   }
   if (pathname.startsWith('/shorts/')) {
     return pathname.split('/')[2] || null;
@@ -24,7 +31,7 @@ function parseVideoIdFromLocation() {
  */
 function checkPage() {
   const pathname = window.location.pathname;
-  const isWatchPage = pathname === '/watch';
+  const isWatchPage = isWatchPathname(pathname);
   const isShortsPage = pathname.startsWith('/shorts/');
   const videoId = parseVideoIdFromLocation();
 

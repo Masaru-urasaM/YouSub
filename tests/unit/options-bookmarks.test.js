@@ -26,7 +26,7 @@ jest.unstable_mockModule('../../src/shared/logger.js', () => ({
   Logger: mockLogger,
 }));
 
-const { RESUME_STORAGE_KEY } = await import('../../src/shared/constants.js');
+const { RESUME_VIDEO_KEY_PREFIX } = await import('../../src/shared/constants.js');
 const { PlaybackResumeStore } = await import('../../src/shared/playback-resume-store.js');
 const { initBookmarksTab, filterBookmarkedVideos, buildWatchUrl } =
   await import('../../src/options/tab-bookmarks.js');
@@ -153,7 +153,7 @@ describe('tab-bookmarks.js (Options Bookmarked tab)', () => {
     document.querySelector('[data-video-id="v2"] .bm-del').click();
     await flush();
     expect(document.querySelector('[data-video-id="v2"]')).toBeNull();
-    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v2.bookmarks).toEqual([]);
+    expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}v2`].bookmarks).toEqual([]);
   });
 
   test('clicking a bookmark opens the video at its timestamp', async () => {

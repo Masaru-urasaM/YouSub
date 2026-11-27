@@ -6,9 +6,9 @@
 
 ## Project Overview
 
-**YouSub** — a shipped Manifest V3 browser extension (**live `v0.2.5` / `v0.2.6`, submitting `v0.2.7`** on Firefox Add-ons `addons.mozilla.org/addon/yousub/` for Desktop + Android; **live `v0.2.5`, submitting `v0.2.7`** on Chrome Web Store `jlpgmjpekhnlncfdkmddoienleiljehk`) that intercepts YouTube's native transcripts, translates them with the user's own LLM API keys (BYOK, multi-provider), renders a synced customizable dual subtitle overlay, and provides cross-platform Audio & Long-Video Auto-Resume for Desktop and Firefox Mobile (`m.youtube.com`).
+**YouSub** — a shipped Manifest V3 browser extension (**`v0.3.0` shipped**; published on Firefox Add-ons `addons.mozilla.org/addon/yousub/` for Desktop + Android and Chrome Web Store `jlpgmjpekhnlncfdkmddoienleiljehk`) that intercepts YouTube's native transcripts, translates them with the user's own LLM API keys (BYOK, multi-provider), renders a synced customizable dual subtitle overlay, provides YouTube Shorts controls, and offers cross-platform Audio & Long-Video Auto-Resume for Desktop and Firefox Mobile (`m.youtube.com`).
 
-**Tech Stack**: Manifest V3, vanilla JavaScript (ES2020+ ESM), **no build step**; background service worker (`type: module`); Jest + jsdom tests (`npm run test:log` writes machine-readable `logs/jest-latest.json` + `logs/jest-latest.log`); ESLint 9 + Prettier + husky/lint-staged; automated Store publishing (`scripts/publish.js`). See `YOUSUB_PROJECT_SPEC.md` for the full architecture and `README.md` for a quickstart. **Status**: All Planned Milestones & Post-M9 Polishing COMPLETE (`v0.2.7`) (2026-11-19; **802/802** tests across **54 suites**, `87.75%` stmts / `90.4%` lines, ESLint 0, Prettier clean, Chrome & Firefox `v0.2.7` ZIPs (`85` files, `0.77 MB`) `[VERIFY OK]`).
+**Tech Stack**: Manifest V3, vanilla JavaScript (ES2020+ ESM), **no build step**; background service worker (`type: module`); Jest + jsdom tests (`npm run test:log` writes machine-readable `logs/jest-latest.json` + `logs/jest-latest.log`); ESLint 9 + Prettier + husky/lint-staged; automated Store publishing (`scripts/publish.js`). See `YOUSUB_PROJECT_SPEC.md` for the full architecture and `README.md` for a quickstart. **Status**: `v0.3.0` (2026-11-27; **860/860** tests across **60 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.0` ZIPs (`78` files, `0.78 MB`) `[VERIFY OK]`).
 
 ## MANDATORY WORKFLOW — User-Driven Development
 
@@ -24,8 +24,8 @@
 - Before each implementation step, ask the user for direction. Do NOT auto-code. Only code when the developer gives a specific command.
 - Present multiple options with pros/cons when there are meaningful alternatives.
 - If only one reasonable approach exists, explain it and wait for confirmation.
-- Break large phases into small, reviewable steps. One step at a time.
-- After each step completes, summarize what was done and present the next step for approval.
+- Break large work into logical, sequential phases with per-phase verification gates (`lint`, `format:check`, `test:log`, `package`).
+- Once the user approves a phased plan or invokes 1-shot execution (e.g., via `/goal`), execute all queued phases sequentially end-to-end without stopping for human confirmation between phases — stopping early only if an unrecoverable blocker or design conflict arises.
 - Communicate in Vietnamese. Code in English.
 
 ---
@@ -54,8 +54,8 @@ This applies to ALL changes — spec documents, code files, config files, any pr
 Claude Pro has a large context window, but output should be managed effectively. Every task MUST be scoped to fit within reasonable limits.
 
 **Mandatory workflow**:
-1. **Before starting**: Estimate the scope of work. If it may be too large (e.g., editing 5+ files, writing 200+ lines of new code, or making 10+ edits across files), split into phases BEFORE writing any code.
-2. **Phase execution**: Complete one phase fully, then stop and propose what the next phase should be. Do NOT start the next phase without user confirmation.
+1. **Before starting**: Estimate the scope of work. If it may be too large (e.g., editing 5+ files, writing 200+ lines of new code, or making 10+ edits across files), organize execution into sequential phases.
+2. **1-Shot Sequential Phase Execution**: When executing an approved multi-phase roadmap or `/goal` batch, complete one phase fully, run its verification gate (`lint`, `format:check`, `test:log`, `package`) + update `CHANGELOG.md` / `TODO.md` / `ROADMAP.md`, and immediately proceed to the next phase in 1 shot without stopping to ask between phases (unless blocked by an unrecoverable error after self-repair attempts).
 3. **After all phases complete**: Run a final comprehensive check — verify cross-references, run tests, confirm no regressions.
 4. **When in doubt, split**: It is always safer to split into 2 small phases than to risk hitting the token limit mid-edit. An incomplete edit is worse than a slower workflow.
 
@@ -191,7 +191,7 @@ This check is mandatory for you to understand the project context, grasp what ha
 
 ## Rule 13: Single Canonical AI-Rules File + Maintenance Mode
 
-`CLAUDE.md` is the **single canonical** source of AI working rules (the former `GEMINI.md` mirror was retired in Phase 72). Post-Milestone-8 the project is in **maintenance mode**: the strict "ONE PROMPT = ONE PHASE" model still applies to roadmap phases, but small one-off hotfixes outside the roadmap may be handled directly and logged as `[Hotfix] <issue>: <description>` in `CHANGELOG.md`.
+`CLAUDE.md` is the **single canonical** source of AI working rules (the former `GEMINI.md` mirror was retired in Phase 72). Approved multi-phase roadmaps in `ROADMAP.md` / `TODO.md` execute sequentially in **1 shot** across phases (running per-phase verification gates before advancing), while small one-off hotfixes outside the roadmap may be handled directly and logged as `[Hotfix] <issue>: <description>` in `CHANGELOG.md`.
 
 ---
 

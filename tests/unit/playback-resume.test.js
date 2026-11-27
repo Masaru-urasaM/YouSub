@@ -616,4 +616,312 @@ describe('PlaybackResume content controller (Phase 84)', () => {
       })
     );
   });
+
+  test('detaches listeners silently without WARN/ERROR spam when extension context is invalidated (Phase 92)', async () => {
+    const video = makeVisibleVideo({ currentTime: 100, duration: 7200, paused: false });
+    await PlaybackResume.onEnter('zombieVid1');
+    await flushAsync();
+
+    // Case 1: updateProgress rejects with Extension context invalidated -> onLeave detaches video listeners
+    mockStore.updateProgress.mockRejectedValueOnce(new Error('Extension context invalidated.'));
+    video.currentTime = 120;
+    video.dispatchEvent(new Event('pause'));
+    await flushAsync();
+
+    mockStore.updateProgress.mockClear();
+    video.currentTime = 140;
+    video.dispatchEvent(new Event('pause'));
+    expect(mockStore.updateProgress).not.toHaveBeenCalled();
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+    expect(mockLogger.error).not.toHaveBeenCalled();
+
+    // Case 2: chrome.runtime.id becomes undefined -> next event detaches immediately before calling store
+    await PlaybackResume.onEnter('zombieVid2');
+    await flushAsync();
+    const origId = chrome.runtime.id;
+    chrome.runtime.id = undefined;
+    try {
+      mockStore.updateProgress.mockClear();
+      video.currentTime = 200;
+      video.dispatchEvent(new Event('pause'));
+      expect(mockStore.updateProgress).not.toHaveBeenCalled();
+      expect(await PlaybackResume.seekTo(50)).toBe(false);
+    } finally {
+      chrome.runtime.id = origId;
+    }
+  });
+
+  test('keeps tracking progress even when showStatus throws on Firefox Trusted Types during resume toast', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(200000));
+
+    const video = makeVisibleVideo({ currentTime: 0, duration: 10722, paused: false });
+    mockOverlay.showStatus.mockImplementationOnce(() => {
+      throw new TypeError('TrustedHTML assignment is required');
+    });
+    mockStore.getVideoRecord.mockResolvedValueOnce({
+      localRecord: { videoId: 'ffMobile1', lastTimeSec: 3874, furthestTimeSec: 3874 },
+      syncRecord: null,
+      mergedRecord: {
+        videoId: 'ffMobile1',
+        lastTimeSec: 3874,
+        furthestTimeSec: 3874,
+        durationSec: 10722,
+      },
+    });
+    mockResolveResumeTarget.mockReturnValueOnce({
+      shouldResume: true,
+      targetSec: 3871,
+      rawTargetSec: 3874,
+      source: 'local',
+      mergedRecord: { videoId: 'ffMobile1', lastTimeSec: 3874, furthestTimeSec: 3874 },
+      alternatives: {
+        lastSec: 3874,
+        furthestSec: 3874,
+        lastInteractionSec: null,
+        accountSec: null,
+      },
+    });
+
+    await PlaybackResume.onEnter('ffMobile1');
+    await flushAsync();
+
+    // Auto-seek succeeded and toast error was caught as WARN, NOT fatal onEnter ERROR
+    expect(video.currentTime).toBe(3871);
+    expect(mockLogger.error).not.toHaveBeenCalled();
+
+    // Advance past auto-seek guard + 3s throttle -> timeupdate MUST persist 2:03:04 (7384s)!
+    jest.advanceTimersByTime(3500);
+    video.currentTime = 7384;
+    video.dispatchEvent(new Event('timeupdate'));
+    expect(mockStore.updateProgress).toHaveBeenCalledWith(
+      'ffMobile1',
+      expect.objectContaining({
+        currentTimeSec: 7384,
+        durationSec: 10722,
+      })
+    );
+    jest.useRealTimers();
+  });
+
+  test('re-binds automatically when m.youtube.com replaces the <video> element and flushes live progress on getCurrentState()', async () => {
+    mockStore.resolvePreferredSpeed.mockResolvedValueOnce(1.25);
+
+    const playerWrap = document.createElement('div');
+    playerWrap.id = 'player-container-id';
+    document.body.appendChild(playerWrap);
+
+    const oldVideo = makeVisibleVideo({ currentTime: 90, duration: 93, paused: false });
+    playerWrap.appendChild(oldVideo);
+    window.__testProbeOverride = {
+      accountStartSec: 0,
+      watchtimeBaseUrl: '',
+      durationSec: 0, // simulate MWEB playlist transition probe timeout with stale 93s video
+      isLive: false,
+      title: 'Playlist Ep 2',
+      channelName: 'TV Audiocv',
+    };
+    mockStore.getSettings.mockResolvedValue({
+      enabled: true,
+      rewindSec: 3,
+      minDurationSec: 180,
+      syncEnabled: true,
+      preventCompletionReset: true,
+      rememberPlaybackSpeed: true,
+    });
+
+    await PlaybackResume.onEnter('mwebSwapVid');
+    await flushAsync();
+
+    // MWEB tears down oldVideo and mounts replacement <video> for the 2:58:42 episode
+    playerWrap.removeChild(oldVideo);
+    const newVideo = makeVisibleVideo({ currentTime: 7384, duration: 10722, paused: false });
+    let newRate = 1.0;
+    Object.defineProperty(newVideo, 'playbackRate', {
+      configurable: true,
+      get: () => newRate,
+      set: (v) => {
+        newRate = v;
+      },
+    });
+    playerWrap.replaceChildren(newVideo);
+    newVideo.dispatchEvent(new Event('loadedmetadata'));
+
+    // Saved 1.25x speed carried over to replacement video & pause flushes new 7384s timestamp
+    expect(newRate).toBe(1.25);
+    newVideo.dispatchEvent(new Event('pause'));
+    expect(mockStore.updateProgress).toHaveBeenCalledWith(
+      'mwebSwapVid',
+      expect.objectContaining({
+        currentTimeSec: 7384,
+        durationSec: 10722,
+        forceSyncFlush: true,
+      })
+    );
+
+    // Opening Mobile Drawer (getCurrentState) flushes live progress when ahead of stored record by >= 3s
+    mockStore.updateProgress.mockResolvedValueOnce({
+      videoId: 'mwebSwapVid',
+      lastTimeSec: 7450,
+      furthestTimeSec: 7450,
+      durationSec: 10722,
+    });
+    mockStore.getVideoRecord.mockResolvedValueOnce({
+      localRecord: { videoId: 'mwebSwapVid', lastTimeSec: 7384, furthestTimeSec: 7384 },
+      syncRecord: null,
+      mergedRecord: { videoId: 'mwebSwapVid', lastTimeSec: 7384, furthestTimeSec: 7384 },
+    });
+    newVideo.currentTime = 7450;
+    const liveState = await PlaybackResume.getCurrentState();
+    expect(liveState.currentTimeSec).toBe(7450);
+    expect(liveState.playbackRate).toBe(1.25);
+    expect(liveState.record.lastTimeSec).toBe(7450);
+  });
+
+  test('binds primary player <video> in hidden background tabs for YouTube Premium background playback', async () => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    try {
+      const playerWrap = document.createElement('div');
+      playerWrap.id = 'player-container-id';
+      const hiddenVideo = document.createElement('video');
+      hiddenVideo.className = 'html5-main-video';
+      Object.defineProperty(hiddenVideo, 'offsetWidth', { configurable: true, value: 0 });
+      Object.defineProperty(hiddenVideo, 'offsetHeight', { configurable: true, value: 0 });
+      Object.defineProperty(hiddenVideo, 'currentTime', {
+        configurable: true,
+        writable: true,
+        value: 420,
+      });
+      Object.defineProperty(hiddenVideo, 'duration', { configurable: true, value: 10722 });
+      Object.defineProperty(hiddenVideo, 'paused', { configurable: true, value: false });
+      playerWrap.appendChild(hiddenVideo);
+      document.body.appendChild(playerWrap);
+
+      await PlaybackResume.onEnter('bgPremVid');
+      await flushAsync();
+
+      hiddenVideo.currentTime = 450;
+      hiddenVideo.dispatchEvent(new Event('timeupdate'));
+      expect(mockStore.updateProgress).toHaveBeenCalledWith(
+        'bgPremVid',
+        expect.objectContaining({
+          currentTimeSec: 450,
+          durationSec: 10722,
+        })
+      );
+    } finally {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    }
+  });
+
+  test('activates auto-resume & tracking even when <video> mounts 45s later on Firefox Mobile autoplay-blocked poster', async () => {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date(300000));
+
+    window.__testProbeOverride = {
+      accountStartSec: 0,
+      watchtimeBaseUrl: '',
+      durationSec: 10722,
+      isLive: false,
+      title: 'Delayed Poster Video',
+      channelName: 'Audiobook VN',
+    };
+    mockStore.getVideoRecord.mockResolvedValue({
+      localRecord: { videoId: 'latePoster1', lastTimeSec: 3874, furthestTimeSec: 3874 },
+      syncRecord: null,
+      mergedRecord: {
+        videoId: 'latePoster1',
+        lastTimeSec: 3874,
+        furthestTimeSec: 3874,
+        durationSec: 10722,
+      },
+    });
+    mockResolveResumeTarget.mockReturnValue({
+      shouldResume: true,
+      targetSec: 3871,
+      rawTargetSec: 3874,
+      source: 'local',
+      mergedRecord: { videoId: 'latePoster1', lastTimeSec: 3874, furthestTimeSec: 3874 },
+      alternatives: {
+        lastSec: 3874,
+        furthestSec: 3874,
+        lastInteractionSec: null,
+        accountSec: null,
+      },
+    });
+
+    // Enter page with NO <video> mounted yet (MWEB tap-to-play thumbnail poster)
+    const enterPromise = PlaybackResume.onEnter('latePoster1');
+    await jest.advanceTimersByTimeAsync(3000);
+    await enterPromise;
+
+    // Even before <video> mounts, getCurrentState already knows durationSec from probe
+    const prePlayState = await PlaybackResume.getCurrentState();
+    expect(prePlayState.durationSec).toBe(10722);
+
+    // 45 seconds later (well past old 10s timeout!), user taps Play and MWEB mounts <video>
+    await jest.advanceTimersByTimeAsync(45000);
+    const lateVideo = makeVisibleVideo({ currentTime: 0, duration: 10722, paused: false });
+    lateVideo.dispatchEvent(new Event('loadedmetadata'));
+    await flushAsync(20);
+
+    // Deferred activation auto-seeked to 3871 and attached live listeners!
+    expect(lateVideo.currentTime).toBe(3871);
+
+    await jest.advanceTimersByTimeAsync(3500);
+    lateVideo.currentTime = 4200;
+    lateVideo.dispatchEvent(new Event('timeupdate'));
+    expect(mockStore.updateProgress).toHaveBeenCalledWith(
+      'latePoster1',
+      expect.objectContaining({
+        currentTimeSec: 4200,
+        durationSec: 10722,
+      })
+    );
+    jest.useRealTimers();
+  });
+
+  test('activates tracking dynamically without page reload when Auto: OFF is toggled back to Auto: ON', async () => {
+    const video = makeVisibleVideo({ currentTime: 250, duration: 3600, paused: false });
+
+    // Enter while Auto: OFF
+    mockStore.getSettings.mockResolvedValue({
+      enabled: false,
+      rewindSec: 3,
+      minDurationSec: 60,
+      syncEnabled: true,
+      preventCompletionReset: true,
+    });
+    await PlaybackResume.onEnter('toggleLiveVid');
+    await flushAsync();
+
+    // Live video metrics are still exposed to Drawer/Popup while Auto: OFF, without saving
+    const offState = await PlaybackResume.getCurrentState();
+    expect(offState.currentTimeSec).toBe(250);
+    expect(offState.durationSec).toBe(3600);
+    expect(mockStore.updateProgress).not.toHaveBeenCalled();
+
+    // User flips Auto: ON in Mobile Drawer -> storage.onChanged activates session immediately
+    mockStore.getSettings.mockResolvedValue({
+      enabled: true,
+      rewindSec: 3,
+      minDurationSec: 60,
+      syncEnabled: true,
+      preventCompletionReset: true,
+    });
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn({ yousub_resume_settings: { newValue: { enabled: true, minDurationSec: 60 } } }, 'local')
+    );
+    await flushAsync(20);
+
+    video.currentTime = 280;
+    video.dispatchEvent(new Event('pause'));
+    expect(mockStore.updateProgress).toHaveBeenCalledWith(
+      'toggleLiveVid',
+      expect.objectContaining({
+        currentTimeSec: 280,
+        forceSyncFlush: true,
+      })
+    );
+  });
 });

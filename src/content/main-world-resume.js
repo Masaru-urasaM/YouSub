@@ -74,8 +74,10 @@
       return (
         document.getElementById('movie_player') ||
         document.getElementById('shorts-player') ||
-        document.getElementById('player-container-id') ||
-        document.querySelector('.html5-video-player')
+        document.querySelector('#player-container-id .html5-video-player') ||
+        document.querySelector('ytm-player .html5-video-player') ||
+        document.querySelector('.html5-video-player') ||
+        document.getElementById('player-container-id')
       );
     }
 
@@ -634,6 +636,139 @@
       }
     }
 
+    var QUALITY_ORDER = [
+      'highres',
+      'hd2160',
+      'hd1440',
+      'hd1080',
+      'hd720',
+      'large',
+      'medium',
+      'small',
+      'tiny',
+    ];
+
+    function pickBestShortsQuality(requestedQuality, availableLevels) {
+      var req = String(requestedQuality || 'auto').trim();
+      if (!req || req === 'auto' || req === 'default') return 'auto';
+      var levels = Array.isArray(availableLevels)
+        ? availableLevels.filter(function (l) {
+            return typeof l === 'string' && l && l !== 'auto' && l !== 'default';
+          })
+        : [];
+      if (levels.length === 0) return req;
+      if (levels.indexOf(req) !== -1) return req;
+
+      var reqIdx = QUALITY_ORDER.indexOf(req);
+      if (reqIdx === -1) return levels[0];
+
+      // Pick highest available level <= requested quality
+      for (var i = reqIdx; i < QUALITY_ORDER.length; i++) {
+        if (levels.indexOf(QUALITY_ORDER[i]) !== -1) {
+          return QUALITY_ORDER[i];
+        }
+      }
+      // Fallback to highest available level when all levels are higher than requested
+      for (var j = reqIdx - 1; j >= 0; j--) {
+        if (levels.indexOf(QUALITY_ORDER[j]) !== -1) {
+          return QUALITY_ORDER[j];
+        }
+      }
+      return levels[0];
+    }
+
+    function getActiveShortsPlayer() {
+      var shortsEl = document.getElementById('shorts-player');
+      if (shortsEl) return shortsEl;
+      var activeReel = document.querySelector(
+        'ytd-reel-video-renderer[is-active] .html5-video-player'
+      );
+      if (activeReel) return activeReel;
+      var allPlayers = document.querySelectorAll('.html5-video-player');
+      for (var i = 0; i < allPlayers.length; i++) {
+        var p = allPlayers[i];
+        if (
+          p &&
+          (typeof p.setPlaybackQualityRange === 'function' ||
+            typeof p.setPlaybackQuality === 'function')
+        ) {
+          return p;
+        }
+      }
+      return getActivePlayer();
+    }
+
+    function handleShortsApplyQuality(data) {
+      var requestedQuality = String(data.quality || 'auto').trim();
+      var requestId = data.requestId || '';
+      var player = getActiveShortsPlayer();
+      var rawLevels = [];
+      try {
+        if (player && typeof player.getAvailableQualityLevels === 'function') {
+          rawLevels = player.getAvailableQualityLevels() || [];
+        }
+      } catch {}
+
+      var availableLevels = Array.isArray(rawLevels)
+        ? rawLevels.filter(function (l) {
+            return typeof l === 'string' && l && l !== 'auto' && l !== 'default';
+          })
+        : [];
+
+      var supported = Boolean(
+        player &&
+        (typeof player.setPlaybackQualityRange === 'function' ||
+          typeof player.setPlaybackQuality === 'function')
+      );
+      var appliedQuality = pickBestShortsQuality(requestedQuality, availableLevels);
+
+      if (supported) {
+        try {
+          if (appliedQuality === 'auto') {
+            if (typeof player.setPlaybackQualityRange === 'function') {
+              player.setPlaybackQualityRange('auto');
+            }
+            if (typeof player.setPlaybackQuality === 'function') {
+              player.setPlaybackQuality('default');
+            }
+          } else {
+            if (typeof player.setPlaybackQualityRange === 'function') {
+              player.setPlaybackQualityRange(appliedQuality, appliedQuality);
+            }
+            if (typeof player.setPlaybackQuality === 'function') {
+              player.setPlaybackQuality(appliedQuality);
+            }
+          }
+        } catch (err) {
+          emitLog('WARN', '[SHORTS_QUALITY] Player rejected quality switch', {
+            requestedQuality: requestedQuality,
+            appliedQuality: appliedQuality,
+            error: err && err.message ? err.message : 'unknown',
+          });
+        }
+      }
+
+      var currentQuality = appliedQuality;
+      try {
+        if (player && typeof player.getPlaybackQuality === 'function') {
+          currentQuality = player.getPlaybackQuality() || appliedQuality;
+        }
+      } catch {}
+
+      window.postMessage(
+        {
+          type: 'YOUSUB_SHORTS_QUALITY_RESULT',
+          requestId: requestId,
+          requestedQuality: requestedQuality,
+          appliedQuality: appliedQuality,
+          currentQuality: currentQuality,
+          availableLevels: availableLevels,
+          supported: supported,
+        },
+        '*'
+      );
+    }
+
     window.addEventListener('message', function (event) {
       if (event.source !== window) return;
       var data = event.data;
@@ -645,6 +780,8 @@
         handleSetGuard(data);
       } else if (data.type === 'YOUSUB_RESUME_PUSH_WATCHTIME') {
         handlePushWatchtime(data);
+      } else if (data.type === 'YOUSUB_SHORTS_APPLY_QUALITY') {
+        handleShortsApplyQuality(data);
       }
     });
 
@@ -654,6 +791,7 @@
       rewriteWatchtimeUrl: rewriteWatchtimeUrl,
       buildActiveWatchtimePushUrl: buildActiveWatchtimePushUrl,
       extractPlayerResumeData: extractPlayerResumeData,
+      pickBestShortsQuality: pickBestShortsQuality,
       _getState: function () {
         return {
           guardState: guardState,

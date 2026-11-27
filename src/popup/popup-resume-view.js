@@ -1,6 +1,8 @@
 import '../shared/libs/browser-polyfill.js';
 import {
   RESUME_STORAGE_KEY,
+  RESUME_VIDEO_KEY_PREFIX,
+  RESUME_INDEX_KEY,
   RESUME_SYNC_KEY,
   RESUME_SETTINGS_KEY,
   FEATURE_TOGGLES_KEY,
@@ -15,12 +17,14 @@ import {
   SLEEP_TIMER_PRESETS,
 } from '../shared/playback-resume-store.js';
 import { loadFeatureToggles, DEFAULT_FEATURE_TOGGLES } from '../shared/feature-toggles.js';
+import { createIcon } from '../shared/ui-icons.js';
 import { Logger } from '../shared/logger.js';
 
 export { buildQuickJumpPills, buildResumeTimelineModel };
 
 const RESUME_CHANGE_KEYS = new Set([
   RESUME_STORAGE_KEY,
+  RESUME_INDEX_KEY,
   RESUME_SYNC_KEY,
   RESUME_SETTINGS_KEY,
   FEATURE_TOGGLES_KEY,
@@ -43,8 +47,12 @@ export function parseWatchUrl(urlStr) {
     if (!isYoutubeHost) {
       return { videoId: null, isWatch: false, isShorts: false };
     }
-    if (url.pathname === '/watch') {
+    if (url.pathname === '/watch' || url.pathname === '/watch/') {
       const videoId = url.searchParams.get('v') || null;
+      return { videoId, isWatch: Boolean(videoId), isShorts: false };
+    }
+    if (url.pathname.startsWith('/live/')) {
+      const videoId = url.pathname.split('/')[2] || null;
       return { videoId, isWatch: Boolean(videoId), isShorts: false };
     }
     if (url.pathname.startsWith('/shorts/')) {
@@ -85,7 +93,7 @@ let activeStorageListener = null;
 
 export const PopupResumeView = {
   /**
-   * Initialize the Playback Resume card inside popup.html.
+   * Initialize the Playback Resume, Listening Tools, and Recent Videos cards inside popup.html.
    * @param {{ activeTab?: { id?: number, url?: string }, i18n?: Function }} [opts]
    */
   async init(opts = {}) {
@@ -98,6 +106,7 @@ export const PopupResumeView = {
       autoToggle: document.getElementById('resume-auto-toggle'),
       addBookmarkBtn: document.getElementById('resume-add-bookmark-btn'),
       activePanel: document.getElementById('resume-active-panel'),
+      idleHint: document.getElementById('resume-idle-hint'),
       bookmarkNoteInput: document.getElementById('resume-bookmark-note'),
       speedBadge: document.getElementById('resume-speed-badge'),
       timelineWrap: document.getElementById('resume-timeline-wrap'),
@@ -105,6 +114,8 @@ export const PopupResumeView = {
       timelineTrack: document.getElementById('resume-timeline-track'),
       timelineTree: document.getElementById('resume-timeline-tree'),
       bookmarksList: document.getElementById('resume-bookmarks-list'),
+      toolsSection: document.getElementById('popup-tools-section'),
+      toolsBadge: document.getElementById('popup-tools-badge'),
       abWrap: document.getElementById('resume-ab-wrap'),
       abBadge: document.getElementById('resume-ab-badge'),
       abSetABtn: document.getElementById('resume-ab-set-a-btn'),
@@ -116,7 +127,9 @@ export const PopupResumeView = {
       sleepCustomInput: document.getElementById('resume-sleep-custom-min'),
       sleepCustomBtn: document.getElementById('resume-sleep-custom-btn'),
       sleepOffBtn: document.getElementById('resume-sleep-off-btn'),
-      recentWrap: section.querySelector('.resume-recent-wrap'),
+      recentWrap:
+        document.getElementById('popup-recent-section') ||
+        document.querySelector('.resume-recent-wrap'),
       recentToggle: document.getElementById('resume-recent-toggle'),
       recentCount: document.getElementById('resume-recent-count'),
       recentList: document.getElementById('resume-recent-list'),
@@ -135,7 +148,29 @@ export const PopupResumeView = {
     const tabInfo = parseWatchUrl(activeTab?.url || '');
     let liveState = null;
     let sleepCountdownInterval = null;
+    let livePollInterval = null;
+    let lastBookmarksSig = '';
     let featureToggles = { ...DEFAULT_FEATURE_TOGGLES };
+
+    function updateToolsHeaderBadge() {
+      if (!els.toolsBadge) return;
+      const parts = [];
+      const sleepActive = Boolean(liveState?.sleepTimer?.active);
+      if (sleepActive && els.sleepBadge?.textContent) {
+        parts.push(els.sleepBadge.textContent);
+      }
+      const loop = liveState?.abLoop;
+      if (loop && (loop.active || loop.pointA !== null)) {
+        parts.push(loop.active ? 'A–B' : 'A');
+      }
+      if (parts.length > 0) {
+        els.toolsBadge.textContent = parts.join(' · ');
+        els.toolsBadge.classList.remove('hidden');
+      } else {
+        els.toolsBadge.textContent = '';
+        els.toolsBadge.classList.add('hidden');
+      }
+    }
 
     function applyResumeFeatureToggles() {
       const ft = featureToggles;
@@ -164,6 +199,12 @@ export const PopupResumeView = {
       }
       if (els.sleepWrap) {
         els.sleepWrap.classList.toggle('feature-hidden', !ft.resumeSleepTimer);
+      }
+      if (els.toolsSection) {
+        els.toolsSection.classList.toggle(
+          'feature-hidden',
+          !ft.resumeAbLoop && !ft.resumeSleepTimer
+        );
       }
       if (els.recentWrap) {
         els.recentWrap.classList.toggle('feature-hidden', !ft.resumeRecentHistory);
@@ -215,6 +256,7 @@ export const PopupResumeView = {
           );
         });
       }
+      updateToolsHeaderBadge();
     }
 
     function syncSleepTicker(sleepState) {
@@ -285,6 +327,7 @@ export const PopupResumeView = {
         els.abBadge.classList.remove('is-active');
         if (els.abClearBtn) els.abClearBtn.classList.add('hidden');
       }
+      updateToolsHeaderBadge();
     }
 
     async function sendAbLoopAction(action) {
@@ -349,9 +392,13 @@ export const PopupResumeView = {
       if (!tabInfo.isWatch || !tabInfo.videoId) {
         els.addBookmarkBtn.classList.add('hidden');
         els.activePanel.classList.add('hidden');
+        if (els.idleHint) els.idleHint.classList.remove('hidden');
+        if (els.toolsSection) els.toolsSection.classList.add('hidden');
         return;
       }
 
+      if (els.idleHint) els.idleHint.classList.add('hidden');
+      if (els.toolsSection) els.toolsSection.classList.remove('hidden');
       els.addBookmarkBtn.classList.remove('hidden');
 
       const timelineModel = buildResumeTimelineModel(record, {
@@ -384,60 +431,79 @@ export const PopupResumeView = {
       }
 
       if (els.bookmarksList) {
-        els.bookmarksList.replaceChildren();
-        if (bookmarks.length > 0) {
-          els.bookmarksList.classList.remove('hidden');
-          for (const bm of bookmarks) {
-            const chip = createEl('span', 'resume-bookmark-chip');
-            const jumpBtn = createEl(
-              'button',
-              'resume-bookmark-jump',
-              `${formatTimestamp(bm.timeSec)} ${bm.label || ''}`.trim()
-            );
-            jumpBtn.type = 'button';
-            jumpBtn.title = bm.label || formatTimestamp(bm.timeSec);
-            jumpBtn.addEventListener('click', () => {
-              seekCurrentOrOpen(tabInfo.videoId, bm.timeSec);
-            });
-
-            const editBtn = createEl('button', 'resume-bookmark-edit', '✎');
-            editBtn.type = 'button';
-            editBtn.setAttribute('aria-label', `Edit bookmark ${bm.label || ''}`.trim());
-            editBtn.addEventListener('click', () => {
-              const inp = document.createElement('input');
-              inp.type = 'text';
-              inp.className = 'resume-bookmark-edit-input';
-              inp.maxLength = 80;
-              inp.value = bm.label || '';
-              const commitEdit = async () => {
-                await PlaybackResumeStore.updateBookmarkLabel(tabInfo.videoId, bm.id, inp.value);
-                await refresh();
-              };
-              inp.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter') commitEdit();
+        // Preserve active inline rename input across live 1.5s / storage refreshes
+        if (!els.bookmarksList.querySelector('.resume-bookmark-edit-input')) {
+          const nextBmSig = bookmarks.map((b) => `${b.id}:${b.timeSec}:${b.label || ''}`).join('|');
+          if (bookmarks.length === 0) {
+            els.bookmarksList.replaceChildren();
+            els.bookmarksList.classList.add('hidden');
+            lastBookmarksSig = '';
+          } else if (
+            nextBmSig !== lastBookmarksSig ||
+            els.bookmarksList.children.length === 0 ||
+            els.bookmarksList.classList.contains('hidden')
+          ) {
+            lastBookmarksSig = nextBmSig;
+            els.bookmarksList.replaceChildren();
+            els.bookmarksList.classList.remove('hidden');
+            for (const bm of bookmarks) {
+              const chip = createEl('span', 'resume-bookmark-chip');
+              const jumpBtn = createEl(
+                'button',
+                'resume-bookmark-jump',
+                `${formatTimestamp(bm.timeSec)} ${bm.label || ''}`.trim()
+              );
+              jumpBtn.type = 'button';
+              jumpBtn.title = bm.label || formatTimestamp(bm.timeSec);
+              jumpBtn.addEventListener('click', () => {
+                seekCurrentOrOpen(tabInfo.videoId, bm.timeSec);
               });
-              const saveBtn = createEl('button', 'resume-bookmark-del', '✓');
-              saveBtn.type = 'button';
-              saveBtn.addEventListener('click', commitEdit);
-              chip.replaceChildren(inp, saveBtn);
-              inp.focus();
-            });
 
-            const delBtn = createEl('button', 'resume-bookmark-del', '×');
-            delBtn.type = 'button';
-            delBtn.setAttribute('aria-label', `Remove bookmark ${bm.label || ''}`.trim());
-            delBtn.addEventListener('click', async () => {
-              await PlaybackResumeStore.removeBookmark(tabInfo.videoId, bm.id);
-              await refresh();
-            });
+              const editBtn = createEl('button', 'resume-bookmark-edit');
+              editBtn.type = 'button';
+              editBtn.setAttribute('aria-label', `Edit bookmark ${bm.label || ''}`.trim());
+              editBtn.appendChild(createIcon('edit', { size: 12 }));
+              editBtn.addEventListener('click', () => {
+                const inp = document.createElement('input');
+                inp.type = 'text';
+                inp.className = 'resume-bookmark-edit-input';
+                inp.maxLength = 80;
+                inp.value = bm.label || '';
+                const commitEdit = async () => {
+                  const nextLabel = inp.value;
+                  inp.classList.remove('resume-bookmark-edit-input');
+                  await PlaybackResumeStore.updateBookmarkLabel(tabInfo.videoId, bm.id, nextLabel);
+                  lastBookmarksSig = '';
+                  await refresh();
+                };
+                inp.addEventListener('keydown', (e) => {
+                  if (e.key === 'Enter') commitEdit();
+                });
+                const saveBtn = createEl('button', 'resume-bookmark-del');
+                saveBtn.type = 'button';
+                saveBtn.setAttribute('aria-label', 'Save bookmark');
+                saveBtn.appendChild(createIcon('check', { size: 12 }));
+                saveBtn.addEventListener('click', commitEdit);
+                chip.replaceChildren(inp, saveBtn);
+                inp.focus();
+              });
 
-            chip.appendChild(jumpBtn);
-            chip.appendChild(editBtn);
-            chip.appendChild(delBtn);
-            els.bookmarksList.appendChild(chip);
+              const delBtn = createEl('button', 'resume-bookmark-del');
+              delBtn.type = 'button';
+              delBtn.setAttribute('aria-label', `Remove bookmark ${bm.label || ''}`.trim());
+              delBtn.appendChild(createIcon('close', { size: 12 }));
+              delBtn.addEventListener('click', async () => {
+                await PlaybackResumeStore.removeBookmark(tabInfo.videoId, bm.id);
+                lastBookmarksSig = '';
+                await refresh();
+              });
+
+              chip.appendChild(jumpBtn);
+              chip.appendChild(editBtn);
+              chip.appendChild(delBtn);
+              els.bookmarksList.appendChild(chip);
+            }
           }
-        } else {
-          els.bookmarksList.classList.add('hidden');
         }
       }
 
@@ -504,9 +570,10 @@ export const PopupResumeView = {
           seekCurrentOrOpen(rec.videoId, curSec);
         });
 
-        const delBtn = createEl('button', 'resume-recent-del', '×');
+        const delBtn = createEl('button', 'resume-recent-del');
         delBtn.type = 'button';
         delBtn.setAttribute('aria-label', `Remove ${rec.title || rec.videoId}`);
+        delBtn.appendChild(createIcon('close', { size: 13 }));
         delBtn.addEventListener('click', async () => {
           await PlaybackResumeStore.clearVideoRecord(rec.videoId);
           await refresh();
@@ -592,9 +659,12 @@ export const PopupResumeView = {
       }
     }
 
+    const activeVideoKey = tabInfo.videoId ? `${RESUME_VIDEO_KEY_PREFIX}${tabInfo.videoId}` : null;
     activeStorageListener = (changes, area) => {
       if (area !== 'local' && area !== 'sync') return;
-      const relevant = Object.keys(changes || {}).some((key) => RESUME_CHANGE_KEYS.has(key));
+      const relevant = Object.keys(changes || {}).some(
+        (key) => RESUME_CHANGE_KEYS.has(key) || (activeVideoKey && key === activeVideoKey)
+      );
       if (relevant) {
         refresh().catch(() => {});
       }
@@ -605,10 +675,23 @@ export const PopupResumeView = {
 
     await refresh();
 
+    if (tabInfo.isWatch && tabInfo.videoId) {
+      livePollInterval = setInterval(() => {
+        refresh().catch(() => {});
+      }, 1500);
+      if (livePollInterval && typeof livePollInterval.unref === 'function') {
+        livePollInterval.unref();
+      }
+    }
+
     return {
       refresh,
       destroy() {
         stopSleepCountdown();
+        if (livePollInterval) {
+          clearInterval(livePollInterval);
+          livePollInterval = null;
+        }
         if (activeStorageListener && browser.storage?.onChanged?.removeListener) {
           try {
             browser.storage.onChanged.removeListener(activeStorageListener);

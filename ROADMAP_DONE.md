@@ -682,3 +682,60 @@
 - **Persistent 24h Quota Model Rotation, Active Model Box & 10 Backup Keys (`src/shared/model-rotation-state.js`, `src/background/api-manager.js`, `src/background/translator-failover.js`, `src/options/translation-row.js`, `src/options/tab-translation.js`, `src/shared/constants.js`)**: Separated transient RPM/TPM 429 cooldowns (RAM) from daily/credit quota exhaustion (24h persistent lock under `yousub_model_rotation_state`, `QUOTA_ROTATION_LOCK_MS`), sticking to the rotated fallback model until `24h` expiry / primary model edit / `Reset Stats`; added read-only `.active-model-box` below `Model` in Options and increased `MAX_BACKUP_KEYS` from `3` to `10` (`MAX_API_KEYS = 11`).
 - **Automated CWS Cancel-Pending & Store Release Sync (`scripts/publish.js`, `manifest.json`, `package.json`, `src/shared/constants.js`, `scripts/amo-metadata.json`)**: Added `--cancel-pending` (`cancelPending` option) to `publishChrome()`, bumped version `0.2.6 → 0.2.7`, and shipped to Chrome Web Store + Firefox AMO.
 - **Final Release Gate**: **802/802 tests** across **54 suites** (`87.75%` stmts / `72.77%` branches / `84.64%` funcs / `90.4%` lines), ESLint `0`, Prettier clean, Chrome & Firefox `v0.2.7` ZIPs (`85` files, `0.77 MB`) `[VERIFY OK]`.
+
+---
+
+## Milestone 10 — Product-Grade Studio UI/UX Overhaul, Dark-Reader Resilience, Hybrid Source-Anchor Alignment, Per-Video Resume Store & YouTube Shorts Suite (`v0.2.8`, Phases 92–99, Decisions 26–29)
+
+### Phase 92 — Per-Video `PlaybackResumeStore` Refactor & Zombie Context Guard (2026-11-24)
+**Status**: DONE (2026-11-24) · **Risk**: Med · **Group**: storage-core (Decision 26)
+- Refactored `src/shared/playback-resume-store.js` from monolithic `yousub_playback_resume_v1` writes to per-video keys (`yousub_resume_v_<videoId>`) + compact `v: 2` index (`yousub_resume_index`), eliminating 3-second write amplification and cross-tab overwrites via lossless one-time migration (`ensureMigrated()`), scoped `storage.onChanged` listeners (`popup-resume-view.js`, `mobile-drawer.js`, `tab-bookmarks.js`), and silent `Extension context invalidated` teardown in `playback-resume.js`.
+- **Verify**: 802 → **807 tests** across **54 suites**, ESLint `0`, Prettier clean, Chrome & Firefox ZIPs `[VERIFY OK]`.
+
+### Phase 93 — Subtitle Domino-Shift & Alignment Hardening (Hybrid `{"n","a","t"}` Source-Anchor Lock + `MergeFixer` Fallback) (2026-11-24)
+**Status**: DONE (2026-11-24) · **Risk**: Med-High · **Group**: translation-quality (Decision 27)
+- Implemented `SOURCE_ANCHOR_LOCK_KEY`, `extractSourceAnchor()`, `realignBySourceAnchors()` (`delta ∈ [-3..+3]`, zero extra API calls), and Gemini structured schema `"a"` field in `translator-prompts.js` & `providers.js`.
+- Hardened `merge-fixer.js`, `translator-failover.js`, and `translator-quality.js` with CJK preserved-token extraction, sliding-window `detectLengthCorrelationShift()`, bounded `[k..convergence]` (`<= 12` lines) full-span cascade repair, partial JSON `missingIndices` recovery, and `anchorRealignments`/`cascadeShifts`/`retranslatedLines` telemetry (`pipeline-telemetry.js`, `translator.js`). `MAX_LINES_PER_BATCH` (`50`) untouched per Rule 12.
+- **Verify**: 807 → **813 tests** across **54 suites**, ESLint `0`, Prettier clean, Chrome & Firefox ZIPs `[VERIFY OK]`.
+
+### Phase 94 — 3-Mode Translation Source Selector & YouTube Shorts Control Engine (2026-11-24)
+**Status**: DONE (2026-11-24) · **Risk**: Med · **Group**: features-engine (Decision 28)
+- Created `src/content/shorts-controller.js` (`manifest.json` WAR) + `tests/unit/shorts-controller.test.js`, added 3-mode Translation Source pipeline (`auto`, `transcript_only`, ephemeral per-video `ai_video` auto-resetting on navigation/leave) in `main.js` & `service-worker.js`, added global Option A `html.yousub-hide-shorts` live CSS filter keeping direct `/shorts/<id>` playable (`overlay.css`), and added `YOUSUB_SHORTS_APPLY_QUALITY` `MAIN`-world quality switcher (`main-world-resume.js`) + `/watch` fallback.
+- **Verify**: 813 → **820 tests** across **55 suites**, ESLint `0`, Prettier clean, Chrome & Firefox ZIPs `[VERIFY OK]`.
+
+### Phase 95 — Unified Studio Design System (`ui-tokens.css`), SVG Icons, Dark-Reader Shield & 2s Reorder Engine (2026-11-24)
+**Status**: DONE (2026-11-24) · **Risk**: Low-Med · **Group**: ui-foundation (Decision 29)
+- Created `src/shared/ui-tokens.css` (registered in `manifest.json` `content_scripts[1].css` before `overlay.css`), `src/shared/ui-icons.js` (pure `createElementNS` SVG icons, zero `innerHTML`), `src/content/dark-reader-shield.js` (`Filter`/`Filter+`/`Dynamic` resilience + host theme sync), and `src/shared/section-reorder.js` (`2000ms` press-and-hold drag & drop, `> 8px` scroll cancel, `Alt+Arrow` reorder, collapse persistence) with `tests/unit/{ui-icons,dark-reader-shield,section-reorder}.test.js`.
+- **Verify**: 820 → **829 tests** across **58 suites**, ESLint `0`, Prettier clean, Chrome & Firefox ZIPs `[VERIFY OK]`.
+
+### Phase 96 — Desktop Popup Complete UI/UX Overhaul (2026-11-24)
+**Status**: DONE (2026-11-24) · **Risk**: Med · **Group**: popup-ux (Decision 29)
+- Rebuilt `src/popup/{popup.html,popup.css,popup.js,popup-resume-view.js,pipeline-flow-view.js}` onto `ui-tokens.css` (`dark`/`light`/`system`), sticky `46px` header with compact health pill + SVG actions, 6 collapsible 2s-reorderable section cards (`translation`, `shorts`, `resume`, `tools`, `recent`, `diagnostics` progressive disclosure), `#source-mode-selector`, YouTube Shorts controls, and live compact diagnostics summary while preserving 100% of existing interactive DOM IDs.
+- **Verify**: 829 → **830 tests** across **58 suites**, ESLint `0`, Prettier clean, Chrome & Firefox ZIPs `[VERIFY OK]`.
+
+### Phase 97 — Mobile In-Page Drawer, Floating Pill & Overlay/Toast Overhaul (2026-11-24)
+**Status**: DONE (2026-11-24) · **Risk**: Med · **Group**: content-ux (Decision 29)
+- Refactored `src/content/mobile-drawer.js` to persistent `mountDrawerStructure()` + in-place section patching (eliminating the 3s full-DOM wipe bug so `#ys-drawer-bookmark-note` focus/typing, `#ys-drawer-pos-slider` drags, scroll, and 2s drags are preserved), integrated `section-reorder.js`, `ui-icons.js`, `DarkReaderShield`, `#ys-drawer-source-select`, and `#ys-drawer-shorts` (`Hide All Shorts`, `Shorts Quality`, `/watch` fallback).
+- Attached `DarkReaderShield` to `#yousub-overlay` (`overlay.js`), switched custom subtitle color to `--yousub-font-color` CSS variable (`overlay.css`), and tokenized `#yousub-mobile-fab`, `#yousub-mobile-drawer`, `#yousub-stage-pill`, and `.yousub-status-msg`.
+- **Verify**: 830 → **832 tests** across **58 suites**, ESLint `0`, Prettier clean, Chrome & Firefox ZIPs `[VERIFY OK]`.
+
+### Phase 98 — Options Left-Sidebar Redesign, PNG Preview Retirement, Inspector Polish & EN/JA i18n Parity (2026-11-24)
+**Status**: DONE (2026-11-24) · **Risk**: Med · **Group**: options-ux (Decision 29)
+- Deleted all 13 stale `assets/previews/feat-*.png` files and removed `assets/previews/` directory completely (shrinking release ZIPs from 90 → **77 files**).
+- Rebuilt `src/options/*` into a responsive `248px` sticky Left-Sidebar Studio Neutral shell with 7 ARIA tabs (`Translation`, `Keys`, `Features`, `Appearance`, `Playback & Shorts`, `Bookmarks`, `About`), `#ui-theme`, `#default-source-mode`, `#source-anchor-lock`, YouTube Shorts settings card, 15 vector-icon feature cards, Popup/Drawer Section Order manager, truthful `#subtitle-preview` (zero `-webkit-background-clip: text`), and zero native `alert()`/`confirm()` across `src/options/*` and `src/debug/debug.js`.
+- Restyled `src/debug/*` onto `ui-tokens.css` with `anchorRealignments`/`cascadeShifts`/`retranslatedLines` chips and achieved 100% EN/JA parity (`306` keys each).
+- **Verify**: 832 → **833 tests** across **58 suites**, ESLint `0`, Prettier clean, Chrome & Firefox ZIPs (`77` files, `0.77 MB`) `[VERIFY OK]`.
+
+### Phase 99 — End-to-End Audit, Packaging Verification & Documentation Archive (2026-11-24)
+**Status**: DONE (2026-11-24) · **Risk**: Low · **Group**: release-readiness
+- Added permanent contract regression suite `tests/unit/manifest-hygiene.test.js` (+6 tests locking in WAR import completeness, `ui-tokens.css` load order before `overlay.css`, zero native `alert()`/`confirm()`, retired `assets/previews/`, zero `background-clip: text` / `-webkit-text-fill-color: transparent`, and Rule 12 `MAX_LINES_PER_BATCH === 50`).
+- Recorded Decisions 26–29 in `YOUSUB_DESIGN_DECISIONS.md`, updated `YOUSUB_PROJECT_SPEC.md` (`v2.12`), synced `CHANGELOG.md` & `TODO.md`, and archived Phases 92–99 from `ROADMAP.md` into `ROADMAP_DONE.md`.
+- **Final Release Gate**: **839/839 tests** across **59 suites** (`87.85%` stmts / `72.15%` branches / `86.22%` funcs / `90.68%` lines), ESLint `0`, Prettier clean, Chrome & Firefox `v0.2.8` ZIPs (`77` files, `0.77 MB`) `[VERIFY OK]`.
+
+### Post-Milestone 10 Hotfix — Firefox Mobile Playback Resume & Live Timeline Reliability (`v0.2.9`, 2026-11-25)
+**Status**: DONE (2026-11-25) · **Risk**: Med · **Group**: mobile-resume-hotfix
+- **Zero-`innerHTML` Toast Builder & Firefox Xray Trusted Types Guard (`src/content/overlay.js`, `src/shared/trusted-types.js`, `tests/unit/manifest-hygiene.test.js`)**: Replaced `bodyEl.innerHTML = TrustedTypes.toSafeHTML(message)` in `Overlay.showStatus()` with a pure DOM builder (`appendSafeStatusMarkup()`), added `globalThis.cloneInto(..., window, { cloneFunctions: true })` + `createHTML` `try/catch` guards in `TrustedTypes`, and added a permanent contract test enforcing zero `.innerHTML` assignments across all isolated content scripts (`src/content/*.js`).
+- **Firefox Android `storage.sync` Timeout Guard (`src/shared/playback-resume-store.js`)**: Wrapped all `browser.storage.sync` (`get`/`set`/`remove`) operations in `runSyncIo()` (`SYNC_IO_TIMEOUT_MS = 2500`, `SYNC_BACKOFF_MS = 5m`) so GeckoView `storage.sync` hangs (Bugzilla 1625257) never deadlock `writeQueue` or block `storage.local` updates.
+- **Deferred Video Activation, `<video>` Swap Re-binding & Selector Priority (`src/content/playback-resume.js`, `src/content/main-world-resume.js`)**: Replaced the 10-second `waitForVideo` abort with zero-timeout `armDeferredVideoActivation()` for autoplay-blocked mobile posters and background tabs; moved `attachSessionListeners()` ahead of auto-seek / `showResumeToast()` (`try/catch` isolated); prioritized `.html5-video-player` over the bare `#player-container-id` wrapper on `m.youtube.com`; added capture-phase `<video>` swap re-binding (`[VIDEO_REBOUND]`) + hidden-tab primary player discovery for YouTube Premium Playlists; and wired live `yousub_resume_settings` (`Auto: OFF -> ON`) activation without reload.
+- **Immediate `0:00` + Live `1500ms` Timeline Sync & `/live/` Route Support (`src/shared/playback-resume-store.js`, `src/content/mobile-drawer.js`, `src/popup/popup-resume-view.js`, `src/content/page-detector.js`)**: Updated `buildResumeTimelineModel()` to render from `0:00` whenever `durationSec > 0` and advance dynamically with live `currentTimeSec` (including when `Auto: OFF`), added `1500ms` open-panel tickers in Mobile Drawer and Popup (preserving inline bookmark edits), and added `/watch/` + `/live/<videoId>` URL detection.
+- **Final Release Gate (`v0.2.9`)**: 839 → **852/852 tests** across **59 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.2.9` ZIPs (`77` files, `0.77 MB`) `[VERIFY OK]`.

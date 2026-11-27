@@ -302,8 +302,11 @@ export async function finalizeSuccessfulBatch(
 ) {
   let fixedLines;
   let pendingCountStats = 0;
+  let cascadeShiftsStats = 0;
+  let retranslatedLinesStats = 0;
   let contaminatedStats = 0;
   let untranslatedStats = 0;
+  const anchorRealignmentsStats = Number(options._anchorRealignments) || 0;
 
   if (options._skipMergeFix) {
     fixedLines = rawLines;
@@ -315,30 +318,52 @@ export async function finalizeSuccessfulBatch(
       options.src || 'auto',
       options.tgt || 'vi',
       roughTranslate,
-      { isIndexedJson: Boolean(options._isIndexedJson) }
+      {
+        isIndexedJson: Boolean(options._isIndexedJson),
+        anchorsVerified: Boolean(options._anchorsVerified),
+      }
     );
     fixedLines = fixResult.lines;
-    const pendingCount = fixResult.pendingIndices.length;
+    cascadeShiftsStats = Number(fixResult.cascadeShifts) || 0;
+
+    // Phase 93: Merge omitted JSON slots (_missingIndices) with MergeFixer pendingIndices
+    // so dropped/short/CJK cues are never silently left untranslated.
+    const missingFromJson = Array.isArray(options._missingIndices) ? options._missingIndices : [];
+    const combinedPending = [...new Set([...(fixResult.pendingIndices || []), ...missingFromJson])]
+      .filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < segments.length)
+      .sort((a, b) => a - b);
+
+    const pendingCount = combinedPending.length;
     pendingCountStats = pendingCount;
     if (pendingCount > 0) {
+      for (const idx of missingFromJson) {
+        if (
+          idx >= 0 &&
+          idx < fixedLines.length &&
+          !(fixResult.pendingIndices || []).includes(idx)
+        ) {
+          fixedLines[idx] = '';
+        }
+      }
       Logger.info(
         'Translator',
-        `[MERGE_FIX] Shift detected: ${pendingCount} lines pending re-translation (${key.provider})`
+        `[MERGE_FIX] Shift/missing detected: ${pendingCount} lines pending re-translation (${key.provider})`
       );
       sendDebugLog(
         tabId,
-        `MergeFixer: ${pendingCount} shifted lines, re-translating...`,
+        `MergeFixer: ${pendingCount} shifted/missing lines, re-translating...`,
         '#f59e0b'
       );
       fixedLines = await retranslateShiftedLines(
         segments,
         fixedLines,
-        fixResult.pendingIndices,
+        combinedPending,
         key,
         tabId,
         options,
         tryKeyFn
       );
+      retranslatedLinesStats += pendingCount;
       sendDebugLog(
         tabId,
         `MergeFixer: Re-translation done (${pendingCount} lines filled)`,
@@ -372,6 +397,7 @@ export async function finalizeSuccessfulBatch(
         options,
         tryKeyFn
       );
+      retranslatedLinesStats += contaminated.length;
       sendDebugLog(tabId, `Foreign script: Re-translation done`, '#10b981');
     }
 
@@ -395,6 +421,7 @@ export async function finalizeSuccessfulBatch(
         tabId,
         options
       );
+      retranslatedLinesStats += untranslated.length;
       sendDebugLog(tabId, `Untranslated: Verification done`, '#10b981');
     }
   }
@@ -413,7 +440,10 @@ export async function finalizeSuccessfulBatch(
       provider: key.provider,
       keyMask: rawKey ? `...${rawKey.slice(-4)}` : '',
       verification: {
+        anchorRealignments: anchorRealignmentsStats,
         mergeFixes: pendingCountStats,
+        cascadeShifts: cascadeShiftsStats,
+        retranslatedLines: retranslatedLinesStats,
         foreignScriptFixes: contaminatedStats,
         untranslatedFixes: untranslatedStats,
       },

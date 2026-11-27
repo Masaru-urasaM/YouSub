@@ -74,6 +74,7 @@ export function createInitialSnapshot(videoId, patch = {}) {
     },
     verification: {
       status: 'idle',
+      anchorRealignments: 0,
       mergeFixes: 0,
       cascadeShifts: 0,
       retranslatedLines: 0,

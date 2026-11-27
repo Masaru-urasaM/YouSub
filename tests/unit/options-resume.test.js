@@ -26,8 +26,13 @@ jest.unstable_mockModule('../../src/shared/logger.js', () => ({
   Logger: mockLogger,
 }));
 
-const { RESUME_STORAGE_KEY, RESUME_SYNC_KEY, RESUME_SETTINGS_KEY, DEFAULT_RESUME_SETTINGS } =
-  await import('../../src/shared/constants.js');
+const {
+  RESUME_VIDEO_KEY_PREFIX,
+  RESUME_INDEX_KEY,
+  RESUME_SYNC_KEY,
+  RESUME_SETTINGS_KEY,
+  DEFAULT_RESUME_SETTINGS,
+} = await import('../../src/shared/constants.js');
 const { PlaybackResumeStore } = await import('../../src/shared/playback-resume-store.js');
 const { initResumeTab } = await import('../../src/options/tab-resume.js');
 
@@ -64,10 +69,11 @@ describe('tab-resume.js & Options Playback Tab (Phase 85)', () => {
     PlaybackResumeStore._resetInternalForTests();
   });
 
-  test('renders 6 options tabs with Playback and Bookmarked between Appearance and About', () => {
+  test('renders 7 options tabs with Keys after Translation and Playback/Bookmarked before About', () => {
     const tabButtons = Array.from(document.querySelectorAll('.tab-btn'));
     expect(tabButtons.map((btn) => btn.getAttribute('data-target'))).toEqual([
       'tab-translation',
+      'tab-keys',
       'tab-features',
       'tab-appearance',
       'tab-resume',
@@ -78,6 +84,23 @@ describe('tab-resume.js & Options Playback Tab (Phase 85)', () => {
     const resumePanel = document.getElementById('tab-resume');
     expect(resumeTab.getAttribute('aria-controls')).toBe('tab-resume');
     expect(resumePanel.getAttribute('aria-labelledby')).toBe('tab-resume-tab');
+  });
+
+  test('persists YouTube Shorts Hide & Quality controls in Playback & Shorts tab (Phase 98)', async () => {
+    controller = await initResumeTab(saveIndicator);
+    const hideEl = document.getElementById('options-hide-shorts');
+    const qualEl = document.getElementById('options-shorts-quality');
+    expect(hideEl.checked).toBe(false);
+    expect(qualEl.value).toBe('auto');
+
+    hideEl.checked = true;
+    hideEl.dispatchEvent(new Event('change'));
+    qualEl.value = 'hd1080';
+    qualEl.dispatchEvent(new Event('change'));
+    await flushMicrotasks();
+
+    expect(chrome.storage.local.store.yousub_hide_shorts).toBe(true);
+    expect(chrome.storage.local.store.yousub_shorts_quality).toBe('hd1080');
   });
 
   test('loads defaults and custom saved resume settings into UI', async () => {
@@ -201,13 +224,13 @@ describe('tab-resume.js & Options Playback Tab (Phase 85)', () => {
     expect(modalMsg.textContent).toContain('bookmarks will be kept');
     document.getElementById('modal-cancel-btn').click();
     expect(modal.classList.contains('hidden')).toBe(true);
-    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_hist).toBeDefined();
+    expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}v_hist`]).toBeDefined();
 
     clearHistoryBtn.click();
     document.getElementById('modal-confirm-btn').click();
     await flushMicrotasks();
-    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_hist).toBeUndefined();
-    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_bm.bookmarks).toHaveLength(1);
+    expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}v_hist`]).toBeUndefined();
+    expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}v_bm`].bookmarks).toHaveLength(1);
     expect(saveIndicator).toHaveBeenCalledTimes(1);
 
     // 2. Clear All Bookmarks: cancel preserves, confirm wipes bookmarks but keeps watch position
@@ -215,13 +238,13 @@ describe('tab-resume.js & Options Playback Tab (Phase 85)', () => {
     expect(modalTitle.textContent).toBe('Clear All Bookmarks');
     expect(modalMsg.textContent).toContain('watch history positions will be kept');
     document.getElementById('modal-cancel-btn').click();
-    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_bm.bookmarks).toHaveLength(1);
+    expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}v_bm`].bookmarks).toHaveLength(1);
 
     clearBookmarksBtn.click();
     document.getElementById('modal-confirm-btn').click();
     await flushMicrotasks();
-    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_bm.bookmarks).toEqual([]);
-    expect(chrome.storage.local.store[RESUME_STORAGE_KEY].v_bm.lastTimeSec).toBe(1200);
+    expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}v_bm`].bookmarks).toEqual([]);
+    expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}v_bm`].lastTimeSec).toBe(1200);
     expect(saveIndicator).toHaveBeenCalledTimes(2);
 
     // 3. Clear All Data: wipes local and synced storage completely
@@ -231,7 +254,8 @@ describe('tab-resume.js & Options Playback Tab (Phase 85)', () => {
     document.getElementById('modal-confirm-btn').click();
     await flushMicrotasks();
     expect(modal.classList.contains('hidden')).toBe(true);
-    expect(chrome.storage.local.store[RESUME_STORAGE_KEY]).toBeUndefined();
+    expect(chrome.storage.local.store[RESUME_INDEX_KEY]).toBeUndefined();
+    expect(chrome.storage.local.store[`${RESUME_VIDEO_KEY_PREFIX}v_bm`]).toBeUndefined();
     expect(chrome.storage.sync.store[RESUME_SYNC_KEY]).toBeUndefined();
     expect(saveIndicator).toHaveBeenCalledTimes(3);
   });

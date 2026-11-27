@@ -85,9 +85,26 @@ const mockMobileDrawer = {
   destroy: jest.fn(),
   setTranslationActive: jest.fn(),
   setDualMode: jest.fn(),
+  setSourceMode: jest.fn(),
   setBadgeText: jest.fn(),
   refresh: jest.fn(),
   registerAddon: jest.fn(),
+};
+
+const mockShortsController = {
+  init: jest.fn(),
+  onEnter: jest.fn(),
+  applyQuality: jest.fn((q) =>
+    Promise.resolve({ supported: true, appliedQuality: q, availableLevels: ['hd1080', 'hd720'] })
+  ),
+  getState: jest.fn(() => ({
+    isShorts: false,
+    videoId: null,
+    hideShorts: false,
+    preferredQuality: 'auto',
+    watchFallbackUrl: '',
+  })),
+  destroy: jest.fn(),
 };
 
 jest.unstable_mockModule('../../src/content/page-detector.js', () => ({
@@ -116,6 +133,9 @@ jest.unstable_mockModule('../../src/content/playback-resume.js', () => ({
 }));
 jest.unstable_mockModule('../../src/content/mobile-drawer.js', () => ({
   MobileDrawer: mockMobileDrawer,
+}));
+jest.unstable_mockModule('../../src/content/shorts-controller.js', () => ({
+  ShortsController: mockShortsController,
 }));
 
 await import('../../src/content/main.js');
@@ -857,6 +877,7 @@ describe('main.js content entry', () => {
       expect(sendResponse).toHaveBeenCalledWith({
         isTranslationActive: true,
         isDualMode: true,
+        sourceMode: 'auto',
       });
     });
 
@@ -886,7 +907,11 @@ describe('main.js content entry', () => {
       );
       const stateRes = jest.fn();
       messageListener({ type: 'YOUSUB_GET_STATE' }, {}, stateRes);
-      expect(stateRes).toHaveBeenCalledWith({ isTranslationActive: true, isDualMode: false });
+      expect(stateRes).toHaveBeenCalledWith({
+        isTranslationActive: true,
+        isDualMode: false,
+        sourceMode: 'auto',
+      });
 
       // Extractor finishes with no subtitles -> extracting toast cleared & state resets to false
       capturedExtractCb([], null, 'No transcript button and no caption tracks found.', 'auto');
@@ -894,7 +919,11 @@ describe('main.js content entry', () => {
       expect(mockOverlay.clearStatus).toHaveBeenCalledWith('extracting-status');
       const stateAfter = jest.fn();
       messageListener({ type: 'YOUSUB_GET_STATE' }, {}, stateAfter);
-      expect(stateAfter).toHaveBeenCalledWith({ isTranslationActive: false, isDualMode: false });
+      expect(stateAfter).toHaveBeenCalledWith({
+        isTranslationActive: false,
+        isDualMode: false,
+        sourceMode: 'auto',
+      });
 
       // Autostart flag in storage launches pipeline directly on enter and removes the flag
       jest.clearAllMocks();
@@ -1113,6 +1142,113 @@ describe('main.js content entry', () => {
       await flushMicrotasks();
       document.title = origTitle;
       document.body.innerHTML = '';
+    });
+
+    test('3-mode Source Selector handles transcript_only, per-video ai_video override with nav auto-reset, and Shorts messages (Phase 94)', async () => {
+      jest.clearAllMocks();
+      currentVideoId = 'v-src-1';
+
+      // 1. transcript_only skips Gemini fallback completely when captions are missing
+      mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'no captions', 'auto'));
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (cb) cb({});
+      });
+
+      const setResp1 = jest.fn();
+      messageListener(
+        { type: 'YOUSUB_SET_SOURCE_MODE', sourceMode: 'transcript_only', videoId: 'v-src-1' },
+        {},
+        setResp1
+      );
+      expect(setResp1).toHaveBeenCalledWith({ ok: true, sourceMode: 'transcript_only' });
+      expect(chrome.storage.local.store.yousub_source_mode).toBe('transcript_only');
+
+      messageListener(
+        { type: 'YOUSUB_START_TRANSLATION', videoId: 'v-src-1', targetLang: 'vi' },
+        {},
+        jest.fn()
+      );
+      await flushMicrotasks();
+      expect(chrome.runtime.sendMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: 'YOUSUB_CHECK_GEMINI_AVAILABLE' }),
+        expect.any(Function)
+      );
+      expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+        expect.stringContaining('Transcript-only mode is active'),
+        'warning',
+        0,
+        expect.objectContaining({ id: 'no-subtitles' })
+      );
+
+      // 2. ai_video skips SubtitleExtractor, blocks cleanly if no Gemini key, and NEVER persists to storage
+      jest.clearAllMocks();
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (msg.type === 'YOUSUB_GET_GENERATED_CACHE') cb({ cached: null });
+        else if (msg.type === 'YOUSUB_CHECK_GEMINI_AVAILABLE')
+          cb({ available: false, enabled: true, hasKey: false });
+        else if (cb) cb({});
+      });
+
+      const setResp2 = jest.fn();
+      messageListener(
+        { type: 'YOUSUB_SET_SOURCE_MODE', sourceMode: 'ai_video', videoId: 'v-src-1' },
+        {},
+        setResp2
+      );
+      expect(setResp2).toHaveBeenCalledWith({ ok: true, sourceMode: 'ai_video' });
+      // Persisted mode must stay 'transcript_only' (ai_video is ephemeral per-video only!)
+      expect(chrome.storage.local.store.yousub_source_mode).toBe('transcript_only');
+
+      messageListener(
+        {
+          type: 'YOUSUB_START_TRANSLATION',
+          videoId: 'v-src-1',
+          targetLang: 'vi',
+          sourceMode: 'ai_video',
+        },
+        {},
+        jest.fn()
+      );
+      await flushMicrotasks();
+      expect(mockSubtitleExtractor.extract).not.toHaveBeenCalled();
+      expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+        expect.stringContaining('requires an active Google Gemini API key'),
+        'warning',
+        0,
+        expect.objectContaining({ id: 'no-subtitles' })
+      );
+
+      // 3. Navigating away resets ephemeral ai_video override back to persisted mode
+      onLeaveCb();
+      const stateAfterNav = jest.fn();
+      messageListener({ type: 'YOUSUB_GET_STATE' }, {}, stateAfterNav);
+      expect(stateAfterNav).toHaveBeenCalledWith(
+        expect.objectContaining({ sourceMode: 'transcript_only' })
+      );
+
+      // Restore default persisted mode to 'auto'
+      messageListener({ type: 'YOUSUB_SET_SOURCE_MODE', sourceMode: 'auto' }, {}, jest.fn());
+
+      // 4. Shorts runtime messages forward to ShortsController
+      const shortsStateCb = jest.fn();
+      messageListener({ type: 'YOUSUB_SHORTS_GET_STATE' }, {}, shortsStateCb);
+      expect(shortsStateCb).toHaveBeenCalledWith(expect.objectContaining({ isShorts: false }));
+
+      const shortsQualCb = jest.fn();
+      const asyncRet = messageListener(
+        { type: 'YOUSUB_SHORTS_SET_QUALITY', quality: 'hd1080' },
+        {},
+        shortsQualCb
+      );
+      expect(asyncRet).toBe(true);
+      await flushMicrotasks();
+      expect(mockShortsController.applyQuality).toHaveBeenCalledWith('hd1080', { persist: true });
+      expect(shortsQualCb).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ok: true,
+          result: expect.objectContaining({ appliedQuality: 'hd1080' }),
+        })
+      );
     });
   });
 });
