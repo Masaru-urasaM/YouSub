@@ -6,6 +6,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### [Hotfix] Error toasts on touch devices: Retry + ✕ on every pipeline error, stale-run guards (2026-12-18)
+
+**Fixed**
+
+- `src/content/main.js`: An error could not be retried or closed on Firefox for Android (TODO bug 2). The `no-subtitles` toast now has `Retry` (not for live streams) next to ✕ and Import. The translation failure toast was a 20 s auto-hiding toast without a close button; it is now sticky (`id: translation-failed`) with `Retry` and ✕. ✕ on either toast also clears the stage pill. The partial-failure notice gets ✕ (no Retry: the partial translation stays on screen).
+- `src/content/main.js`: An exception inside a run (`processEntries`, the extraction callback, or the pipeline start) stopped the spinner and showed nothing. It now shows a sticky `pipeline-error` toast with `Retry` and ✕, writes an ERROR `Pipeline` JSONL entry, and sets the pipeline telemetry to `ERROR` / `INTERNAL_ERROR`.
+- `src/content/main.js`: A superseded run could still show its late "Could not find subtitles" toast and reset `isPipelineActive` of the run that replaced it. Generation checks now follow `SubtitleParser.fetch`, `YOUSUB_GET_GENERATED_CACHE` and `YOUSUB_CHECK_GEMINI_AVAILABLE`, and guard the exception handlers.
+- `src/content/main.js`: Every new run removes stale error toasts (`no-subtitles`, `translation-failed`, `pipeline-error`) and the stage pill before it starts.
+
+**Added**
+
+- `createPipelineRetryAction(videoId, targetLang)` (exported): Retry restarts the pipeline for the same video only while the user is still on that video and no other run is active; otherwise it only closes the toast. Also `clearPipelineErrorUi`, `dismissPipelineError`, `showPipelineCrashToast`. Decision 33 records the error-surface design.
+
+**Verified on device** (Firefox for Android 162 emulator, store build, real `adb input tap`): caption-less video: pill `Extract ✗→NO_SUBTITLES` hides after 8 s while the toast stays; `Retry` re-ran the pipeline twice (3 `Extractor` WARN entries in `yousub_session_logs`), ✕ removed the toast and the pill, the video stayed paused, `yousub_source_mode` stayed unset (Auto). Captioned video with an invalid Groq key: sticky `translation-failed` toast still visible after 30 s, ✕ dismissed it; after restoring a valid key, `Retry` translated all 34 cues in about 6 s (`Synced 34 cues → Cached ✓`).
+
+**Tests**: 889 -> 897 (+8, `main.test.js` `error toast Retry & dismiss (hotfix v0.3.2 H3)`). Four existing assertions changed on purpose: the three translation-failure toasts (`error, 20000` -> sticky with Retry), the partial notice (now dismissible) and the live-stream prompt (asserts no Retry). The 8 new tests and the 3 changed failure tests fail against the previous `main.js`. Coverage 88.20 / 73.03 / 86.45 / 91.18. ESLint 0, Prettier clean, both ZIPs `[VERIFY OK]`.
+
 ### [Hotfix] Stage pill on touch devices: no dead "Retry" chip, ERROR pill auto-hides, `onDismiss` for toasts (2026-12-18)
 
 **Fixed**

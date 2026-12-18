@@ -695,7 +695,10 @@ async function processEntries(entries, videoId, targetLang, sourceLang = 'auto',
         syncMobileDrawerState();
         const reason = response.failureReason || 'Error';
         const notice = `<strong>Translation incomplete:</strong> ${partialCount}/${effectiveEntries.length} lines translated. (${reason})`;
-        Overlay.showStatus(TrustedTypes.toSafeHTML(notice), 'warning', 8000);
+        Overlay.showStatus(TrustedTypes.toSafeHTML(notice), 'warning', 8000, {
+          dismissible: true,
+          onDismiss: dismissPipelineError,
+        });
         return;
       }
 
@@ -740,7 +743,13 @@ async function processEntries(entries, videoId, targetLang, sourceLang = 'auto',
         msg += `<br><small>${response.error}</small>`;
       }
 
-      Overlay.showStatus(TrustedTypes.toSafeHTML(msg), 'error', 20000);
+      // Sticky until the user acts: Retry restarts the run, ✕ clears the toast and pill.
+      Overlay.showStatus(TrustedTypes.toSafeHTML(msg), 'error', 0, {
+        id: 'translation-failed',
+        dismissible: true,
+        onDismiss: dismissPipelineError,
+        actions: [createPipelineRetryAction(videoId, targetLang)],
+      });
       Overlay.setLoading(false);
       syncMobileDrawerState();
       return;
@@ -776,12 +785,15 @@ async function processEntries(entries, videoId, targetLang, sourceLang = 'auto',
     isPipelineActive = false;
     syncMobileDrawerState();
   } catch (err) {
+    // A superseded run must not touch the state or UI of the run that replaced it.
+    if (options.pipelineGen !== undefined && options.pipelineGen !== pipelineSessionGen) return;
     isPipelineActive = false;
     if (typeof Overlay.clearStagePill === 'function') {
       Overlay.clearStagePill();
     }
     console.error('[YouSub] Main: processEntries CRITICAL ERROR:', err);
     Overlay.setLoading(false);
+    showPipelineCrashToast(videoId, targetLang, err);
     syncMobileDrawerState();
   }
 }
@@ -871,6 +883,81 @@ function logExtractionResult(videoId, result) {
   }
 }
 
+// Status ids of the sticky error toasts owned by the subtitle pipeline.
+const PIPELINE_ERROR_TOAST_IDS = ['no-subtitles', 'translation-failed', 'pipeline-error'];
+
+/** Remove error toasts and the stage pill left over from an earlier run. */
+function clearPipelineErrorUi() {
+  if (typeof Overlay.clearStatus === 'function') {
+    for (const id of PIPELINE_ERROR_TOAST_IDS) Overlay.clearStatus(id);
+  }
+  if (typeof Overlay.clearStagePill === 'function') Overlay.clearStagePill();
+}
+
+/** ✕ on an error toast also removes the (non-interactive) stage pill of the same error. */
+function dismissPipelineError() {
+  if (typeof Overlay.clearStagePill === 'function') Overlay.clearStagePill();
+}
+
+/**
+ * "Retry" button for a pipeline error toast. It restarts the pipeline for the same video
+ * (same path as the drawer's Translate button) only while the user is still on that video
+ * and no other run is active; otherwise it just closes the toast.
+ * @param {string} videoId
+ * @param {string} targetLang
+ */
+export function createPipelineRetryAction(videoId, targetLang) {
+  return {
+    label: 'Retry',
+    onClick: (closeToast) => {
+      if (typeof closeToast === 'function') closeToast();
+      dismissPipelineError();
+      const currentId = PageDetector.getCurrentVideoId();
+      if (!videoId || currentId !== videoId || isPipelineActive) {
+        devLog('[YouSub] Main: Retry ignored (video changed or a run is active).', {
+          videoId,
+          currentId,
+          isPipelineActive,
+        });
+        return;
+      }
+      manuallyStoppedVideos.delete(videoId);
+      startSubtitlePipeline(videoId, targetLang);
+    },
+  };
+}
+
+/**
+ * Error toast for an unexpected exception inside a pipeline run, so the user is never left
+ * with a stopped spinner and no way to retry.
+ * @param {string} videoId
+ * @param {string} targetLang
+ * @param {unknown} err
+ */
+function showPipelineCrashToast(videoId, targetLang, err) {
+  const message = (err && err.message) || String(err || 'Unknown error');
+  Logger.error('Pipeline', 'Subtitle pipeline crashed', { videoId, error: message });
+  if (videoId) {
+    PipelineTelemetry.update(videoId, {
+      stage: 'ERROR',
+      error: { failureReason: 'INTERNAL_ERROR', message },
+    });
+  }
+  Overlay.showStatus(
+    TrustedTypes.toSafeHTML(
+      `<strong>Subtitles could not be loaded.</strong><br><small>${esc(message)}</small>`
+    ),
+    'error',
+    0,
+    {
+      id: 'pipeline-error',
+      dismissible: true,
+      onDismiss: dismissPipelineError,
+      actions: [createPipelineRetryAction(videoId, targetLang)],
+    }
+  );
+}
+
 function showNoSubtitlesPrompt({
   videoId,
   targetLang,
@@ -902,10 +989,18 @@ function showNoSubtitlesPrompt({
       '<br><small><a data-action="open-settings">Configure a Gemini key in Settings</a> for automatic AI fallback</small>';
   }
 
-  const actions = retryAction ? [retryAction] : undefined;
+  // A live stream cannot succeed on retry; every other failure (network, quota, missing
+  // key fixed in Settings, YouTube hiccup) can.
+  const retry =
+    retryAction ||
+    (failureReason !== 'LIVE_STREAM_DETECTED'
+      ? createPipelineRetryAction(videoId, targetLang)
+      : null);
+  const actions = retry ? [retry] : undefined;
   Overlay.showStatus(TrustedTypes.toSafeHTML(msg), 'warning', 0, {
     id: 'no-subtitles',
     dismissible: true,
+    onDismiss: dismissPipelineError,
     importLabel: 'Import .srt / .vtt',
     onImportSubtitleFile: (text, fileName, removeToast) => {
       handleImportedSubtitleFile(text, fileName, videoId, targetLang, removeToast);
@@ -1064,6 +1159,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
     isPipelineActive = true;
     syncMobileDrawerState();
     stopActiveGeminiFallback();
+    clearPipelineErrorUi();
     Overlay.setLoading(true);
     Overlay.show();
 
@@ -1197,6 +1293,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
           if (selectedTrack && selectedTrack.baseUrl) {
             try {
               const entries = await SubtitleParser.fetch(selectedTrack.baseUrl);
+              if (myPipelineGen !== pipelineSessionGen) return;
               if (entries && entries.length > 0) {
                 devLog('[YouSub] Main: Fallback fetch SUCCESS. Entries:', entries.length);
                 // The fallback path fetched a specific track, so its languageCode is
@@ -1240,6 +1337,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
             videoId,
             targetLang: resolvedTargetLang,
           });
+          if (myPipelineGen !== pipelineSessionGen) return;
           const cachedGen = genCacheRes && genCacheRes.cached;
 
           if (
@@ -1285,6 +1383,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
           const geminiCheck = await sendRuntimeMessage({
             type: 'YOUSUB_CHECK_GEMINI_AVAILABLE',
           });
+          if (myPipelineGen !== pipelineSessionGen) return;
           if (geminiCheck && geminiCheck.available) {
             startGeminiVideoFallback(videoId, resolvedTargetLang, cachedGen || null, runId);
             return;
@@ -1314,22 +1413,26 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
           });
         }
       } catch (innerErr) {
+        if (myPipelineGen !== pipelineSessionGen) return;
         isPipelineActive = false;
         if (typeof Overlay.clearStatus === 'function') {
           Overlay.clearStatus('extracting-status');
         }
         console.error('[YouSub] Main: startSubtitlePipeline callback error:', innerErr);
         Overlay.setLoading(false);
+        showPipelineCrashToast(videoId, resolvedTargetLang, innerErr);
         syncMobileDrawerState();
       }
     });
   } catch (outerErr) {
+    if (myPipelineGen !== pipelineSessionGen) return;
     isPipelineActive = false;
     if (typeof Overlay.clearStatus === 'function') {
       Overlay.clearStatus('extracting-status');
     }
     console.error('[YouSub] Main: startSubtitlePipeline critical error:', outerErr);
     Overlay.setLoading(false);
+    showPipelineCrashToast(videoId, resolvedTargetLang, outerErr);
     syncMobileDrawerState();
   }
 }

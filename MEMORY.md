@@ -1,7 +1,7 @@
 # AI Memory — YouSub Project
 
 ## Project Overview
-**Status**: Milestone 10 + `v0.3.1` Release COMPLETE (`v0.3.1`) — **Firefox Add-ons AMO** (`addons.mozilla.org/addon/yousub/`, Desktop + Android `>= 128.0`) & **Chrome Web Store** (`jlpgmjpekhnlncfdkmddoienleiljehk`) (2026-12-03). Hotfix `v0.3.2` in progress on branch `hotfix/v0.3.2-mobile-transcript` (H1 done 2026-12-18). Latest verified: **885/885 tests green** (**60** suites), ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs (`78` files) `[VERIFY OK]`. Privacy Gist `15f9846972ccb68a120d29e988f42847` synced. Public GitHub repo `Masaru-urasaM/YouSub` (GNU AGPL-3.0-only).
+**Status**: Milestone 10 + `v0.3.1` Release COMPLETE (`v0.3.1`) — **Firefox Add-ons AMO** (`addons.mozilla.org/addon/yousub/`, Desktop + Android `>= 128.0`) & **Chrome Web Store** (`jlpgmjpekhnlncfdkmddoienleiljehk`) (2026-12-03). Hotfix `v0.3.2` in progress on branch `hotfix/v0.3.2-mobile-transcript` (H1–H3 done 2026-12-18). Latest verified: **897/897 tests green** (**60** suites), ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs (`78` files) `[VERIFY OK]`. Privacy Gist `15f9846972ccb68a120d29e988f42847` synced. Public GitHub repo `Masaru-urasaM/YouSub` (GNU AGPL-3.0-only).
 **Current Milestone**: `v0.3.1` Shipped (Mobile Status Portal, Segmented Source Chips, i18n/Gemini Fixes & D8 LanguageDetector)
 **Last Updated**: 2026-12-03
 
@@ -121,6 +121,7 @@
 ### Hotfix v0.3.2 — Firefox for Android `m.youtube.com` (in progress, from 2026-12-18)
 
 - **H1 DONE (2026-12-18)**: transcript calls (`get_panel`/`next`/`get_transcript`) use the `WEB` client when the page client is `MWEB` (MWEB gets HTTP 400 `FAILED_PRECONDITION`); the DOM fallback ignores `[id^="yousub-"]` roots (v0.3.1 clicked the drawer's own `Transcript` chip) and is skipped on `m.*`; extractor `diagnostics` → `Extractor` JSONL entries + `yousub_pipeline_<vid>.error.extractor` (Decision 32). Verified on a Firefox for Android 162 emulator (AVD `yousub_fx_api35`, `emulator-5556`). Suite **870 → 885**.
+- **H2 + H3 DONE (2026-12-18)**: the stage pill is passive (no dead `Retry` chip, `Extract ✗`, ERROR auto-hides after 8 s); error toasts own `Retry` + ✕ (`no-subtitles`, sticky `translation-failed`, `pipeline-error` for exceptions), ✕ also clears the pill, stale-run guards (Decision 33). Verified with real taps on the emulator. Suite **885 → 897**.
 - **Open (H4, needs decision)**: `m.youtube.com` replaces the placeholder `<video>` on the first play after a page load; a pipeline started before that play stays bound to the removed element and renders nothing.
 
 ## Key Concepts

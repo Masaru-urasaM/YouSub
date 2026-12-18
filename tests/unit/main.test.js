@@ -46,6 +46,7 @@ const mockOverlay = {
   hide: jest.fn(),
   showStatus: jest.fn(),
   clearStatus: jest.fn(),
+  clearStagePill: jest.fn(),
 };
 
 const mockSyncEngine = {
@@ -478,6 +479,7 @@ describe('main.js content entry', () => {
         0,
         expect.objectContaining({ onImportSubtitleFile: expect.any(Function) })
       );
+      expect(mockOverlay.showStatus.mock.calls.at(-1)[3].actions).toBeUndefined();
 
       // 3. Gemini available launches windowed scheduler, merges batch 0, and handles private video failure
       jest.clearAllMocks();
@@ -716,8 +718,11 @@ describe('main.js content entry', () => {
       expect(mockOverlay.showStatus).toHaveBeenCalledWith(
         expect.stringContaining('1/2 lines translated. (INCOMPLETE_AFTER_SWEEP)'),
         'warning',
-        8000
+        8000,
+        expect.objectContaining({ dismissible: true, onDismiss: expect.any(Function) })
       );
+      const partialOpts = mockOverlay.showStatus.mock.calls.find((c) => c[1] === 'warning')[3];
+      expect(partialOpts.actions).toBeUndefined();
     });
 
     test('ERROR tears down overlay and escapes failure metadata when partialCount === 0', async () => {
@@ -781,7 +786,12 @@ describe('main.js content entry', () => {
       expect(mockOverlay.showStatus).toHaveBeenCalledWith(
         expect.stringContaining('TIMEOUT_BACKGROUND'),
         'error',
-        20000
+        0,
+        expect.objectContaining({
+          id: 'translation-failed',
+          dismissible: true,
+          actions: [expect.objectContaining({ label: 'Retry' })],
+        })
       );
     });
 
@@ -797,7 +807,12 @@ describe('main.js content entry', () => {
       expect(mockOverlay.showStatus).toHaveBeenCalledWith(
         expect.stringContaining('PORT_DISCONNECTED'),
         'error',
-        20000
+        0,
+        expect.objectContaining({
+          id: 'translation-failed',
+          dismissible: true,
+          actions: [expect.objectContaining({ label: 'Retry' })],
+        })
       );
 
       chrome.runtime.id = undefined;
@@ -807,7 +822,12 @@ describe('main.js content entry', () => {
       expect(mockOverlay.showStatus).toHaveBeenCalledWith(
         expect.stringContaining('CONTEXT_INVALIDATED'),
         'error',
-        20000
+        0,
+        expect.objectContaining({
+          id: 'translation-failed',
+          dismissible: true,
+          actions: [expect.objectContaining({ label: 'Retry' })],
+        })
       );
     });
   });
@@ -1425,6 +1445,259 @@ describe('main.js content entry', () => {
       await flushMicrotasks();
       warnSpy.mockRestore();
       infoSpy.mockRestore();
+    });
+  });
+
+  // Hotfix v0.3.2 H3 (TODO bug 2): every pipeline error toast can be dismissed and retried
+  // on touch devices; a superseded run never surfaces its late errors.
+  describe('error toast Retry & dismiss (hotfix v0.3.2 H3)', () => {
+    const ENTRIES = [{ startMs: 0, endMs: 1000, text: 'Hello.' }];
+
+    function answerNoCacheNoGemini() {
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (msg.type === 'YOUSUB_GET_GENERATED_CACHE') cb({ cached: null });
+        else if (msg.type === 'YOUSUB_CHECK_GEMINI_AVAILABLE')
+          cb({ available: false, hasKey: false });
+        else if (cb) cb({ success: true });
+      });
+    }
+
+    function toastCalls(id) {
+      return mockOverlay.showStatus.mock.calls.filter((c) => c[3]?.id === id);
+    }
+
+    function lastToastOptions(id) {
+      const call = toastCalls(id).at(-1);
+      return call ? call[3] : null;
+    }
+
+    function start(videoId, targetLang = 'ja') {
+      messageListener({ type: 'YOUSUB_START_TRANSLATION', videoId, targetLang }, {}, jest.fn());
+    }
+
+    function stopSession() {
+      messageListener({ type: 'YOUSUB_TOGGLE_TRANSLATION', enabled: false }, {}, jest.fn());
+    }
+
+    test('no-subtitles toast: Retry closes it, clears the pill and re-runs the same video; ✕ clears the pill', async () => {
+      currentVideoId = 'v-h3-retry';
+      mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));
+      answerNoCacheNoGemini();
+
+      start('v-h3-retry');
+      await flushMicrotasks();
+
+      const opts = lastToastOptions('no-subtitles');
+      expect(opts).toEqual(
+        expect.objectContaining({ dismissible: true, onDismiss: expect.any(Function) })
+      );
+      expect(opts.actions.map((a) => a.label)).toEqual(['Retry']);
+      expect(mockSubtitleExtractor.extract).toHaveBeenCalledTimes(1);
+
+      mockOverlay.clearStagePill.mockClear();
+      opts.onDismiss();
+      expect(mockOverlay.clearStagePill).toHaveBeenCalledTimes(1);
+
+      const closeToast = jest.fn();
+      opts.actions[0].onClick(closeToast);
+      await flushMicrotasks();
+
+      expect(closeToast).toHaveBeenCalledTimes(1);
+      expect(mockSubtitleExtractor.extract).toHaveBeenCalledTimes(2);
+      const cacheLookups = chrome.runtime.sendMessage.mock.calls
+        .map((c) => c[0])
+        .filter((m) => m.type === 'YOUSUB_GET_GENERATED_CACHE');
+      expect(cacheLookups.map((m) => [m.videoId, m.targetLang])).toEqual([
+        ['v-h3-retry', 'ja'],
+        ['v-h3-retry', 'ja'],
+      ]);
+      // The retried run failed the same way and showed a fresh toast.
+      expect(toastCalls('no-subtitles')).toHaveLength(2);
+    });
+
+    test('Retry does nothing once the user has moved to another video', async () => {
+      currentVideoId = 'v-h3-old';
+      mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));
+      answerNoCacheNoGemini();
+      start('v-h3-old');
+      await flushMicrotasks();
+
+      currentVideoId = 'v-h3-new';
+      const closeToast = jest.fn();
+      lastToastOptions('no-subtitles').actions[0].onClick(closeToast);
+      await flushMicrotasks();
+
+      expect(closeToast).toHaveBeenCalledTimes(1);
+      expect(mockSubtitleExtractor.extract).toHaveBeenCalledTimes(1);
+    });
+
+    test('Retry does nothing while another run is already active', async () => {
+      currentVideoId = 'v-h3-busy';
+      mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));
+      answerNoCacheNoGemini();
+      start('v-h3-busy');
+      await flushMicrotasks();
+      const staleRetry = lastToastOptions('no-subtitles').actions[0];
+
+      mockSubtitleExtractor.extract.mockImplementation(() => {}); // the new run stays pending
+      start('v-h3-busy');
+      await flushMicrotasks();
+      expect(mockSubtitleExtractor.extract).toHaveBeenCalledTimes(2);
+
+      staleRetry.onClick(jest.fn());
+      await flushMicrotasks();
+      expect(mockSubtitleExtractor.extract).toHaveBeenCalledTimes(2);
+      stopSession();
+    });
+
+    test('a new run removes stale error toasts and the stage pill before it starts', async () => {
+      mockSubtitleExtractor.extract.mockImplementation(() => {});
+      start('v-h3-clear');
+      await flushMicrotasks();
+
+      expect(mockOverlay.clearStatus).toHaveBeenCalledWith('no-subtitles');
+      expect(mockOverlay.clearStatus).toHaveBeenCalledWith('translation-failed');
+      expect(mockOverlay.clearStatus).toHaveBeenCalledWith('pipeline-error');
+      expect(mockOverlay.clearStagePill).toHaveBeenCalled();
+      stopSession();
+    });
+
+    test('translation failure toast is sticky and its Retry restarts the pipeline', async () => {
+      currentVideoId = 'v-h3-tf';
+      mockSubtitleExtractor.extract.mockImplementation((cb) =>
+        cb([{ languageCode: 'en' }], ENTRIES, null, 'en')
+      );
+      start('v-h3-tf');
+      await flushMicrotasks();
+      activePort.emitMessage({ type: 'ERROR', failureReason: 'ALL_PROVIDERS_FAILED' });
+      await flushMicrotasks();
+
+      const opts = lastToastOptions('translation-failed');
+      expect(opts).toEqual(
+        expect.objectContaining({ dismissible: true, onDismiss: expect.any(Function) })
+      );
+      expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+        expect.stringContaining('ALL_PROVIDERS_FAILED'),
+        'error',
+        0,
+        opts
+      );
+
+      const retryPort = makeMockPort();
+      chrome.runtime.connect.mockReturnValue(retryPort);
+      opts.actions[0].onClick(jest.fn());
+      await flushMicrotasks();
+
+      expect(mockSubtitleExtractor.extract).toHaveBeenCalledTimes(2);
+      expect(retryPort.postMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: 'YOUSUB_TRANSLATE_STREAM',
+          videoId: 'v-h3-tf',
+          targetLang: 'ja',
+        })
+      );
+      retryPort.emitMessage({ type: 'COMPLETE', translated: ['A'] });
+      await flushMicrotasks();
+    });
+
+    test('a superseded run never shows its late no-subtitles prompt', async () => {
+      let lateGeminiAnswer = null;
+      mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (msg.type === 'YOUSUB_GET_GENERATED_CACHE') cb({ cached: null });
+        else if (msg.type === 'YOUSUB_CHECK_GEMINI_AVAILABLE') lateGeminiAnswer = cb;
+        else if (cb) cb({ success: true });
+      });
+      start('v-h3-stale-a');
+      await flushMicrotasks();
+      expect(typeof lateGeminiAnswer).toBe('function');
+
+      mockSubtitleExtractor.extract.mockImplementation(() => {}); // run B stays pending
+      start('v-h3-stale-b');
+      await flushMicrotasks();
+
+      mockOverlay.showStatus.mockClear();
+      mockOverlay.setLoading.mockClear();
+      lateGeminiAnswer({ available: false, hasKey: false });
+      await flushMicrotasks();
+
+      expect(toastCalls('no-subtitles')).toHaveLength(0);
+      expect(mockOverlay.setLoading).not.toHaveBeenCalledWith(false);
+      stopSession();
+    });
+
+    test('a crash inside processEntries shows a dismissible error toast with Retry and logs it', async () => {
+      currentVideoId = 'v-h3-crash';
+      const errorSpy = jest.spyOn(Logger, 'error').mockImplementation(() => {});
+      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockVideoBinder.bind.mockImplementation(() => {
+        throw new Error('binder exploded');
+      });
+      mockSubtitleExtractor.extract.mockImplementation((cb) =>
+        cb([{ languageCode: 'en' }], ENTRIES, null, 'en')
+      );
+
+      start('v-h3-crash');
+      await flushMicrotasks();
+
+      const opts = lastToastOptions('pipeline-error');
+      expect(opts).toEqual(
+        expect.objectContaining({
+          dismissible: true,
+          onDismiss: expect.any(Function),
+          actions: [expect.objectContaining({ label: 'Retry' })],
+        })
+      );
+      expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+        expect.stringContaining('binder exploded'),
+        'error',
+        0,
+        opts
+      );
+      expect(errorSpy.mock.calls.filter((c) => c[0] === 'Pipeline')).toEqual([
+        [
+          'Pipeline',
+          'Subtitle pipeline crashed',
+          { videoId: 'v-h3-crash', error: 'binder exploded' },
+        ],
+      ]);
+      errorSpy.mockRestore();
+      consoleSpy.mockRestore();
+    });
+
+    test('a crash in the extraction callback shows the same error toast', async () => {
+      const errorSpy = jest.spyOn(Logger, 'error').mockImplementation(() => {});
+      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      mockVideoBinder.bind.mockImplementation(() => {
+        throw new Error('cache restore exploded');
+      });
+      mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (msg.type === 'YOUSUB_GET_GENERATED_CACHE') {
+          cb({
+            cached: {
+              entries: [{ startMs: 0, endMs: 1000, original: 'Hi', text: 'Yo' }],
+              completedBatches: ['all'],
+            },
+          });
+        } else if (cb) cb({});
+      });
+
+      start('v-h3-crash-cb');
+      await flushMicrotasks();
+
+      expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+        expect.stringContaining('cache restore exploded'),
+        'error',
+        0,
+        expect.objectContaining({ id: 'pipeline-error', dismissible: true })
+      );
+      expect(errorSpy).toHaveBeenCalledWith('Pipeline', 'Subtitle pipeline crashed', {
+        videoId: 'v-h3-crash-cb',
+        error: 'cache restore exploded',
+      });
+      errorSpy.mockRestore();
+      consoleSpy.mockRestore();
     });
   });
 });

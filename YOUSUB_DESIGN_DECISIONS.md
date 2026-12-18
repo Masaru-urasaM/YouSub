@@ -639,3 +639,23 @@ Alternatives measured and rejected on mobile web: `/next` with `MWEB` (no transc
 - Rejected: option 2 (untested hosts), option 3 (no fix for users), option 4(a) (still wastes seconds searching a DOM that has no transcript button).
 
 **References**: `src/content/main-world-extractor.js` (`TRANSCRIPT_CLIENT_OVERRIDES`, `buildTranscriptContext`, `isYouSubUiElement`, `isMobileWebHost`, `createDiagnostics`), `src/content/subtitle-extractor.js`, `src/content/main.js` (`summarizeExtractorDiagnostics`, `logExtractionResult`), `tests/unit/mobile-youtube-compat.test.js`, `tests/unit/main-world-extractor.test.js`.
+
+### Decision 33 — Error Surfaces on Touch Devices: the Toast Owns Retry / Dismiss, the Stage Pill Is Passive (Hotfix v0.3.2)
+
+**Date**: 2026-12-18
+**Status**: RESOLVED (developer-approved, option C)
+
+**Problem**: On Firefox for Android an error could not be retried or closed (TODO bug 2). The stage pill showed a `Retry` chip, but the pill sits in a `pointer-events: none` overlay, so a tap went to the YouTube player; the ERROR pill never hid itself. The translation failure toast auto-hid after 20 s with no close button, exceptions inside a run stopped the spinner with no message, and the only way out was toggling translation off and on.
+
+**Options considered**:
+1. **A — Retry + ✕ on the toast only** — Pros: smallest change. Cons: the pill could still stay on screen on some error paths.
+2. **B — Make the pill interactive** (Retry/✕ on the pill, pill moved to the top layer on mobile) — Pros: one surface. Cons: most complex; duplicates the toast controls; fights YouTube's own control layer for touches.
+3. **C — Toast Retry + ✕, ✕ also clears the pill, the ERROR pill hides after 8 s, every error path gets a dismissible toast** — Pros: the toast already receives touches on mobile (status portal, Decision 31); one place for actions; the pill can never get stuck. Cons: two phases of work; the pill no longer hints at Retry.
+
+**Resolution**: Option C, chosen by the developer.
+- The stage pill is a passive status indicator: no future chip on ERROR, `Extract ✗` when nothing was extracted, auto-hide after `STAGE_PILL_ERROR_HIDE_MS` (8 s; COMPLETE keeps 2.5 s).
+- Error toasts own the actions. `no-subtitles` (Retry except for live streams), `translation-failed` (sticky, Retry) and `pipeline-error` (exceptions, sticky, Retry) all have ✕; `Overlay.showStatus(..., { onDismiss })` lets ✕ clear the pill as well. The partial-failure notice gets ✕ but no Retry, because the partial result stays on screen.
+- Retry restarts the pipeline for the same video (same path as the drawer button) only while the user is still on that video and no other run is active. A new run removes stale error toasts and the pill. A superseded run never shows its late errors (generation checks after every `await` that can end in an error toast, and in the exception handlers).
+- Rejected: A (pill could still get stuck), B (complexity, duplicated controls, touch conflicts with the YouTube player).
+
+**References**: `src/content/overlay.js` (`updateStagePill`, `STAGE_PILL_ERROR_HIDE_MS`, `showStatus` `onDismiss`), `src/content/main.js` (`createPipelineRetryAction`, `clearPipelineErrorUi`, `dismissPipelineError`, `showPipelineCrashToast`), `tests/unit/overlay.test.js`, `tests/unit/main.test.js` (`error toast Retry & dismiss (hotfix v0.3.2 H3)`).
