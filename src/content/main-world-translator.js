@@ -32,6 +32,10 @@
     // key `${src}->${tgt}` → Promise<translator instance> (cache the create()
     // promise, not just the resolved instance, for concurrency safety).
     var _instances = {};
+    var _detectorPromise = null;
+    var MIN_DETECT_CONFIDENCE = 0.7;
+    var MAX_DETECT_SAMPLE_LINES = 20;
+    var MAX_DETECT_SAMPLE_CHARS = 1000;
 
     function _pairKey(src, tgt) {
       return src + '->' + tgt;
@@ -45,19 +49,99 @@
       return _instances[key];
     }
 
+    function _getDetector(api) {
+      if (!_detectorPromise) {
+        _detectorPromise = api.create();
+      }
+      return _detectorPromise;
+    }
+
     function _allNull(texts) {
       return texts.map(function () {
         return null;
       });
     }
 
+    async function _detectSourceLang(texts) {
+      var api = typeof globalThis !== 'undefined' ? globalThis.LanguageDetector : undefined;
+      if (!api || typeof api.availability !== 'function' || typeof api.create !== 'function') {
+        return null;
+      }
+
+      var parts = [];
+      var charLen = 0;
+      for (
+        var i = 0;
+        i < texts.length &&
+        parts.length < MAX_DETECT_SAMPLE_LINES &&
+        charLen < MAX_DETECT_SAMPLE_CHARS;
+        i++
+      ) {
+        var piece = typeof texts[i] === 'string' ? texts[i].trim() : '';
+        if (!piece) continue;
+        parts.push(piece);
+        charLen += piece.length;
+      }
+      var sample = parts.join(' ').slice(0, MAX_DETECT_SAMPLE_CHARS).trim();
+      if (!sample) return null;
+
+      var status;
+      try {
+        status = await api.availability();
+      } catch {
+        status = 'unavailable';
+      }
+      // Strictly opportunistic — never trigger a model download in-path.
+      if (status !== 'available') return null;
+
+      var detector;
+      try {
+        detector = await _getDetector(api);
+      } catch {
+        _detectorPromise = null;
+        return null;
+      }
+
+      var results;
+      try {
+        results = await detector.detect(sample);
+      } catch {
+        return null;
+      }
+      if (!Array.isArray(results) || results.length === 0) return null;
+
+      var top = results[0];
+      if (
+        !top ||
+        !top.detectedLanguage ||
+        top.detectedLanguage === 'und' ||
+        typeof top.confidence !== 'number' ||
+        top.confidence < MIN_DETECT_CONFIDENCE
+      ) {
+        return null;
+      }
+      return String(top.detectedLanguage).trim();
+    }
+
     async function _translateAll(texts, src, tgt) {
       // No Translator API on this page → all null.
       if (typeof Translator === 'undefined') return _allNull(texts);
 
+      var resolvedSrc = src;
+      if (resolvedSrc === 'auto') {
+        resolvedSrc = await _detectSourceLang(texts);
+        if (!resolvedSrc) return _allNull(texts);
+      }
+      if (resolvedSrc.toLowerCase() === String(tgt).toLowerCase()) {
+        return _allNull(texts);
+      }
+
       var status;
       try {
-        status = await Translator.availability({ sourceLanguage: src, targetLanguage: tgt });
+        status = await Translator.availability({
+          sourceLanguage: resolvedSrc,
+          targetLanguage: tgt,
+        });
       } catch {
         status = 'unavailable';
       }
@@ -68,9 +152,9 @@
 
       var translator;
       try {
-        translator = await _getTranslator(src, tgt);
+        translator = await _getTranslator(resolvedSrc, tgt);
       } catch {
-        delete _instances[_pairKey(src, tgt)]; // allow a retry later
+        delete _instances[_pairKey(resolvedSrc, tgt)]; // allow a retry later
         return _allNull(texts);
       }
 
@@ -105,8 +189,7 @@
         );
       }
 
-      // 'auto' is not a valid on-device source language → all null.
-      if (!src || src === 'auto' || !tgt) {
+      if (!src || !tgt) {
         respond(_allNull(texts));
         return;
       }

@@ -341,16 +341,15 @@ describe('translate() characterization', () => {
     expect(typeof args[4]).toBe('function'); // the built delegate
   });
 
-  test('passes no delegate (undefined) when src === "auto" — on-device stays disabled', async () => {
+  test('forwards a delegate function when src === "auto" + tabId are present (D8 LanguageDetector)', async () => {
     seedKeys([{ provider: 'openai', apiKey: 'dk2', model: 'gpt-4o-mini' }]);
 
     const segments = [seg('Hello', 0), seg('World', 1000)];
     await translate(segments, 'auto', TGT, 42);
 
     expect(fixFn).toHaveBeenCalledTimes(1);
-    // Assert the slot directly: toHaveBeenCalledWith arg-arity matching against an
-    // explicit trailing `undefined` is ambiguous.
-    expect(fixFn.mock.calls[0][4]).toBeUndefined();
+    expect(fixFn.mock.calls[0][2]).toBe('auto');
+    expect(typeof fixFn.mock.calls[0][4]).toBe('function');
   });
 
   test('passes no delegate (undefined) when there is no tabId', async () => {

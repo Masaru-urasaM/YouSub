@@ -5,6 +5,8 @@ let container = null;
 let translatedElement = null;
 let originalElement = null;
 let statusContainer = null;
+let statusPortal = null;
+let statusFullscreenListener = null;
 let stagePillElement = null;
 let stagePillTimer = null;
 let spinnerElement = null;
@@ -30,6 +32,84 @@ const BAR_SAFE_MARGIN_PX = 10;
 const DEFAULT_CUSTOM_WIDTH_PCT = 86;
 const DEFAULT_SHORTS_WIDTH_PCT = 92;
 const ALLOWED_STATUS_TAGS = new Set(['strong', 'b', 'em', 'i', 'small', 'span', 'a', 'br']);
+
+/**
+ * Determine whether status toasts should render in a top-level fixed portal
+ * (`#yousub-status-portal`) instead of inside `#yousub-overlay`.
+ * On YouTube Mobile (`m.youtube.com`) and coarse-pointer touch viewports,
+ * `#player-control-container` sits in a higher sibling stacking context above
+ * `#movie_player`, blocking taps on any button mounted inside `#yousub-overlay`.
+ * @param {object} [opts]
+ * @returns {boolean}
+ */
+export function shouldUseStatusPortal(opts = {}) {
+  if (typeof window === 'undefined' && !opts.hostname) return false;
+
+  const host = String(
+    opts.hostname ?? (typeof window !== 'undefined' ? window.location?.hostname : '') ?? ''
+  ).toLowerCase();
+  if (host.startsWith('m.')) return true;
+
+  const mm =
+    opts.matchMedia ??
+    (typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia.bind(window)
+      : null);
+  if (mm) {
+    try {
+      if (mm('(hover: none) and (pointer: coarse)')?.matches) return true;
+    } catch {
+      /* ignore invalid media query in mocked globals */
+    }
+  }
+
+  const touchPoints =
+    opts.maxTouchPoints ??
+    (typeof navigator !== 'undefined' ? Number(navigator.maxTouchPoints) || 0 : 0);
+  const width =
+    opts.innerWidth ?? (typeof window !== 'undefined' ? Number(window.innerWidth) || 0 : 0);
+  return touchPoints > 0 && width > 0 && width <= 900;
+}
+
+function getStatusPortalHost() {
+  if (typeof document === 'undefined') return null;
+  return (
+    document.fullscreenElement ||
+    document.webkitFullscreenElement ||
+    document.body ||
+    document.documentElement
+  );
+}
+
+function syncStatusPortalHost() {
+  if (!statusPortal) return;
+  const host = getStatusPortalHost();
+  if (host && statusPortal.parentNode !== host) {
+    host.appendChild(statusPortal);
+    DarkReaderShield.refresh();
+  }
+}
+
+function ensureStatusPortal() {
+  if (statusPortal) {
+    syncStatusPortalHost();
+    return statusPortal;
+  }
+  const host = getStatusPortalHost();
+  if (!host) return null;
+
+  statusPortal = document.createElement('div');
+  statusPortal.id = 'yousub-status-portal';
+  host.appendChild(statusPortal);
+  DarkReaderShield.attach(statusPortal, { syncTheme: false });
+
+  if (!statusFullscreenListener && typeof document !== 'undefined') {
+    statusFullscreenListener = () => syncStatusPortalHost();
+    document.addEventListener('fullscreenchange', statusFullscreenListener);
+    document.addEventListener('webkitfullscreenchange', statusFullscreenListener);
+  }
+  return statusPortal;
+}
 
 function decodeBasicHtmlEntities(str) {
   if (!str || !str.includes('&')) return str;
@@ -816,17 +896,20 @@ export const Overlay = {
   },
 
   clearStatus: function (statusId) {
-    if (!statusContainer) return;
-    if (statusId) {
-      const target = statusContainer.querySelector(`[data-status-id="${statusId}"]`);
-      if (target && target.parentNode) target.parentNode.removeChild(target);
-    } else {
-      statusContainer.textContent = '';
+    const hosts = [statusContainer, statusPortal].filter(Boolean);
+    if (hosts.length === 0) return;
+    for (const host of hosts) {
+      if (statusId) {
+        const target = host.querySelector(`[data-status-id="${statusId}"]`);
+        if (target && target.parentNode) target.parentNode.removeChild(target);
+      } else {
+        host.textContent = '';
+      }
     }
     if (
       container &&
       !isDragging &&
-      statusContainer.children.length === 0 &&
+      (!statusContainer || statusContainer.children.length === 0) &&
       (!translatedElement || !translatedElement.textContent) &&
       !_translationInProgress
     ) {
@@ -860,19 +943,32 @@ export const Overlay = {
    * @param {Object} [options] Optional interactive controls (dismissible, onImportSubtitleFile, actions, id).
    */
   showStatus: function (message, type, duration, options = {}) {
-    this.init();
-    if (!statusContainer) {
+    const usePortal = shouldUseStatusPortal();
+    let targetHost = null;
+    if (usePortal) {
+      targetHost = ensureStatusPortal();
+    } else {
+      this.init();
+      targetHost = statusContainer;
+    }
+
+    if (!targetHost) {
       if (pendingStatusQueue.length >= 3) pendingStatusQueue.shift();
       pendingStatusQueue.push({ message, type, duration, options });
       return;
     }
 
-    this.show(); // Ensure overlay is visible if showing status
+    if (!usePortal) {
+      this.show(); // Ensure overlay is visible if showing status inside player overlay
+    }
 
     if (options.id) {
-      const existing = statusContainer.querySelector(`[data-status-id="${options.id}"]`);
-      if (existing && existing.parentNode) {
-        existing.parentNode.removeChild(existing);
+      for (const host of [statusContainer, statusPortal]) {
+        if (!host) continue;
+        const existing = host.querySelector(`[data-status-id="${options.id}"]`);
+        if (existing && existing.parentNode) {
+          existing.parentNode.removeChild(existing);
+        }
       }
     }
 
@@ -888,6 +984,7 @@ export const Overlay = {
         msgEl.parentNode.removeChild(msgEl);
       }
       if (
+        !usePortal &&
         container &&
         !isDragging &&
         statusContainer &&
@@ -1014,12 +1111,18 @@ export const Overlay = {
       }
 
       msgEl.appendChild(actionsRow);
-      msgEl.addEventListener('click', (e) => e.stopPropagation());
-      msgEl.addEventListener('pointerdown', (e) => e.stopPropagation());
     }
 
-    statusContainer.appendChild(msgEl);
-    syncOverlayBounds();
+    if (hasActions || options.dismissible || effectiveDuration <= 0 || Boolean(actionLink)) {
+      ['click', 'pointerdown', 'mousedown', 'touchstart', 'touchend'].forEach((evtName) => {
+        msgEl.addEventListener(evtName, (e) => e.stopPropagation());
+      });
+    }
+
+    targetHost.appendChild(msgEl);
+    if (!usePortal) {
+      syncOverlayBounds();
+    }
 
     if (effectiveDuration > 0) {
       setTimeout(removeMsg, effectiveDuration);
@@ -1308,6 +1411,18 @@ export const Overlay = {
       if (container.parentNode) {
         container.parentNode.removeChild(container);
       }
+    }
+    if (statusFullscreenListener && typeof document !== 'undefined') {
+      document.removeEventListener('fullscreenchange', statusFullscreenListener);
+      document.removeEventListener('webkitfullscreenchange', statusFullscreenListener);
+      statusFullscreenListener = null;
+    }
+    if (statusPortal) {
+      DarkReaderShield.detach(statusPortal);
+      if (statusPortal.parentNode) {
+        statusPortal.parentNode.removeChild(statusPortal);
+      }
+      statusPortal = null;
     }
     container = null;
     translatedElement = null;

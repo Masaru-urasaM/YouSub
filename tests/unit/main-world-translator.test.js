@@ -54,6 +54,26 @@ function stubTranslator({ availability = 'available', translate, createRejects =
   return { availabilitySpy, createSpy, translateSpy };
 }
 
+// Configurable on-device LanguageDetector stub (D8).
+function stubLanguageDetector({
+  availability = 'available',
+  results = [{ detectedLanguage: 'en', confidence: 0.95 }],
+  createRejects = false,
+  detectRejects = false,
+} = {}) {
+  const detectSpy = jest.fn(async () => {
+    if (detectRejects) throw new Error('detect failed');
+    return results;
+  });
+  const createSpy = jest.fn(async () => {
+    if (createRejects) throw new Error('detector create failed');
+    return { detect: detectSpy };
+  });
+  const availabilitySpy = jest.fn(async () => availability);
+  global.LanguageDetector = { availability: availabilitySpy, create: createSpy };
+  return { availabilitySpy, createSpy, detectSpy };
+}
+
 // One macro-task boundary drains the handler's pending microtask chain
 // (availability -> create -> allSettled(translate) -> map -> respond).
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -77,11 +97,12 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks();
   delete global.Translator;
+  delete global.LanguageDetector;
   delete window.__yousubRoughTranslatorReady;
 });
 
 describe('main-world-translator IIFE — gating', () => {
-  test('src === "auto" responds all-null WITHOUT touching the Translator API', async () => {
+  test('src === "auto" without LanguageDetector responds all-null WITHOUT touching Translator', async () => {
     const { availabilitySpy, createSpy } = stubTranslator();
     const handler = await loadIIFE();
 
@@ -189,6 +210,102 @@ describe('main-world-translator IIFE — translation & null-mapping', () => {
 
     const res = responses(postSpy);
     expect(res[0].translations).toEqual([null, null]);
+  });
+});
+
+describe('main-world-translator IIFE — D8 on-device LanguageDetector for src === "auto"', () => {
+  test('resolves src === "auto" via available LanguageDetector, caches detector, and translates', async () => {
+    const tr = stubTranslator({ translate: jest.fn(async (t) => 'VI:' + t) });
+    const ld = stubLanguageDetector({
+      availability: 'available',
+      results: [{ detectedLanguage: 'ja', confidence: 0.94 }],
+    });
+    const handler = await loadIIFE();
+
+    await invoke(
+      handler,
+      reqEvent({ requestId: 'd8-1', texts: ['こんにちは', '世界'], src: 'auto', tgt: 'vi' })
+    );
+    await invoke(
+      handler,
+      reqEvent({ requestId: 'd8-2', texts: ['ありがとう'], src: 'auto', tgt: 'vi' })
+    );
+
+    const res = responses(postSpy);
+    expect(res[0].translations).toEqual(['VI:こんにちは', 'VI:世界']);
+    expect(res[1].translations).toEqual(['VI:ありがとう']);
+    expect(ld.createSpy).toHaveBeenCalledTimes(1);
+    expect(tr.availabilitySpy).toHaveBeenCalledWith({ sourceLanguage: 'ja', targetLanguage: 'vi' });
+    expect(tr.createSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not trigger LanguageDetector download when availability !== "available"', async () => {
+    const tr = stubTranslator();
+    const ld = stubLanguageDetector({ availability: 'downloadable' });
+    const handler = await loadIIFE();
+
+    await invoke(
+      handler,
+      reqEvent({ requestId: 'd8-dl', texts: ['Hello world'], src: 'auto', tgt: 'vi' })
+    );
+
+    const res = responses(postSpy);
+    expect(res[0].translations).toEqual([null]);
+    expect(ld.availabilitySpy).toHaveBeenCalledTimes(1);
+    expect(ld.createSpy).not.toHaveBeenCalled();
+    expect(tr.availabilitySpy).not.toHaveBeenCalled();
+  });
+
+  test('rejects low-confidence, "und", or same-as-target detections without calling Translator', async () => {
+    const tr = stubTranslator();
+    const ld = stubLanguageDetector({
+      availability: 'available',
+      results: [{ detectedLanguage: 'en', confidence: 0.45 }],
+    });
+    const handler = await loadIIFE();
+
+    // Low confidence
+    await invoke(
+      handler,
+      reqEvent({ requestId: 'd8-low', texts: ['hmm'], src: 'auto', tgt: 'vi' })
+    );
+    // Undetermined language
+    ld.detectSpy.mockResolvedValueOnce([{ detectedLanguage: 'und', confidence: 0.99 }]);
+    await invoke(
+      handler,
+      reqEvent({ requestId: 'd8-und', texts: ['12345'], src: 'auto', tgt: 'vi' })
+    );
+    // Detected language matches target language
+    ld.detectSpy.mockResolvedValueOnce([{ detectedLanguage: 'vi', confidence: 0.98 }]);
+    await invoke(
+      handler,
+      reqEvent({ requestId: 'd8-same', texts: ['Xin chào'], src: 'auto', tgt: 'vi' })
+    );
+
+    const res = responses(postSpy);
+    expect(res.map((r) => r.translations)).toEqual([[null], [null], [null]]);
+    expect(tr.availabilitySpy).not.toHaveBeenCalled();
+  });
+
+  test('degrades cleanly to all-null when LanguageDetector create() or detect() rejects', async () => {
+    const tr = stubTranslator();
+    stubLanguageDetector({ availability: 'available', createRejects: true });
+    const handler = await loadIIFE();
+
+    await invoke(
+      handler,
+      reqEvent({ requestId: 'd8-cr-err', texts: ['Hello', 'World'], src: 'auto', tgt: 'vi' })
+    );
+
+    stubLanguageDetector({ availability: 'available', detectRejects: true });
+    await invoke(
+      handler,
+      reqEvent({ requestId: 'd8-dt-err', texts: ['Hello'], src: 'auto', tgt: 'vi' })
+    );
+
+    const res = responses(postSpy);
+    expect(res.map((r) => r.translations)).toEqual([[null, null], [null]]);
+    expect(tr.availabilitySpy).not.toHaveBeenCalled();
   });
 });
 

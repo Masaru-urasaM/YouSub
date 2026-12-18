@@ -72,9 +72,16 @@ function applyUiTheme(appearance) {
 
 function hasActiveGeminiKey(keys) {
   if (!Array.isArray(keys)) return false;
-  return keys.some(
-    (k) => k && k.provider === 'google' && !k.disabled && String(k.apiKey || '').trim()
-  );
+  return keys.some((k) => {
+    if (!k || k.disabled) return false;
+    const apiKey = String(k.apiKey || '').trim();
+    if (!apiKey) return false;
+    if (k.provider === 'google') return true;
+    if (k.provider === 'auto') {
+      return YOUSUB_PROVIDERS.detectProviderFromKey(apiKey) === 'google';
+    }
+    return false;
+  });
 }
 
 document.addEventListener('DOMContentLoaded', function () {
@@ -201,13 +208,21 @@ document.addEventListener('DOMContentLoaded', function () {
       mode === 'transcript_only' || mode === 'ai_video' || mode === 'auto' ? mode : 'auto';
     currentSourceMode = normalized;
     if (sourceModeSelector) {
-      sourceModeSelector.value = normalized;
+      if (sourceModeSelector.value !== normalized) {
+        sourceModeSelector.value = normalized;
+      }
       const aiOpt = sourceModeSelector.querySelector('option[value="ai_video"]');
       if (aiOpt) {
-        aiOpt.disabled = !geminiAvailable;
-        aiOpt.textContent = geminiAvailable
+        const nextDisabled = !geminiAvailable;
+        if (aiOpt.disabled !== nextDisabled) {
+          aiOpt.disabled = nextDisabled;
+        }
+        const nextText = geminiAvailable
           ? i18n('sourceModeAiVideo', 'AI Audio/Video (this video)')
           : i18n('sourceModeAiVideoNeedsKey', 'AI Audio/Video (Gemini key required)');
+        if (aiOpt.textContent !== nextText) {
+          aiOpt.textContent = nextText;
+        }
       }
     }
     if (sourceModeHint) {

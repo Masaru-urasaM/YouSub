@@ -1,8 +1,8 @@
 # YouSub — Development Roadmap
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
-> **Last updated**: 2026-11-27
-> **Status**: **`v0.3.0` Shipped** (**860/860 tests** across **60 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.0` ZIPs `78` files `[VERIFY OK]`). All completed phases (`0–99` through `v0.3.0`) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Last updated**: 2026-12-03
+> **Status**: **`v0.3.1` Shipped** (**870/870 tests** across **60 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`). All completed phases (`0–99` through `v0.3.1`) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -27,7 +27,7 @@
 
 ## Active Milestone Queue
 
-_No active phases queued._ All planned milestones (`M1–M10`) and post-release updates through `v0.3.0` are **100% complete** and archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+_No active phases queued._ All planned milestones (`M1–M10`) and post-release updates through `v0.3.1` are **100% complete** and archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
-- **Deferred (Trigger-Gated)**: See [`DEFERRED.md`](DEFERRED.md) (`D8` — `LanguageDetector` source-language detection).
+- **Deferred (Trigger-Gated)**: _None_ — all deferred items (`D1–D9`) are resolved in [`DEFERRED.md`](DEFERRED.md).
 - **Optional Post-Release Tasks**: See [`TODO.md`](TODO.md).

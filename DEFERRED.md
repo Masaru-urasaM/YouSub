@@ -6,20 +6,15 @@
 
 ---
 
-### D8 — Detect transcript source language via `LanguageDetector` (replace conservative single-track heuristic)
-
-**Deferred**: 2026-07-01 (Phase B-c)
-**Effort**: Small–Medium (main-world `LanguageDetector` call + confidence threshold + plumbing already exists)
-**What**: Phase B-c derives the rough-translation source language with a **conservative single-track rule** (`deriveSourceLang` in `subtitle-extractor.js`): a concrete language only when exactly one caption track has a known `languageCode`, else `'auto'` (Decision 16). This is safe but leaves two gaps: (a) **multi-track** videos fall back to `'auto'` even though the panel default is usually the primary track, and (b) a single-track video whose transcript panel was switched to a **translation** language yields a wrong `languageCode`. The truly-correct signal is Chrome's on-device `LanguageDetector` API run on the **actually-scraped text** — the spike (2026-07-01) confirmed `LanguageDetector` is present in the YouTube main world (`hasLangDetector: true`).
-**Why deferred**: the on-device `Translator` feature it feeds is currently **dormant** — the 2026-07-01 spike found all tested pairs `downloadable` (model not resident), so `main-world-translator.js`'s strict `'available'` gate returns all-null regardless of source-language precision. Precision only pays off once models are resident. Adds async + confidence-threshold scope not worth it while dormant.
-**Dependency**: on-device Translator models actually resident on the target machine (availability `'available'`, not `'downloadable'`), i.e. B-d wiring making the feature live AND a downloaded model.
-**Revisit when**: B-d makes on-device rough back-translation live and on-device models are observed resident in the field (or a model-download trigger is added) — at which point the wrong-language edge cases start to matter.
+_No active deferred items._ All deferred items (`D1–D9`) have been resolved and archived below.
 
 ---
 
 ## Resolved
 
 > Tombstones kept for traceability (Rule 8 — removed from the active list above).
+
+- **D8** — Detect transcript source language via `LanguageDetector` (replace conservative single-track heuristic for `src === 'auto'`). **Resolved 2026-12-03**: updated `buildRoughTranslateDelegate(tabId, src)` in `src/background/translator-quality.js` to allow `src === 'auto'` through when `tabId` is present, and implemented strictly opportunistic on-device `LanguageDetector` resolution (`availability() === 'available'`, cached `create()` promise, 20-line / 1000-char sample, `confidence >= 0.7`, rejecting `'und'` and same-as-target detections, zero in-path model downloads, fail-open all-null on unavailability/error) in `src/content/main-world-translator.js`. Expanded `tests/unit/main-world-translator.test.js` (+4 tests) and updated `tests/unit/rough-delegate.test.js` + `tests/unit/translator-translate.test.js`.
 
 - **D9** — No unit harness for `main.js` (`sourceLang` threading + `YOUSUB_ROUGH_TRANSLATE` `onMessage` handler). **Resolved 2026-11-17**: enhanced `tests/mocks/chrome.js` (`runtime.onMessage._listeners`, `runtime.onConnect`, `runtime.connect`, `storage.onChanged._listeners`) and added `tests/unit/main.test.js` mocking `page-detector`, `video-binder`, `subtitle-extractor`, `subtitle-parser`, `rough-translate-bridge`, `overlay`, and `sync-engine` (zero leaked observers/timers). Covers `YOUSUB_ROUGH_TRANSLATE` (`return true`, length preservation, `.catch` → all-null), DOM-scrape + fallback-fetch `sourceLang` threading (`'' → 'auto'`), streaming watchdog/partial preservation, and `PageDetector` lifecycle (`main.js` 0% → 92.1% lines, 100% functions).
 

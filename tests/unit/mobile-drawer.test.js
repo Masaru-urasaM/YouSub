@@ -421,13 +421,17 @@ describe('MobileDrawer & In-Page Control Pill (Phase 86)', () => {
     expect(noteInput.value).toBe('Important quote');
     expect(document.activeElement).toBe(noteInput);
 
-    // Source mode change inside Drawer
-    const srcSel = document.getElementById('ys-drawer-source-select');
-    srcSel.value = 'transcript_only';
-    srcSel.dispatchEvent(new Event('change'));
+    // Source mode 1-tap segmented chips inside Drawer
+    const chipsGroup = document.getElementById('ys-drawer-source-chips');
+    expect(chipsGroup).not.toBeNull();
+    expect(document.getElementById('ys-drawer-source-select')).toBeNull();
+    const transcriptChip = chipsGroup.querySelector('[data-source-mode="transcript_only"]');
+    transcriptChip.click();
     await flushMicrotasks();
     expect(chrome.storage.local.store.yousub_source_mode).toBe('transcript_only');
     expect(onChangeSourceMode).toHaveBeenCalledWith('transcript_only');
+    expect(transcriptChip.classList.contains('yousub-btn-on')).toBe(true);
+    expect(transcriptChip.getAttribute('aria-pressed')).toBe('true');
 
     // Shorts Hide toggle + Shorts Quality selector inside Drawer
     const hideShorts = document.getElementById('ys-drawer-hide-shorts-toggle');
@@ -462,7 +466,11 @@ describe('MobileDrawer & In-Page Control Pill (Phase 86)', () => {
     MobileDrawer.setBadgeText('5m');
     MobileDrawer.refresh();
     await flushMicrotasks();
-    expect(document.getElementById('ys-drawer-source-select').value).toBe('ai_video');
+    const aiChipAfterSetter = document.querySelector(
+      '#ys-drawer-source-chips [data-source-mode="ai_video"]'
+    );
+    expect(aiChipAfterSetter.classList.contains('yousub-btn-on')).toBe(true);
+    expect(aiChipAfterSetter.getAttribute('aria-pressed')).toBe('true');
     expect(document.querySelector('.yousub-fab-badge').textContent).toBe('5m');
 
     document.getElementById('ys-drawer-font-dec').click();
@@ -545,6 +553,179 @@ describe('MobileDrawer & In-Page Control Pill (Phase 86)', () => {
     mockPlaybackResume.getCurrentState.mockClear();
     await jest.advanceTimersByTimeAsync(3500);
     expect(mockPlaybackResume.getCurrentState).not.toHaveBeenCalled();
+    jest.useRealTimers();
+  });
+
+  test('forwards i18n substitutions for popupTranslateTo so Mobile Drawer never renders "Translate to null"', async () => {
+    const getMsgSpy = jest
+      .spyOn(browser.i18n, 'getMessage')
+      .mockImplementation((key, substitutions) => {
+        if (key === 'popupTranslateTo') {
+          const lang = Array.isArray(substitutions) ? substitutions[0] : substitutions;
+          return `Translate to ${lang ?? 'null'}`;
+        }
+        return '';
+      });
+
+    try {
+      chrome.storage.local.store = {
+        yousub_appearance: { showDesktopFab: true },
+        targetLang: 'vi',
+      };
+
+      await MobileDrawer.onEnter('vid-i18n-1');
+      MobileDrawer.open();
+      await flushMicrotasks();
+
+      const btn = document.getElementById('ys-drawer-translate-btn');
+      expect(btn.textContent).toBe('Translate to VIETNAMESE');
+      expect(btn.textContent).not.toContain('null');
+      expect(getMsgSpy).toHaveBeenCalledWith('popupTranslateTo', ['VIETNAMESE']);
+
+      // Switching target language updates substitution cleanly
+      const langSel = document.getElementById('ys-drawer-lang-select');
+      langSel.value = 'ja';
+      langSel.dispatchEvent(new Event('change'));
+      await flushMicrotasks();
+      expect(btn.textContent).toBe('Translate to JAPANESE');
+      expect(getMsgSpy).toHaveBeenCalledWith('popupTranslateTo', ['JAPANESE']);
+    } finally {
+      getMsgSpy.mockRestore();
+    }
+  });
+
+  test('recognizes provider "auto" Gemini keys and gates AI Video segmented chip availability', async () => {
+    const onChangeSourceMode = jest.fn();
+    chrome.storage.local.store = {
+      yousub_appearance: { showDesktopFab: true },
+      yousub_api_keys: [{ provider: 'auto', apiKey: 'AIzaSyAutoGeminiKey1234' }],
+    };
+
+    MobileDrawer.init({ onChangeSourceMode });
+    await MobileDrawer.onEnter('vid-auto-gemini');
+    MobileDrawer.open();
+    await flushMicrotasks();
+
+    const aiChip = document.querySelector('#ys-drawer-source-chips [data-source-mode="ai_video"]');
+    expect(aiChip.disabled).toBe(false);
+    expect(aiChip.getAttribute('aria-disabled')).toBe('false');
+
+    // Clicking AI Video chip selects ephemeral mode without persisting to yousub_source_mode
+    aiChip.click();
+    await flushMicrotasks();
+    expect(onChangeSourceMode).toHaveBeenCalledWith('ai_video');
+    expect(aiChip.classList.contains('yousub-btn-on')).toBe(true);
+    expect(chrome.storage.local.store.yousub_source_mode).toBeUndefined();
+
+    // Non-Google 'auto' key disables AI Video chip and blocks clicks
+    chrome.storage.local.store.yousub_api_keys = [
+      { provider: 'auto', apiKey: 'sk-proj-openai123' },
+    ];
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn({ yousub_api_keys: { newValue: chrome.storage.local.store.yousub_api_keys } }, 'local')
+    );
+    await flushMicrotasks();
+    expect(aiChip.disabled).toBe(true);
+    expect(aiChip.getAttribute('aria-disabled')).toBe('true');
+
+    // Switch back to auto, then try clicking disabled AI Video chip
+    document.querySelector('#ys-drawer-source-chips [data-source-mode="auto"]').click();
+    await flushMicrotasks();
+    onChangeSourceMode.mockClear();
+    aiChip.click();
+    await flushMicrotasks();
+    expect(onChangeSourceMode).not.toHaveBeenCalled();
+  });
+
+  test('skips live-sync while a <select> is focused and emits zero redundant DOM mutations across live ticks', async () => {
+    jest.useFakeTimers();
+    let sleepState = { active: false, badgeText: '', totalSec: 0 };
+    mockPlaybackResume.getSleepTimerState = jest.fn(() => sleepState);
+    mockPlaybackResume.getLoopState = jest.fn(() => ({
+      active: false,
+      pointA: null,
+      pointB: null,
+    }));
+
+    const addonRenderSpy = jest.fn((host) => {
+      const chip = document.createElement('span');
+      chip.id = 'ys-test-sleep-chip';
+      chip.textContent = sleepState.active ? `Sleep ${sleepState.badgeText}` : 'Sleep Off';
+      host.appendChild(chip);
+    });
+    MobileDrawer.registerAddon('sleep-timer', addonRenderSpy);
+
+    chrome.storage.local.store = {
+      yousub_appearance: { showDesktopFab: true },
+      targetLang: 'vi',
+      yousub_shorts_quality: 'hd720',
+      yousub_api_keys: [{ provider: 'google', apiKey: 'AIzaTestKey' }],
+    };
+
+    await MobileDrawer.onEnter('vid-focus-guard');
+    MobileDrawer.open();
+    await flushMicrotasks();
+    expect(addonRenderSpy).toHaveBeenCalledTimes(1);
+
+    // Focus-guard: focusing a <select> inside drawer pauses 1.5s live-sync ticks
+    const langSel = document.getElementById('ys-drawer-lang-select');
+    langSel.focus();
+    expect(document.activeElement).toBe(langSel);
+    mockPlaybackResume.getCurrentState.mockClear();
+    await jest.advanceTimersByTimeAsync(3200);
+    await flushMicrotasks();
+    expect(mockPlaybackResume.getCurrentState).not.toHaveBeenCalled();
+
+    // Direct storage change while langSel is focused must NOT clobber its value
+    chrome.storage.local.store.targetLang = 'ja';
+    chrome.storage.onChanged._listeners.forEach((fn) =>
+      fn({ targetLang: { newValue: 'ja' } }, 'local')
+    );
+    await flushMicrotasks();
+    expect(langSel.value).toBe('vi');
+
+    // Blur select and verify live ticks cause ZERO redundant DOM mutations in subs/shorts/addons
+    langSel.blur();
+    await jest.advanceTimersByTimeAsync(1600);
+    await flushMicrotasks();
+    expect(langSel.value).toBe('ja');
+
+    const subsCard = document.getElementById('ys-drawer-subs');
+    const shortsCard = document.getElementById('ys-drawer-shorts');
+    const addonHost = document.getElementById('ys-drawer-addons');
+    const mutations = [];
+    const mo = new MutationObserver((records) => mutations.push(...records));
+    mo.observe(subsCard, { attributes: true, childList: true, subtree: true, characterData: true });
+    mo.observe(shortsCard, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    mo.observe(addonHost, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+
+    addonRenderSpy.mockClear();
+    await jest.advanceTimersByTimeAsync(3200);
+    await flushMicrotasks();
+    mo.disconnect();
+
+    expect(addonRenderSpy).not.toHaveBeenCalled();
+    expect(mutations).toHaveLength(0);
+
+    // Changing Sleep Timer state invalidates tools signature and re-renders addon cleanly
+    sleepState = { active: true, badgeText: '15m', totalSec: 900 };
+    await jest.advanceTimersByTimeAsync(1600);
+    await flushMicrotasks();
+    expect(addonRenderSpy).toHaveBeenCalledTimes(1);
+    expect(document.getElementById('ys-test-sleep-chip').textContent).toBe('Sleep 15m');
+
+    delete mockPlaybackResume.getSleepTimerState;
+    delete mockPlaybackResume.getLoopState;
     jest.useRealTimers();
   });
 });

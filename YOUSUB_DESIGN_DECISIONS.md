@@ -587,3 +587,26 @@ Layout stored in `yousub_overlay_layout` (separate from `yousub_appearance`). Re
 **Resolution**: Option 2 chosen across `src/shared/{constants,providers-registry,remote-models}.js`, `src/background/{providers,translator-prompts,service-worker}.js`, and `src/options/{options.html,options.css,translation-row.js,tab-translation.js}`.
 
 **References**: `src/shared/providers-registry.js`, `src/shared/remote-models.js`, `src/background/providers.js`, `src/background/translator-prompts.js`, `src/options/translation-row.js`, `src/options/tab-translation.js`.
+
+---
+
+### Decision 31 — Mobile Status Toast Portal, Segmented `"Source"` Chips (Option 3) & Opportunistic On-Device `LanguageDetector` (D8)
+
+**Date**: 2026-12-03
+**Status**: RESOLVED (developer-approved)
+
+**Problem**:
+1. **Unclickable Resume toast buttons on Firefox for Android (`m.youtube.com`)**: `#yousub-overlay` (which hosted `#yousub-status-container` and the Playback Resume quick-jump buttons `0:00`, `Last`, `Last Active`, `Furthest`, `✕`) was mounted inside `#movie_player` at `z-index: 60`. On `m.youtube.com`, `#player-control-container` / `ytm-custom-control` sits in a higher sibling stacking context above `#movie_player`, intercepting every tap before it could reach `.yousub-status-btn`, while `.yousub-status-msg` also lacked `touchstart`/`touchend` `stopPropagation()`.
+2. **Firefox Mobile `"Source"` `<select>` freeze & flicker**: On GeckoView, native `<select>` delegates to Android's `PromptDelegate` (`SelectChild.sys.mjs`), whose `MutationObserver` tears down/rebuilds the native picker dialog on any child `<option>` DOM mutation. Periodic `1.5s` `openLiveTimer` and `3s` playback storage ticks triggered double `syncSubtitleSection()` calls and unconditional `aiOpt` / `addonHost.replaceChildren()` mutations.
+3. **DEFERRED D8 (`src === 'auto'`)**: Multi-track videos fell back to `sourceLang = 'auto'` via `deriveSourceLang()`, bypassing on-device `Translator` rough back-translation even when Chrome's on-device `LanguageDetector` API is available.
+
+**Options considered**:
+1. **In-place `z-index` bump + keep native `<select>` + retire D8** — Pros: minimal diff. Cons: cannot escape `#movie_player`'s sibling stacking context on `m.youtube.com`, still vulnerable to GeckoView `<select>` prompt teardown, and leaves multi-track Chrome videos without on-device detection.
+2. **Top-level Fixed Status Portal (`#yousub-status-portal`) on Mobile + 1-Tap Segmented `"Source"` Chips + DOM Diff/Focus Guards (Option 3) + Opportunistic On-Device `LanguageDetector` (D8-A)** — Pros:
+   - `#yousub-status-portal` mounts on `document.fullscreenElement || document.body` (`position: fixed; z-index: 2147482900`, just below `#yousub-mobile-fab-root` `2147483000`) with `fullscreenchange` reparenting, `DarkReaderShield`, full `click`/`pointerdown`/`mousedown`/`touchstart`/`touchend` isolation, and `min-height: 34px` touch targets, while keeping `#yousub-overlay` subtitles inside `#movie_player`.
+   - 1-tap Light-DOM segmented chips (`#ys-drawer-source-chips`: `Auto` · `Transcript` · `AI Video`, zero `innerHTML`) bypass GeckoView's native `<select>` prompt IPC completely; paired with DOM diff-guards (`popup.js` + `mobile-drawer.js`), active-`<select>` focus guards, `openLiveTimer` pause while a `<select>` is focused, single-pass `syncDrawerContent()`, and `buildToolsSignature()` in `syncToolsSection()`.
+   - Opportunistic `LanguageDetector` (`availability() === 'available'`, cached `create()` promise, 20-line / 1000-char sample, `confidence >= 0.7`, rejecting `'und'` and same-as-target results, zero in-path downloads, fail-open all-null) closes D8 cleanly with zero network egress or Firefox impact.
+
+**Resolution**: Option 2 chosen and shipped in `v0.3.1` (`870/870` tests across `60` suites, Chrome Web Store `PENDING_REVIEW`, Firefox AMO `Version ID 6800828`).
+
+**References**: `src/content/{overlay.js,overlay.css,mobile-drawer.js,main-world-translator.js}`, `src/popup/popup.js`, `src/background/translator-quality.js`, `DEFERRED.md`.

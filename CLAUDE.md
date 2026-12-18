@@ -6,9 +6,9 @@
 
 ## Project Overview
 
-**YouSub** — a shipped Manifest V3 browser extension (**`v0.3.0` shipped**; published on Firefox Add-ons `addons.mozilla.org/addon/yousub/` for Desktop + Android and Chrome Web Store `jlpgmjpekhnlncfdkmddoienleiljehk`) that intercepts YouTube's native transcripts, translates them with the user's own LLM API keys (BYOK, multi-provider), renders a synced customizable dual subtitle overlay, provides YouTube Shorts controls, and offers cross-platform Audio & Long-Video Auto-Resume for Desktop and Firefox Mobile (`m.youtube.com`).
+**YouSub** — a shipped Manifest V3 browser extension (**`v0.3.1` shipped**; published on Firefox Add-ons `addons.mozilla.org/addon/yousub/` for Desktop + Android and Chrome Web Store `jlpgmjpekhnlncfdkmddoienleiljehk`) that intercepts YouTube's native transcripts, translates them with the user's own LLM API keys (BYOK, multi-provider), renders a synced customizable dual subtitle overlay, provides YouTube Shorts controls, and offers cross-platform Audio & Long-Video Auto-Resume for Desktop and Firefox Mobile (`m.youtube.com`).
 
-**Tech Stack**: Manifest V3, vanilla JavaScript (ES2020+ ESM), **no build step**; background service worker (`type: module`); Jest + jsdom tests (`npm run test:log` writes machine-readable `logs/jest-latest.json` + `logs/jest-latest.log`); ESLint 9 + Prettier + husky/lint-staged; automated Store publishing (`scripts/publish.js`). See `YOUSUB_PROJECT_SPEC.md` for the full architecture and `README.md` for a quickstart. **Status**: `v0.3.0` (2026-11-27; **860/860** tests across **60 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.0` ZIPs (`78` files, `0.78 MB`) `[VERIFY OK]`).
+**Tech Stack**: Manifest V3, vanilla JavaScript (ES2020+ ESM), **no build step**; background service worker (`type: module`); Jest + jsdom tests (`npm run test:log` writes machine-readable `logs/jest-latest.json` + `logs/jest-latest.log`); ESLint 9 + Prettier + husky/lint-staged; automated Store publishing (`scripts/publish.js`). See `YOUSUB_PROJECT_SPEC.md` for the full architecture and `README.md` for a quickstart. **Status**: `v0.3.1` (2026-12-03; **870/870** tests across **60 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs (`78` files, `0.79 MB`) `[VERIFY OK]`).
 
 ## MANDATORY WORKFLOW — User-Driven Development
 

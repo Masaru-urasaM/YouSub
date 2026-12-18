@@ -33,7 +33,7 @@ class MockResizeObserver {
 }
 global.ResizeObserver = MockResizeObserver;
 
-const { Overlay } = await import('../../src/content/overlay.js');
+const { Overlay, shouldUseStatusPortal } = await import('../../src/content/overlay.js');
 
 // Storage reads resolve via promises; drain a couple of microtask turns so the
 // .then() callbacks (loadLayout / saveLayout / refreshStyles) have executed.
@@ -966,6 +966,123 @@ describe('Overlay Module', () => {
       await flushMicrotasks();
       expect(container.classList.contains('yousub-custom-position')).toBe(false);
       expect(chrome.storage.local.store.yousub_overlay_layout.regular.customMode).toBe(false);
+    });
+
+    test('shouldUseStatusPortal detects m.youtube.com and coarse/narrow touch viewports', () => {
+      expect(
+        shouldUseStatusPortal({
+          hostname: 'm.youtube.com',
+          matchMedia: () => ({ matches: false }),
+          maxTouchPoints: 0,
+          innerWidth: 400,
+        })
+      ).toBe(true);
+
+      expect(
+        shouldUseStatusPortal({
+          hostname: 'www.youtube.com',
+          matchMedia: (q) => ({ matches: q.includes('pointer: coarse') }),
+          maxTouchPoints: 5,
+          innerWidth: 412,
+        })
+      ).toBe(true);
+
+      expect(
+        shouldUseStatusPortal({
+          hostname: 'www.youtube.com',
+          matchMedia: () => ({ matches: false }),
+          maxTouchPoints: 5,
+          innerWidth: 600,
+        })
+      ).toBe(true);
+
+      expect(
+        shouldUseStatusPortal({
+          hostname: 'www.youtube.com',
+          matchMedia: () => ({ matches: false }),
+          maxTouchPoints: 0,
+          innerWidth: 1440,
+        })
+      ).toBe(false);
+    });
+
+    test('mounts interactive resume toasts in top-level #yousub-status-portal on mobile, isolates touch events, and reparents in fullscreen', () => {
+      const origMatchMedia = window.matchMedia;
+      window.matchMedia = jest.fn((q) => ({ matches: q.includes('pointer: coarse') }));
+      Object.defineProperty(document, 'fullscreenElement', {
+        configurable: true,
+        writable: true,
+        value: null,
+      });
+
+      const bodyEventSpy = jest.fn();
+      ['click', 'pointerdown', 'mousedown', 'touchstart', 'touchend'].forEach((evt) => {
+        document.body.addEventListener(evt, bodyEventSpy);
+      });
+
+      try {
+        const onFurthest = jest.fn((closeToast) => closeToast && closeToast());
+        const onLast = jest.fn();
+
+        // Works even before #movie_player mounts, mounted directly on document.body (outside player)
+        Overlay.showStatus('⏱ Resumed at 10:00', 'info', 6500, {
+          id: 'playback-resume',
+          dismissible: true,
+          actions: [
+            { label: 'Last 10:00', onClick: onLast },
+            { label: 'Furthest 25:00', onClick: onFurthest },
+          ],
+        });
+
+        const portal = document.getElementById('yousub-status-portal');
+        expect(portal).not.toBeNull();
+        expect(portal.parentElement).toBe(document.body);
+        expect(document.getElementById('yousub-overlay')).toBeNull();
+
+        const buttons = Array.from(portal.querySelectorAll('.yousub-status-btn'));
+        expect(buttons.map((b) => b.textContent)).toEqual(['Last 10:00', 'Furthest 25:00']);
+
+        // Touch/pointer/click events on the toast MUST NOT bubble to document.body / player
+        ['touchstart', 'touchend', 'pointerdown', 'mousedown'].forEach((evt) => {
+          buttons[1].dispatchEvent(new window.Event(evt, { bubbles: true, cancelable: true }));
+        });
+        expect(bodyEventSpy).not.toHaveBeenCalled();
+
+        // Fullscreen reparents #yousub-status-portal into fullscreenElement
+        const fsHost = document.createElement('div');
+        document.body.appendChild(fsHost);
+        Object.defineProperty(document, 'fullscreenElement', {
+          configurable: true,
+          value: fsHost,
+        });
+        document.dispatchEvent(new window.Event('fullscreenchange'));
+        expect(portal.parentElement).toBe(fsHost);
+
+        // Clicking Furthest invokes callback and closes toast without bubbling
+        buttons[1].click();
+        expect(onFurthest).toHaveBeenCalledTimes(1);
+        expect(bodyEventSpy).not.toHaveBeenCalled();
+        expect(portal.querySelector('[data-status-id="playback-resume"]')).toBeNull();
+
+        // clearStatus and destroy clean up portal cleanly
+        Overlay.showStatus('Second toast', 'info', 0, { id: 'second-toast', dismissible: true });
+        expect(portal.querySelector('[data-status-id="second-toast"]')).not.toBeNull();
+        Overlay.clearStatus('second-toast');
+        expect(portal.querySelector('[data-status-id="second-toast"]')).toBeNull();
+
+        Overlay.destroy();
+        expect(document.getElementById('yousub-status-portal')).toBeNull();
+      } finally {
+        ['click', 'pointerdown', 'mousedown', 'touchstart', 'touchend'].forEach((evt) => {
+          document.body.removeEventListener(evt, bodyEventSpy);
+        });
+        Object.defineProperty(document, 'fullscreenElement', {
+          configurable: true,
+          writable: true,
+          value: null,
+        });
+        window.matchMedia = origMatchMedia;
+      }
     });
   });
 });

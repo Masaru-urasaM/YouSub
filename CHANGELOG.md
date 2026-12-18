@@ -6,6 +6,32 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.1] — 2026-12-03
+
+**Release Summary**: Firefox for Android & Mobile UX reliability release + DEFERRED D8 completion — top-level fixed Mobile Status Toast Portal (`#yousub-status-portal`) making Playback Resume quick-jump buttons (`0:00`, `Last`, `Last Active`, `Furthest`, `✕`) 100% interactive on `m.youtube.com` with touch isolation and fullscreen reparenting, 1-tap Light-DOM segmented `"Source"` chips (`Auto` · `Transcript` · `AI Video`) eliminating GeckoView `<select>` freeze/flicker plus DOM diff-guards & focus guards, Mobile Drawer `"Translate to null"` i18n substitution fix, `'auto'` provider Gemini key alignment across Popup & Mobile Drawer, and opportunistic on-device `LanguageDetector` resolution for `src === 'auto'` (**870/870** tests across **60** suites, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`; submitted to Chrome Web Store `PENDING_REVIEW` & Firefox AMO `Version ID 6800828`).
+
+### [Hotfix] Mobile Status Toast Portal (Interactive `Furthest`/`Last` Buttons) & D8 On-Device `LanguageDetector` (2026-12-03)
+
+**Fixed**
+
+- `src/content/overlay.js` & `src/content/overlay.css`: Fixed unclickable Playback Resume toast buttons (`0:00`, `Last`, `Last Active`, `Furthest`, `✕`) on YouTube Firefox Mobile (`m.youtube.com`) by adding a top-level fixed status portal (`#yousub-status-portal`, `z-index: 2147482900`, mounted on `document.fullscreenElement || document.body` with `fullscreenchange` reparenting and `DarkReaderShield` attachment) for `m.youtube.com` and coarse/narrow touch viewports (`shouldUseStatusPortal()`), bypassing `m.youtube.com`'s `#player-control-container` sibling stacking context while keeping `#yousub-overlay` subtitles inside `#movie_player`. Hardened interactive toasts with full `stopPropagation()` across `click`, `pointerdown`, `mousedown`, `touchstart`, and `touchend` plus mobile-friendly `min-height: 34px` / `touch-action: manipulation` targets.
+
+**Added**
+
+- `src/content/main-world-translator.js` & `src/background/translator-quality.js` (Resolves **DEFERRED D8**): Enabled `buildRoughTranslateDelegate(tabId, src)` when `src === 'auto'` and added strictly opportunistic on-device `LanguageDetector` source-language resolution (`availability() === 'available'`, cached `create()` promise, 20-line / 1000-char sample, `confidence >= 0.7`, rejecting `'und'` and same-as-target results, zero in-path downloads, fail-open all-null on unavailability/error). Archived `D8` under `## Resolved` in `DEFERRED.md`.
+
+**Tests**: Expanded `tests/unit/overlay.test.js` (+2 tests for `shouldUseStatusPortal`, top-level `#yousub-status-portal` mounting, touch event isolation, and fullscreen reparenting) and `tests/unit/main-world-translator.test.js` (+4 tests for D8 `LanguageDetector` happy path, download gating, confidence/und/same-target filtering, and error resilience), and synced `tests/unit/rough-delegate.test.js` + `tests/unit/translator-translate.test.js` (864 → **870 tests** across **60 suites**; ESLint `0`; Prettier clean; Chrome & Firefox `v0.3.0` ZIPs `78` files `[VERIFY OK]`).
+
+### [Hotfix] Mobile Drawer i18n Substitution, `'auto'` Gemini Key Detection & Firefox Mobile Source Selector Freeze Fix (2026-12-02)
+
+**Fixed**
+
+- `src/content/mobile-drawer.js`: Forwarded `substitutions` in `msg(key, fallback, substitutions)` to `browser.i18n.getMessage(key, substitutions)` and passed `[langName.toUpperCase()]` for `popupTranslateTo` in `syncSubtitleSection()`, eliminating `"Translate to null"` on Firefox / Firefox Android (and blank language names on Chrome).
+- `src/popup/popup.js` & `src/content/mobile-drawer.js`: Updated `hasActiveGeminiKey(keys)` to also detect `k.provider === 'auto'` keys when `YOUSUB_PROVIDERS.detectProviderFromKey(apiKey) === 'google'`, matching `getActiveGeminiKeys()` in `src/background/video-transcriber.js`.
+- `src/content/mobile-drawer.js`, `src/content/overlay.css`, `src/popup/popup.js`: Fixed Firefox for Android (GeckoView) `"Source"` selector freeze & flicker (Option 3) by replacing `#ys-drawer-source-select` with a 1-tap Light-DOM 3-button segmented chip group (`#ys-drawer-source-chips`: `Auto` · `Transcript` · `AI Video`, pure `document.createElement` + `textContent`, zero `innerHTML`) with disabled/dimmed `AI Video` gating when no active Gemini key is configured, diff-guarding `updateSourceModeUI()` in `popup.js` and `syncSubtitleSection()`/`syncShortsSection()` in `mobile-drawer.js`, guarding active `<select>`/`<input>` focus and pausing `openLiveTimer` while a `<select>` inside `drawerEl` is focused, removing the redundant double `syncSubtitleSection()`/`syncShortsSection()` call in `syncDrawerContent()`, and adding a `buildToolsSignature()` guard in `syncToolsSection()` so `addonHost.replaceChildren()` runs only when Sleep Timer / A–B Loop / feature-toggle state changes.
+
+**Tests**: Expanded `tests/unit/mobile-drawer.test.js` (+3 tests) and `tests/unit/popup-ui.test.js` (+1 test) covering `popupTranslateTo` substitutions, `'auto'` provider Gemini key detection, 3-chip source switching, focus-guard behavior, and zero redundant DOM mutations across live-sync ticks (860 → **864 tests** across **60 suites**; ESLint `0`; Prettier clean; Chrome & Firefox `v0.3.0` ZIPs `78` files `[VERIFY OK]`).
+
 ## [0.3.0] — 2026-11-27
 
 **Release Summary**: Anthropic Claude 5.5 Adaptive Thinking + Structured JSON Schema (`output_config`) support, automatic 24h Cloudflare Worker (`/v1/config`) model catalog sync with 3-tier offline fallback, interactive searchable `.model-combobox` dropdown in Options, and in-place `apiKeys` persistence fix (**860/860** tests across **60** suites, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.0` ZIPs `78` files `[VERIFY OK]`).

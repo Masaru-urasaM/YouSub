@@ -59,12 +59,13 @@ export function sendDebugLog(tabId, msg, color = '#cbd5e1', bold = false) {
   } catch {}
 }
 
-// Phase B-d: build the SW->content rough back-translation delegate for MergeFixer's
-// merge verification. Chrome's on-device Translator runs in a document / main-world
-// context, NOT the service worker, so the SW delegates to the content script via
-// tabs.sendMessage; the content bridge runs the on-device Translator and replies.
+// Phase B-d + D8: build the SW->content rough back-translation delegate for MergeFixer's
+// merge verification. Chrome's on-device Translator + LanguageDetector run in a document /
+// main-world context, NOT the service worker, so the SW delegates to the content script via
+// tabs.sendMessage; when src==='auto', main-world-translator resolves the source language
+// opportunistically via on-device LanguageDetector (fail-open to all-null if unavailable).
 export function buildRoughTranslateDelegate(tabId, src) {
-  if (!tabId || !src || src === 'auto') return undefined;
+  if (!tabId || !src) return undefined;
   return async (texts, s, t) => {
     const allNull = () => texts.map(() => null);
     try {

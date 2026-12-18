@@ -29,8 +29,8 @@ afterEach(() => {
 });
 
 describe('buildRoughTranslateDelegate — gating', () => {
-  test('returns undefined when the source language is "auto"', () => {
-    expect(buildRoughTranslateDelegate(7, 'auto')).toBeUndefined();
+  test('returns a delegate when the source language is "auto" (D8 main-world LanguageDetector)', () => {
+    expect(typeof buildRoughTranslateDelegate(7, 'auto')).toBe('function');
   });
 
   test('returns undefined when there is no tabId', () => {
@@ -52,7 +52,7 @@ describe('buildRoughTranslateDelegate — gating', () => {
     browser.tabs.sendMessage = jest.fn(() => Promise.resolve());
     // Gated cases produce no delegate, so nothing can post.
     buildRoughTranslateDelegate(null, 'en');
-    buildRoughTranslateDelegate(7, 'auto');
+    buildRoughTranslateDelegate(7, '');
     expect(browser.tabs.sendMessage).not.toHaveBeenCalled();
   });
 });

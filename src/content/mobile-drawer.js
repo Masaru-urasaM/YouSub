@@ -45,10 +45,10 @@ const DEFAULT_APPEARANCE = {
   uiTheme: 'dark',
 };
 
-function msg(key, fallback) {
+function msg(key, fallback, substitutions) {
   try {
     if (typeof browser !== 'undefined' && browser.i18n?.getMessage) {
-      return browser.i18n.getMessage(key) || fallback;
+      return browser.i18n.getMessage(key, substitutions) || fallback;
     }
   } catch {
     /* ignore outside extension runtime */
@@ -79,9 +79,16 @@ function getStorageApi() {
 
 function hasActiveGeminiKey(keys) {
   if (!Array.isArray(keys)) return false;
-  return keys.some(
-    (k) => k && k.provider === 'google' && !k.disabled && String(k.apiKey || '').trim()
-  );
+  return keys.some((k) => {
+    if (!k || k.disabled) return false;
+    const apiKey = String(k.apiKey || '').trim();
+    if (!apiKey) return false;
+    if (k.provider === 'google') return true;
+    if (k.provider === 'auto') {
+      return YOUSUB_PROVIDERS.detectProviderFromKey(apiKey) === 'google';
+    }
+    return false;
+  });
 }
 
 function buildSwitch(id, checked, ariaLabel) {
@@ -205,7 +212,14 @@ let keydownListener = null;
 let renderGen = 0;
 let lastBookmarksSig = '';
 let lastRecentsSig = '';
+let lastToolsSig = '';
 let lastResumeCurrentTimeSec = 0;
+
+function isSelectFocusedInDrawer() {
+  if (typeof document === 'undefined' || !drawerEl) return false;
+  const active = document.activeElement;
+  return Boolean(active && drawerEl.contains(active) && active.tagName === 'SELECT');
+}
 
 function clearDimTimer() {
   if (dimTimer) {
@@ -228,6 +242,7 @@ function startOpenLiveTimer() {
       clearOpenLiveTimer();
       return;
     }
+    if (isSelectFocusedInDrawer()) return;
     syncDrawerContent().catch(() => {});
   }, DRAWER_LIVE_SYNC_MS);
   if (openLiveTimer && typeof openLiveTimer.unref === 'function') {
@@ -350,6 +365,7 @@ function mountDrawerStructure() {
   drawerEl.replaceChildren();
   lastBookmarksSig = '';
   lastRecentsSig = '';
+  lastToolsSig = '';
 
   drawerEl.appendChild(makeEl('div', 'yousub-drawer-grab'));
 
@@ -458,43 +474,60 @@ function mountDrawerStructure() {
   rowModeLang.appendChild(langSelect);
   subsShell.body.appendChild(rowModeLang);
 
-  // Source Mode Selector row (Phase 94/97)
+  // Source Mode Selector row — 1-tap Light-DOM segmented chips (bypasses GeckoView native <select> prompt IPC)
   const sourceRow = makeEl('div', 'yousub-drawer-row');
   sourceRow.appendChild(makeEl('span', 'yousub-drawer-label', msg('popupFieldSource', 'Source')));
-  const sourceSelect = makeEl('select', 'ys-select yousub-drawer-select');
-  sourceSelect.id = 'ys-drawer-source-select';
-  sourceSelect.setAttribute('aria-label', msg('popupSourceAriaLabel', 'Translation Source'));
+  const sourceChipsGroup = makeEl('div', 'yousub-drawer-source-chips');
+  sourceChipsGroup.id = 'ys-drawer-source-chips';
+  sourceChipsGroup.setAttribute('role', 'group');
+  sourceChipsGroup.setAttribute('aria-label', msg('popupSourceAriaLabel', 'Translation Source'));
+  const sourceChipBtns = new Map();
   [
-    { val: 'auto', text: msg('sourceModeAuto', 'Auto (Transcript → AI)') },
-    { val: 'transcript_only', text: msg('sourceModeTranscriptOnly', 'Transcript only') },
-    { val: 'ai_video', text: msg('sourceModeAiVideo', 'AI Audio/Video (this video)') },
-  ].forEach(({ val, text }) => {
-    const opt = document.createElement('option');
-    opt.value = val;
-    opt.textContent = text;
-    sourceSelect.appendChild(opt);
-  });
-  sourceSelect.addEventListener('change', () => {
-    const nextMode = sourceSelect.value || 'auto';
-    if (nextMode === 'ai_video' && !geminiKeyAvailable) {
-      syncSubtitleSection();
-      return;
-    }
-    currentSourceMode = nextMode;
-    if (nextMode === 'auto' || nextMode === 'transcript_only') {
-      const storage = getStorageApi();
-      if (storage) {
-        Promise.resolve(storage.local.set({ [TRANSLATION_SOURCE_MODE_KEY]: nextMode })).catch(
-          () => {}
-        );
+    {
+      val: 'auto',
+      text: 'Auto',
+      title: msg('sourceModeAuto', 'Auto (Transcript → AI)'),
+    },
+    {
+      val: 'transcript_only',
+      text: 'Transcript',
+      title: msg('sourceModeTranscriptOnly', 'Transcript only'),
+    },
+    {
+      val: 'ai_video',
+      text: 'AI Video',
+      title: msg('sourceModeAiVideo', 'AI Audio/Video (this video)'),
+    },
+  ].forEach(({ val, text, title }) => {
+    const chipBtn = makeEl('button', 'yousub-drawer-source-chip', text);
+    chipBtn.type = 'button';
+    chipBtn.dataset.sourceMode = val;
+    chipBtn.title = title;
+    chipBtn.setAttribute('aria-pressed', 'false');
+    chipBtn.addEventListener('click', () => {
+      if (val === 'ai_video' && !geminiKeyAvailable) {
+        syncSubtitleSection();
+        return;
       }
-    }
-    if (typeof callbacks.onChangeSourceMode === 'function') {
-      callbacks.onChangeSourceMode(nextMode);
-    }
-    syncSubtitleSection();
+      if (currentSourceMode === val) return;
+      currentSourceMode = val;
+      if (val === 'auto' || val === 'transcript_only') {
+        const storage = getStorageApi();
+        if (storage) {
+          Promise.resolve(storage.local.set({ [TRANSLATION_SOURCE_MODE_KEY]: val })).catch(
+            () => {}
+          );
+        }
+      }
+      if (typeof callbacks.onChangeSourceMode === 'function') {
+        callbacks.onChangeSourceMode(val);
+      }
+      syncSubtitleSection();
+    });
+    sourceChipsGroup.appendChild(chipBtn);
+    sourceChipBtns.set(val, chipBtn);
   });
-  sourceRow.appendChild(sourceSelect);
+  sourceRow.appendChild(sourceChipsGroup);
   subsShell.body.appendChild(sourceRow);
 
   // Font size row
@@ -761,7 +794,8 @@ function mountDrawerStructure() {
     dualBtn,
     langSelect,
     sourceRow,
-    sourceSelect,
+    sourceChipsGroup,
+    sourceChipBtns,
     fontBadge,
     posSlider,
     dragToggleBtn,
@@ -787,58 +821,111 @@ function syncSubtitleSection() {
   const langObj = YOUSUB_PROVIDERS.languages.find((l) => l.code === currentTargetLang);
   const langName = langObj ? langObj.name : currentTargetLang.toUpperCase();
 
-  drawerRefs.translateBtn.classList.toggle('yousub-btn-active', Boolean(isTranslationActive));
-  drawerRefs.translateBtn.textContent = isTranslationActive
+  const nextActive = Boolean(isTranslationActive);
+  if (drawerRefs.translateBtn.classList.contains('yousub-btn-active') !== nextActive) {
+    drawerRefs.translateBtn.classList.toggle('yousub-btn-active', nextActive);
+  }
+  const nextTranslateText = nextActive
     ? msg('mobileDrawerStopTranslation', 'Stop Subtitles')
-    : msg('popupTranslateTo', `Translate to ${langName}`);
+    : msg('popupTranslateTo', `Translate to ${langName}`, [langName.toUpperCase()]);
+  if (drawerRefs.translateBtn.textContent !== nextTranslateText) {
+    drawerRefs.translateBtn.textContent = nextTranslateText;
+  }
 
-  drawerRefs.dualBtn.classList.toggle('yousub-btn-on', Boolean(isDualMode));
-  drawerRefs.dualBtn.setAttribute('aria-pressed', isDualMode ? 'true' : 'false');
-  drawerRefs.dualBtn.textContent = `${msg('popupDualSubtitles', 'Dual Subtitles')}: ${isDualMode ? 'ON' : 'OFF'}`;
+  const nextDual = Boolean(isDualMode);
+  if (drawerRefs.dualBtn.classList.contains('yousub-btn-on') !== nextDual) {
+    drawerRefs.dualBtn.classList.toggle('yousub-btn-on', nextDual);
+  }
+  const nextDualPressed = nextDual ? 'true' : 'false';
+  if (drawerRefs.dualBtn.getAttribute('aria-pressed') !== nextDualPressed) {
+    drawerRefs.dualBtn.setAttribute('aria-pressed', nextDualPressed);
+  }
+  const nextDualText = `${msg('popupDualSubtitles', 'Dual Subtitles')}: ${nextDual ? 'ON' : 'OFF'}`;
+  if (drawerRefs.dualBtn.textContent !== nextDualText) {
+    drawerRefs.dualBtn.textContent = nextDualText;
+  }
 
-  if (drawerRefs.langSelect.value !== currentTargetLang) {
+  if (
+    document.activeElement !== drawerRefs.langSelect &&
+    drawerRefs.langSelect.value !== currentTargetLang
+  ) {
     drawerRefs.langSelect.value = currentTargetLang;
   }
 
-  drawerRefs.sourceRow.classList.toggle(
-    'hidden',
-    currentFeatureToggles.popupSourceSelector === false
-  );
-  const aiOpt = drawerRefs.sourceSelect.querySelector('option[value="ai_video"]');
-  if (aiOpt) {
-    aiOpt.disabled = !geminiKeyAvailable;
-    aiOpt.textContent = geminiKeyAvailable
-      ? msg('sourceModeAiVideo', 'AI Audio/Video (this video)')
-      : msg('sourceModeAiVideoNeedsKey', 'AI Audio/Video (Gemini key required)');
+  const hideSourceRow = currentFeatureToggles.popupSourceSelector === false;
+  if (drawerRefs.sourceRow.classList.contains('hidden') !== hideSourceRow) {
+    drawerRefs.sourceRow.classList.toggle('hidden', hideSourceRow);
   }
-  if (drawerRefs.sourceSelect.value !== currentSourceMode) {
-    drawerRefs.sourceSelect.value = currentSourceMode;
+  for (const [val, btn] of drawerRefs.sourceChipBtns.entries()) {
+    const isSelected = currentSourceMode === val;
+    if (btn.classList.contains('yousub-btn-on') !== isSelected) {
+      btn.classList.toggle('yousub-btn-on', isSelected);
+    }
+    const nextPressed = isSelected ? 'true' : 'false';
+    if (btn.getAttribute('aria-pressed') !== nextPressed) {
+      btn.setAttribute('aria-pressed', nextPressed);
+    }
+    if (val === 'ai_video') {
+      const nextDisabled = !geminiKeyAvailable;
+      if (btn.disabled !== nextDisabled) {
+        btn.disabled = nextDisabled;
+      }
+      const nextAriaDisabled = nextDisabled ? 'true' : 'false';
+      if (btn.getAttribute('aria-disabled') !== nextAriaDisabled) {
+        btn.setAttribute('aria-disabled', nextAriaDisabled);
+      }
+      const nextTitle = geminiKeyAvailable
+        ? msg('sourceModeAiVideo', 'AI Audio/Video (this video)')
+        : msg('sourceModeAiVideoNeedsKey', 'AI Audio/Video (Gemini key required)');
+      if (btn.title !== nextTitle) {
+        btn.title = nextTitle;
+      }
+    }
   }
 
   const fontVal = Number(currentAppearance.fontSize) || 1.5;
-  drawerRefs.fontBadge.textContent = `${fontVal.toFixed(1)}em`;
+  const nextFontText = `${fontVal.toFixed(1)}em`;
+  if (drawerRefs.fontBadge.textContent !== nextFontText) {
+    drawerRefs.fontBadge.textContent = nextFontText;
+  }
 
-  if (document.activeElement !== drawerRefs.posSlider) {
-    drawerRefs.posSlider.value = String(clamp(Number(currentAppearance.posBottom) || 20, 20, 400));
+  const nextPosVal = String(clamp(Number(currentAppearance.posBottom) || 20, 20, 400));
+  if (
+    document.activeElement !== drawerRefs.posSlider &&
+    drawerRefs.posSlider.value !== nextPosVal
+  ) {
+    drawerRefs.posSlider.value = nextPosVal;
   }
 
   const handlesVisible =
     typeof Overlay?.areTouchHandlesVisible === 'function'
-      ? Overlay.areTouchHandlesVisible()
+      ? Boolean(Overlay.areTouchHandlesVisible())
       : false;
-  drawerRefs.dragToggleBtn.classList.toggle('yousub-btn-on', Boolean(handlesVisible));
+  if (drawerRefs.dragToggleBtn.classList.contains('yousub-btn-on') !== handlesVisible) {
+    drawerRefs.dragToggleBtn.classList.toggle('yousub-btn-on', handlesVisible);
+  }
 }
 
 function syncShortsSection() {
   if (!drawerRefs) return;
-  const enabled = currentFeatureToggles.shortsControls !== false;
-  drawerRefs.shortsCard.classList.toggle('hidden', !enabled);
-  drawerRefs.hideShortsInput.checked = Boolean(currentHideShorts);
-  if (drawerRefs.shortsQualitySelect.value !== currentShortsQuality) {
+  const hideShortsCard = currentFeatureToggles.shortsControls === false;
+  if (drawerRefs.shortsCard.classList.contains('hidden') !== hideShortsCard) {
+    drawerRefs.shortsCard.classList.toggle('hidden', hideShortsCard);
+  }
+  const nextHideShorts = Boolean(currentHideShorts);
+  if (drawerRefs.hideShortsInput.checked !== nextHideShorts) {
+    drawerRefs.hideShortsInput.checked = nextHideShorts;
+  }
+  if (
+    document.activeElement !== drawerRefs.shortsQualitySelect &&
+    drawerRefs.shortsQualitySelect.value !== currentShortsQuality
+  ) {
     drawerRefs.shortsQualitySelect.value = currentShortsQuality;
   }
-  const onShorts = isShortsPath() && Boolean(activeVideoId);
-  drawerRefs.openWatchBtn.classList.toggle('hidden', !onShorts);
+  const hideOpenWatch = !(isShortsPath() && Boolean(activeVideoId));
+  if (drawerRefs.openWatchBtn.classList.contains('hidden') !== hideOpenWatch) {
+    drawerRefs.openWatchBtn.classList.toggle('hidden', hideOpenWatch);
+  }
 }
 
 function ensureBookmarkControlsMounted(showBookmarks) {
@@ -1038,14 +1125,41 @@ function syncResumeSection(resumeState) {
   drawerRefs.bookmarksSlot.replaceChildren(bmRow);
 }
 
+function buildToolsSignature() {
+  const sleep =
+    typeof PlaybackResume?.getSleepTimerState === 'function'
+      ? PlaybackResume.getSleepTimerState()
+      : null;
+  const loop =
+    typeof PlaybackResume?.getLoopState === 'function' ? PlaybackResume.getLoopState() : null;
+  return [
+    activeVideoId || '',
+    isShortsPath() ? '1' : '0',
+    Array.from(addons.keys()).join(','),
+    currentFeatureToggles.resumeSleepTimer === false ? '0' : '1',
+    currentFeatureToggles.resumeAbLoop === false ? '0' : '1',
+    sleep ? `${sleep.active ? 1 : 0}:${sleep.badgeText || ''}:${sleep.totalSec || 0}` : '',
+    loop ? `${loop.active ? 1 : 0}:${loop.pointA ?? ''}:${loop.pointB ?? ''}` : '',
+  ].join('|');
+}
+
 async function syncToolsSection(record, myRenderGen, targetDrawer) {
   if (!drawerRefs) return;
   const host = drawerRefs.addonHost;
-  host.replaceChildren();
   if (addons.size === 0) {
-    drawerRefs.toolsCard.classList.add('hidden');
+    if (host.children.length > 0) host.replaceChildren();
+    if (!drawerRefs.toolsCard.classList.contains('hidden')) {
+      drawerRefs.toolsCard.classList.add('hidden');
+    }
+    lastToolsSig = '';
     return;
   }
+  const nextSig = buildToolsSignature();
+  if (nextSig === lastToolsSig) {
+    return;
+  }
+  lastToolsSig = nextSig;
+  host.replaceChildren();
   for (const renderFn of addons.values()) {
     try {
       await Promise.resolve(
@@ -1053,7 +1167,10 @@ async function syncToolsSection(record, myRenderGen, targetDrawer) {
           videoId: activeVideoId,
           record,
           featureToggles: { ...currentFeatureToggles },
-          refresh: () => syncDrawerContent().catch(() => {}),
+          refresh: () => {
+            lastToolsSig = '';
+            syncDrawerContent().catch(() => {});
+          },
         })
       );
     } catch {
@@ -1061,7 +1178,10 @@ async function syncToolsSection(record, myRenderGen, targetDrawer) {
     }
     if (myRenderGen !== renderGen || drawerEl !== targetDrawer || !isDrawerOpen) return;
   }
-  drawerRefs.toolsCard.classList.toggle('hidden', host.children.length === 0);
+  const shouldHide = host.children.length === 0;
+  if (drawerRefs.toolsCard.classList.contains('hidden') !== shouldHide) {
+    drawerRefs.toolsCard.classList.toggle('hidden', shouldHide);
+  }
 }
 
 async function syncRecentsSection(myRenderGen, targetDrawer) {
@@ -1156,10 +1276,6 @@ async function syncDrawerContent() {
 
   const myRenderGen = ++renderGen;
   const targetDrawer = drawerEl;
-
-  // Immediate synchronous patches for Subtitle & Shorts sections
-  syncSubtitleSection();
-  syncShortsSection();
 
   const storage = getStorageApi();
   const [resumeState, freshRes] = await Promise.all([
@@ -1336,6 +1452,7 @@ function teardownDom() {
   drawerRefs = null;
   lastBookmarksSig = '';
   lastRecentsSig = '';
+  lastToolsSig = '';
 }
 
 function evaluateVisibility() {
@@ -1599,6 +1716,7 @@ export const MobileDrawer = {
   registerAddon(key, renderFn) {
     if (!key || typeof renderFn !== 'function') return;
     addons.set(key, renderFn);
+    lastToolsSig = '';
     if (isDrawerOpen) syncDrawerContent().catch(() => {});
   },
 

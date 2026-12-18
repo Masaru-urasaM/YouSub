@@ -517,4 +517,36 @@ describe('popup.js UI & interactions (T10)', () => {
     );
     expect(document.getElementById('popup-diag-summary').textContent).toBe('Loaded from cache');
   });
+
+  test('recognizes provider "auto" Gemini keys and diff-guards ai_video option DOM mutations', async () => {
+    await mountPopup({
+      yousub_api_keys: [{ provider: 'auto', apiKey: 'AIzaSyAutoPopupKey999' }],
+    });
+
+    const srcSel = document.getElementById('source-mode-selector');
+    const aiOpt = srcSel.querySelector('option[value="ai_video"]');
+    expect(aiOpt.disabled).toBe(false);
+
+    // Unchanged storage tick must NOT mutate aiOpt attributes or textContent
+    const mutations = [];
+    const mo = new MutationObserver((records) => mutations.push(...records));
+    mo.observe(aiOpt, { attributes: true, childList: true, subtree: true, characterData: true });
+
+    const onChanged = chrome.storage.onChanged._listeners[0];
+    onChanged(
+      { yousub_api_keys: { newValue: [{ provider: 'auto', apiKey: 'AIzaSyAutoPopupKey999' }] } },
+      'local'
+    );
+    await flushAsync();
+    mo.disconnect();
+    expect(mutations).toHaveLength(0);
+
+    // Replacing with a non-Google 'auto' key disables ai_video cleanly
+    onChanged(
+      { yousub_api_keys: { newValue: [{ provider: 'auto', apiKey: 'sk-proj-not-gemini' }] } },
+      'local'
+    );
+    await flushAsync();
+    expect(aiOpt.disabled).toBe(true);
+  });
 });
