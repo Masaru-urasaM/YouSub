@@ -104,7 +104,8 @@ describe('SubtitleExtractor', () => {
         [],
         [{ startMs: 0, endMs: 1, text: 'fresh' }],
         null,
-        'auto'
+        'auto',
+        null
       );
     });
   });
@@ -120,7 +121,7 @@ describe('SubtitleExtractor', () => {
 
       expect(callback).toHaveBeenCalledTimes(1);
       // Single track with a known languageCode → concrete source language.
-      expect(callback).toHaveBeenCalledWith(tracks, parsedEntries, null, 'en');
+      expect(callback).toHaveBeenCalledWith(tracks, parsedEntries, null, 'en', null);
     });
 
     test('fires the callback with tracks-only (no parsed entries)', () => {
@@ -135,7 +136,7 @@ describe('SubtitleExtractor', () => {
 
       expect(callback).toHaveBeenCalledTimes(1);
       // Multiple tracks → ambiguous → 'auto'.
-      expect(callback).toHaveBeenCalledWith(tracks, [], null, 'auto');
+      expect(callback).toHaveBeenCalledWith(tracks, [], null, 'auto', null);
     });
 
     test('fires the callback with an error string when the message carries an error', () => {
@@ -145,7 +146,7 @@ describe('SubtitleExtractor', () => {
       postCaptionMessage({ error: 'No captions found' });
 
       expect(callback).toHaveBeenCalledTimes(1);
-      expect(callback).toHaveBeenCalledWith(null, null, 'No captions found', 'auto');
+      expect(callback).toHaveBeenCalledWith(null, null, 'No captions found', 'auto', null);
     });
 
     test('handles the empty case (no tracks, no entries, no error)', () => {
@@ -155,7 +156,51 @@ describe('SubtitleExtractor', () => {
       postCaptionMessage({});
 
       expect(callback).toHaveBeenCalledTimes(1);
-      expect(callback).toHaveBeenCalledWith(null, null, null, 'auto');
+      expect(callback).toHaveBeenCalledWith(null, null, null, 'auto', null);
+    });
+
+    test('forwards MAIN-world diagnostics as the 5th argument (hotfix v0.3.2)', () => {
+      const callback = jest.fn();
+      SubtitleExtractor.extract(callback);
+
+      const diagnostics = {
+        host: 'm.youtube.com',
+        pageClient: 'MWEB',
+        transcriptClient: 'WEB',
+        strategy: null,
+        domFallback: 'skipped-mobile-web',
+        calls: [{ endpoint: 'get_panel', status: 200, ms: 120, client: 'WEB' }],
+      };
+      postRawMessage({
+        type: 'YOUSUB_CAPTION_TRACKS',
+        tracks: null,
+        parsedEntries: null,
+        error: 'No caption tracks found.',
+        diagnostics,
+      });
+
+      expect(callback).toHaveBeenCalledWith(
+        null,
+        null,
+        'No caption tracks found.',
+        'auto',
+        diagnostics
+      );
+    });
+
+    test('drops a non-object diagnostics value instead of forwarding it', () => {
+      const callback = jest.fn();
+      SubtitleExtractor.extract(callback);
+
+      postRawMessage({
+        type: 'YOUSUB_CAPTION_TRACKS',
+        tracks: null,
+        parsedEntries: null,
+        error: null,
+        diagnostics: 'not-an-object',
+      });
+
+      expect(callback).toHaveBeenCalledWith(null, null, null, 'auto', null);
     });
   });
 
@@ -247,7 +292,7 @@ describe('SubtitleExtractor', () => {
       const parsedEntries = [{ startMs: 0, endMs: 1000, text: 'こんにちは' }];
       postCaptionMessage({ tracks, parsedEntries });
 
-      expect(callback).toHaveBeenCalledWith(tracks, parsedEntries, null, 'ja');
+      expect(callback).toHaveBeenCalledWith(tracks, parsedEntries, null, 'ja', null);
     });
   });
 

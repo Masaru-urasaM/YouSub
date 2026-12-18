@@ -23,6 +23,7 @@ import {
 import { TrustedTypes } from '../shared/trusted-types.js';
 import { escapeHtml as esc } from '../shared/utils.js';
 import { PipelineTelemetry, PIPELINE_KEY_PREFIX } from '../shared/pipeline-telemetry.js';
+import { Logger } from '../shared/logger.js';
 import { SLEEP_TIMER_PRESETS } from '../shared/playback-resume-store.js';
 import { PlaybackResume } from './playback-resume.js';
 import { MobileDrawer } from './mobile-drawer.js';
@@ -807,6 +808,57 @@ async function handleImportedSubtitleFile(text, fileName, videoId, targetLang, r
   });
 }
 
+const MAX_LOGGED_EXTRACTOR_CALLS = 8;
+
+/**
+ * Compact, log-safe summary of the MAIN-world extraction trace (no transcript text).
+ * @param {Object|null} diagnostics
+ * @returns {Object|null}
+ */
+export function summarizeExtractorDiagnostics(diagnostics) {
+  if (!diagnostics || typeof diagnostics !== 'object') return null;
+  const calls = Array.isArray(diagnostics.calls) ? diagnostics.calls : [];
+  return {
+    host: String(diagnostics.host || ''),
+    pageClient: String(diagnostics.pageClient || ''),
+    transcriptClient: String(diagnostics.transcriptClient || ''),
+    strategy: diagnostics.strategy || null,
+    domFallback: diagnostics.domFallback || null,
+    calls: calls.slice(0, MAX_LOGGED_EXTRACTOR_CALLS).map((c) => ({
+      endpoint: String(c?.endpoint || ''),
+      status: Number(c?.status) || 0,
+      client: String(c?.client || ''),
+      ms: Number(c?.ms) || 0,
+    })),
+  };
+}
+
+/**
+ * Write one structured JSONL entry per extraction attempt (exported from Options → About)
+ * so a failed run can be diagnosed from the log alone.
+ */
+function logExtractionResult(videoId, result) {
+  const entries = Array.isArray(result.parsedEntries) ? result.parsedEntries.length : 0;
+  const data = {
+    videoId: videoId || null,
+    entries,
+    tracks: Array.isArray(result.tracks) ? result.tracks.length : 0,
+    sourceLang: result.sourceLang || 'auto',
+    sourceMode: result.sourceMode || 'auto',
+    error: result.error || null,
+    extractor: summarizeExtractorDiagnostics(result.diagnostics),
+  };
+  try {
+    if (entries > 0) {
+      Logger.info('Extractor', 'Transcript extracted', data);
+    } else {
+      Logger.warn('Extractor', 'Transcript extraction returned no entries', data);
+    }
+  } catch {
+    /* logging must never break the pipeline */
+  }
+}
+
 function showNoSubtitlesPrompt({
   videoId,
   targetLang,
@@ -814,6 +866,7 @@ function showNoSubtitlesPrompt({
   showSettingsLink = false,
   retryAction = null,
   failureReason = 'NO_SUBTITLES',
+  extractor = null,
 }) {
   isPipelineActive = false;
   syncMobileDrawerState();
@@ -823,6 +876,7 @@ function showNoSubtitlesPrompt({
       error: {
         failureReason,
         message: detailMessage || 'Could not find subtitles',
+        ...(extractor ? { extractor } : {}),
       },
     });
   }
@@ -1082,11 +1136,20 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
       Overlay.showStatus('Checking video subtitles...', 'info', 0, { id: 'extracting-status' });
     }
 
-    SubtitleExtractor.extract(async function (tracks, parsedEntries, error, sourceLang) {
+    SubtitleExtractor.extract(async function (tracks, parsedEntries, error, sourceLang, diag) {
       if (myPipelineGen !== pipelineSessionGen) return;
       if (typeof Overlay.clearStatus === 'function') {
         Overlay.clearStatus('extracting-status');
       }
+      const extractor = summarizeExtractorDiagnostics(diag);
+      logExtractionResult(videoId, {
+        tracks,
+        parsedEntries,
+        error,
+        sourceLang,
+        diagnostics: diag,
+        sourceMode: effectiveSourceMode,
+      });
       try {
         devLog(
           '[YouSub] Main: Extractor results received. Entries:',
@@ -1155,6 +1218,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
               targetLang: resolvedTargetLang,
               detailMessage: 'Transcript-only mode is active — no captions found on this video.',
               failureReason: 'NO_SUBTITLES_TRANSCRIPT_ONLY',
+              extractor,
             });
             return;
           }
@@ -1201,6 +1265,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
               targetLang: resolvedTargetLang,
               detailMessage: 'Live streams do not support transcript fallback.',
               failureReason: 'LIVE_STREAM_DETECTED',
+              extractor,
             });
             return;
           }
@@ -1233,6 +1298,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
             targetLang: resolvedTargetLang,
             detailMessage,
             showSettingsLink: !disabledInSettings,
+            extractor,
           });
         }
       } catch (innerErr) {

@@ -95,6 +95,14 @@ describe('main-world-extractor MAIN-world listener (T11)', () => {
         tracks: null,
         parsedEntries: null,
         error: 'No video ID found in URL/Path',
+        diagnostics: {
+          host: 'localhost',
+          pageClient: '',
+          transcriptClient: '',
+          strategy: null,
+          domFallback: null,
+          calls: [],
+        },
       },
     ]);
   });
@@ -134,6 +142,14 @@ describe('main-world-extractor MAIN-world listener (T11)', () => {
         ],
         parsedEntries: null,
         error: 'LIVE_STREAM_DETECTED',
+        diagnostics: {
+          host: 'localhost',
+          pageClient: '',
+          transcriptClient: '',
+          strategy: null,
+          domFallback: null,
+          calls: [],
+        },
       },
     ]);
   });
@@ -641,5 +657,152 @@ describe('main-world-extractor MAIN-world listener (T11)', () => {
       { startMs: 7000, endMs: 10500, text: 'Object timestamp cue' },
       { startMs: 10500, endMs: 14200, text: 'Exact ms cue' },
     ]);
+  });
+
+  /**
+   * Hotfix v0.3.2: v0.3.1 matched YouSub's own drawer chip ("Transcript") in the DOM
+   * fallback, clicked it, and silently switched the user to Transcript-only mode.
+   */
+  function mountYouSubTranscriptChip(rootId = 'yousub-mobile-fab-root') {
+    const root = document.createElement('div');
+    root.id = rootId;
+    const chip = document.createElement('button');
+    chip.className = 'yousub-drawer-source-chip';
+    chip.setAttribute('aria-label', 'Transcript');
+    chip.textContent = 'Transcript';
+    const chipSpy = jest.fn();
+    chip.addEventListener('click', chipSpy);
+    root.appendChild(chip);
+    document.body.appendChild(root);
+    return chipSpy;
+  }
+
+  async function answerEmptyPanelAndNext() {
+    expect(xhrInstances[0].url).toContain('/youtubei/v1/get_panel');
+    xhrInstances[0].status = 200;
+    xhrInstances[0].responseText = '{}';
+    xhrInstances[0].onload();
+    await flushMicrotasks();
+    expect(xhrInstances[1].url).toContain('/youtubei/v1/next');
+    xhrInstances[1].status = 200;
+    xhrInstances[1].responseText = '{}';
+    xhrInstances[1].onload();
+    await jest.advanceTimersByTimeAsync(1500);
+    await flushMicrotasks();
+  }
+
+  test('DOM fallback skips YouSub UI controls and clicks the real YouTube transcript button', async () => {
+    jest.useFakeTimers();
+    window.history.pushState({}, '', '/watch?v=vidOwnUi1');
+    window.ytInitialPlayerResponse = {
+      captions: {
+        playerCaptionsTracklistRenderer: {
+          captionTracks: [{ languageCode: 'en', baseUrl: 'https://yt/en' }],
+        },
+      },
+    };
+    // The YouSub chip comes first in DOM order and matches both the aria-label and text strategies.
+    const chipSpy = mountYouSubTranscriptChip();
+    const realBtn = document.createElement('button');
+    realBtn.setAttribute('aria-label', 'Show transcript');
+    realBtn.addEventListener('click', () => {
+      const panel = document.createElement('ytd-engagement-panel-section-list-renderer');
+      panel.setAttribute('target-id', 'engagement-panel-searchable-transcript');
+      panel.setAttribute('visibility', 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED');
+      panel.innerHTML = `
+        <div id="visibility-button"><button aria-label="Close">X</button></div>
+        <ytd-transcript-segment-renderer>
+          <div class="segment-timestamp">0:04</div>
+          <div class="segment-text">Real panel cue</div>
+        </ytd-transcript-segment-renderer>
+      `;
+      document.body.appendChild(panel);
+    });
+    document.body.appendChild(realBtn);
+
+    const handler = await loadExtractor();
+    triggerExtract(handler, 'req-own-ui');
+    await flushMicrotasks();
+    await answerEmptyPanelAndNext();
+
+    expect(chipSpy).not.toHaveBeenCalled();
+    const res = results();
+    expect(res).toHaveLength(1);
+    expect(res[0].parsedEntries).toEqual([{ startMs: 4000, endMs: 9000, text: 'Real panel cue' }]);
+    expect(res[0].diagnostics.strategy).toBe('transcript-dom');
+    expect(res[0].diagnostics.domFallback).toBe('clicked');
+  });
+
+  test.each(['yousub-mobile-fab-root', 'yousub-overlay', 'yousub-status-portal'])(
+    'reports button-not-found instead of clicking a transcript-labelled control inside #%s',
+    async (rootId) => {
+      jest.useFakeTimers();
+      window.history.pushState({}, '', '/watch?v=vidOwnUi2');
+      window.ytInitialPlayerResponse = {
+        captions: {
+          playerCaptionsTracklistRenderer: {
+            captionTracks: [{ languageCode: 'en', baseUrl: 'https://yt/en' }],
+          },
+        },
+      };
+      const chipSpy = mountYouSubTranscriptChip(rootId);
+
+      const handler = await loadExtractor();
+      triggerExtract(handler, 'req-own-ui-only');
+      await flushMicrotasks();
+      await answerEmptyPanelAndNext();
+
+      expect(chipSpy).not.toHaveBeenCalled();
+      const res = results();
+      expect(res).toHaveLength(1);
+      expect(res[0].parsedEntries).toBeNull();
+      expect(res[0].error).toContain('Transcript button not found');
+      expect(res[0].diagnostics.domFallback).toBe('button-not-found');
+      expect(res[0].diagnostics.calls.map((c) => [c.endpoint, c.status, c.client])).toEqual([
+        ['get_panel', 200, 'WEB'],
+        ['next', 200, 'WEB'],
+      ]);
+    }
+  );
+
+  test('desktop WEB pages keep the WEB client and send the matching numeric header', async () => {
+    jest.useFakeTimers();
+    window.history.pushState({}, '', '/watch?v=vidDesktopWeb');
+    const cfg = {
+      INNERTUBE_API_KEY: 'desk-key',
+      INNERTUBE_CONTEXT_CLIENT_NAME: 1,
+      INNERTUBE_CONTEXT_CLIENT_VERSION: '2.20261217.00.00',
+      INNERTUBE_CONTEXT: { client: { clientName: 'WEB', clientVersion: '2.20261217.00.00' } },
+    };
+    window.ytcfg = { get: (k) => cfg[k] };
+    window.ytInitialPlayerResponse = {
+      captions: {
+        playerCaptionsTracklistRenderer: {
+          captionTracks: [{ languageCode: 'en', baseUrl: 'https://yt/en' }],
+        },
+      },
+    };
+
+    const handler = await loadExtractor();
+    triggerExtract(handler, 'req-desk');
+    await flushMicrotasks();
+
+    expect(xhrInstances).toHaveLength(1);
+    expect(JSON.parse(xhrInstances[0].sentBody).context.client.clientName).toBe('WEB');
+    expect(xhrInstances[0].headers['X-YouTube-Client-Name']).toBe('1');
+    xhrInstances[0].status = 200;
+    xhrInstances[0].responseText = JSON.stringify({
+      content: { items: [{ transcriptSegmentViewModel: { timestamp: '0:01', simpleText: 'Hi' } }] },
+    });
+    xhrInstances[0].onload();
+    await flushMicrotasks();
+
+    const res = results();
+    expect(res).toHaveLength(1);
+    expect(res[0].diagnostics).toEqual(
+      expect.objectContaining({ pageClient: 'WEB', transcriptClient: 'WEB', strategy: 'innertube' })
+    );
+    // The page's own context object is never replaced or mutated.
+    expect(cfg.INNERTUBE_CONTEXT.client.clientName).toBe('WEB');
   });
 });

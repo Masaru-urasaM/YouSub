@@ -138,7 +138,8 @@ jest.unstable_mockModule('../../src/content/shorts-controller.js', () => ({
   ShortsController: mockShortsController,
 }));
 
-await import('../../src/content/main.js');
+const MainModule = await import('../../src/content/main.js');
+const { Logger } = await import('../../src/shared/logger.js');
 
 const messageListener = chrome.runtime.onMessage._listeners[0];
 
@@ -1249,6 +1250,149 @@ describe('main.js content entry', () => {
           result: expect.objectContaining({ appliedQuality: 'hd1080' }),
         })
       );
+    });
+  });
+
+  describe('extractor diagnostics logging (hotfix v0.3.2)', () => {
+    const MOBILE_DIAG = {
+      host: 'm.youtube.com',
+      pageClient: 'MWEB',
+      transcriptClient: 'WEB',
+      strategy: null,
+      domFallback: 'skipped-mobile-web',
+      calls: [
+        { endpoint: 'get_panel', status: 400, ms: 131, client: 'MWEB' },
+        { endpoint: 'next', status: 200, ms: 88, client: 'WEB' },
+      ],
+    };
+
+    function answerNoCacheNoGemini() {
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (msg.type === 'YOUSUB_GET_GENERATED_CACHE') cb({ cached: null });
+        else if (msg.type === 'YOUSUB_CHECK_GEMINI_AVAILABLE')
+          cb({ available: false, hasKey: false });
+        else if (cb) cb({ success: true });
+      });
+    }
+
+    test('summarizeExtractorDiagnostics keeps log-safe fields only and caps the call list', () => {
+      const calls = Array.from({ length: 12 }, (_, i) => ({
+        endpoint: 'get_panel',
+        status: 200,
+        ms: i,
+        client: 'WEB',
+        body: 'must not be copied',
+      }));
+      const summary = MainModule.summarizeExtractorDiagnostics({
+        ...MOBILE_DIAG,
+        calls,
+        transcriptText: 'must not be copied',
+      });
+
+      expect(summary.calls).toHaveLength(8);
+      expect(summary.calls[0]).toEqual({
+        endpoint: 'get_panel',
+        status: 200,
+        client: 'WEB',
+        ms: 0,
+      });
+      expect(summary).not.toHaveProperty('transcriptText');
+      expect(MainModule.summarizeExtractorDiagnostics(null)).toBeNull();
+      expect(MainModule.summarizeExtractorDiagnostics('x')).toBeNull();
+      expect(MainModule.summarizeExtractorDiagnostics({ calls: 'bad' })).toEqual({
+        host: '',
+        pageClient: '',
+        transcriptClient: '',
+        strategy: null,
+        domFallback: null,
+        calls: [],
+      });
+    });
+
+    test('a failed extraction writes one WARN JSONL entry and stores the trace in telemetry', async () => {
+      const warnSpy = jest.spyOn(Logger, 'warn').mockImplementation(() => {});
+      const infoSpy = jest.spyOn(Logger, 'info').mockImplementation(() => {});
+      mockSubtitleExtractor.extract.mockImplementation((cb) => {
+        cb([{ languageCode: 'en' }], null, 'Transcript request failed', 'en', MOBILE_DIAG);
+      });
+      mockSubtitleParser.fetch.mockResolvedValue([]);
+      answerNoCacheNoGemini();
+
+      messageListener(
+        { type: 'YOUSUB_START_TRANSLATION', videoId: 'v-diag-fail', targetLang: 'ja' },
+        {},
+        jest.fn()
+      );
+      await flushMicrotasks();
+
+      const extractorWarns = warnSpy.mock.calls.filter((c) => c[0] === 'Extractor');
+      expect(extractorWarns).toHaveLength(1);
+      expect(extractorWarns[0][1]).toBe('Transcript extraction returned no entries');
+      expect(extractorWarns[0][2]).toEqual(
+        expect.objectContaining({
+          videoId: 'v-diag-fail',
+          entries: 0,
+          tracks: 1,
+          sourceLang: 'en',
+          error: 'Transcript request failed',
+          extractor: expect.objectContaining({
+            pageClient: 'MWEB',
+            transcriptClient: 'WEB',
+            domFallback: 'skipped-mobile-web',
+            calls: [
+              { endpoint: 'get_panel', status: 400, client: 'MWEB', ms: 131 },
+              { endpoint: 'next', status: 200, client: 'WEB', ms: 88 },
+            ],
+          }),
+        })
+      );
+      expect(infoSpy.mock.calls.filter((c) => c[0] === 'Extractor')).toHaveLength(0);
+
+      await flushMicrotasks();
+      const snapshot = chrome.storage.local.store['yousub_pipeline_v-diag-fail'];
+      expect(snapshot.stage).toBe('ERROR');
+      expect(snapshot.error.extractor.domFallback).toBe('skipped-mobile-web');
+      expect(snapshot.error.extractor.calls.map((c) => c.status)).toEqual([400, 200]);
+
+      warnSpy.mockRestore();
+      infoSpy.mockRestore();
+    });
+
+    test('a successful extraction writes an INFO entry with the strategy', async () => {
+      const warnSpy = jest.spyOn(Logger, 'warn').mockImplementation(() => {});
+      const infoSpy = jest.spyOn(Logger, 'info').mockImplementation(() => {});
+      mockSubtitleExtractor.extract.mockImplementation((cb) => {
+        cb([{ languageCode: 'en' }], [{ startMs: 0, endMs: 1000, text: 'Line 1.' }], null, 'en', {
+          ...MOBILE_DIAG,
+          strategy: 'innertube',
+          domFallback: null,
+          calls: [{ endpoint: 'get_panel', status: 200, ms: 140, client: 'WEB' }],
+        });
+      });
+
+      messageListener(
+        { type: 'YOUSUB_START_TRANSLATION', videoId: 'v-diag-ok', targetLang: 'ja' },
+        {},
+        jest.fn()
+      );
+      await flushMicrotasks();
+
+      const extractorInfos = infoSpy.mock.calls.filter((c) => c[0] === 'Extractor');
+      expect(extractorInfos).toHaveLength(1);
+      expect(extractorInfos[0][1]).toBe('Transcript extracted');
+      expect(extractorInfos[0][2]).toEqual(
+        expect.objectContaining({
+          videoId: 'v-diag-ok',
+          entries: 1,
+          extractor: expect.objectContaining({ strategy: 'innertube' }),
+        })
+      );
+      expect(warnSpy.mock.calls.filter((c) => c[0] === 'Extractor')).toHaveLength(0);
+
+      activePort.emitMessage({ type: 'COMPLETE', translated: ['A'] });
+      await flushMicrotasks();
+      warnSpy.mockRestore();
+      infoSpy.mockRestore();
     });
   });
 });

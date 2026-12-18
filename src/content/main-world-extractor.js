@@ -4,8 +4,13 @@
  *
  * Strategy order:
  *  1. Reuse already-open transcript segments if the user opened the panel manually
- *  2. Silent Innertube XHR (/youtubei/v1/get_panel, /next, /get_transcript) — zero UI panel flash
- *  3. Fallback: click "Show transcript" in Watch DOM, parse segments, and auto-close the panel
+ *  2. Silent Innertube XHR (/youtubei/v1/get_panel, /next, /get_transcript) — zero UI panel flash.
+ *     On m.youtube.com these calls use the WEB client (MWEB is rejected with HTTP 400).
+ *  3. Fallback (desktop only): click "Show transcript" in Watch DOM, parse segments, and
+ *     auto-close the panel. YouSub's own UI is never searched.
+ *
+ * Every result message carries `diagnostics` ({host, pageClient, transcriptClient,
+ * strategy, domFallback, calls[]}) so the content script can log why extraction failed.
  */
 (function () {
   'use strict';
@@ -52,7 +57,7 @@
     // -------------------------------------------------------------------------
     // Utility: Send result back to content script
     // -------------------------------------------------------------------------
-    function sendResult(tracks, parsedEntries, error, requestId) {
+    function sendResult(tracks, parsedEntries, error, requestId, diagnostics) {
       var payload = {
         type: 'YOUSUB_CAPTION_TRACKS',
         tracks: tracks,
@@ -60,7 +65,61 @@
         error: error,
       };
       if (requestId) payload.requestId = requestId;
+      if (diagnostics) payload.diagnostics = diagnostics;
       window.postMessage(payload, '*');
+    }
+
+    // -------------------------------------------------------------------------
+    // Mobile web (m.youtube.com) + own-UI guards
+    // -------------------------------------------------------------------------
+    // get_panel rejects the transcript request with HTTP 400 FAILED_PRECONDITION when
+    // the body carries the page's own MWEB client, while the identical request with the
+    // WEB client returns the full transcript (verified on Firefox for Android 162 and on
+    // forced-mobile Chrome, 2026-12-18). The override is applied ONLY to the transcript
+    // panel calls (get_panel, next, get_transcript) and only when the page client is MWEB;
+    // /player and every other request keep the page's own context.
+    // See YOUSUB_DESIGN_DECISIONS.md (Decision 47).
+    var TRANSCRIPT_CLIENT_OVERRIDES = { MWEB: 'WEB' };
+    // Numeric client ids sent in X-YouTube-Client-Name so the header matches the body.
+    var INNERTUBE_CLIENT_NAME_IDS = { WEB: '1', MWEB: '2' };
+    // Every YouSub UI root carries an id with this prefix (#yousub-mobile-fab-root,
+    // #yousub-overlay, #yousub-status-portal, ...). The DOM fallback must never treat
+    // YouSub's own controls (for example the drawer's "Transcript" source chip) as
+    // YouTube's transcript button. Class names are not used here on purpose: YouSub
+    // toggles yousub-* classes on <html>, which would match every element.
+    var YOUSUB_UI_ROOT_SELECTOR = '[id^="yousub-"]';
+
+    function isYouSubUiElement(el) {
+      return Boolean(el && el.closest && el.closest(YOUSUB_UI_ROOT_SELECTOR));
+    }
+
+    function isMobileWebHost() {
+      var host = (window.location && window.location.hostname) || '';
+      return /^m\./i.test(host);
+    }
+
+    function getPageClientName() {
+      try {
+        var ctx =
+          window.ytcfg && typeof window.ytcfg.get === 'function'
+            ? window.ytcfg.get('INNERTUBE_CONTEXT')
+            : null;
+        return (ctx && ctx.client && ctx.client.clientName) || '';
+      } catch {
+        return '';
+      }
+    }
+
+    function createDiagnostics() {
+      var pageClient = getPageClientName();
+      return {
+        host: (window.location && window.location.hostname) || '',
+        pageClient: pageClient,
+        transcriptClient: TRANSCRIPT_CLIENT_OVERRIDES[pageClient] || pageClient || '',
+        strategy: null,
+        domFallback: null,
+        calls: [],
+      };
     }
 
     // -------------------------------------------------------------------------
@@ -113,6 +172,7 @@
     // -------------------------------------------------------------------------
     function isElementUsable(el) {
       if (!el) return false;
+      if (isYouSubUiElement(el)) return false;
       if (el.hasAttribute && el.hasAttribute('hidden')) return false;
       if (el.closest) {
         if (
@@ -577,8 +637,54 @@
       };
     }
 
-    function postInnertubeJson(endpointPath, payload, queryParams) {
-      return new Promise(function (resolve) {
+    /**
+     * Build the Innertube context for the transcript panel calls. Always a deep copy:
+     * buildInnertubeContext() returns YouTube's live ytcfg object by reference, and the
+     * page's own requests must never see a modified client.
+     */
+    function buildTranscriptContext() {
+      var ctx;
+      try {
+        ctx = JSON.parse(JSON.stringify(buildInnertubeContext()));
+      } catch {
+        ctx = null;
+      }
+      if (!ctx || typeof ctx !== 'object') ctx = {};
+      if (!ctx.client || typeof ctx.client !== 'object') ctx.client = {};
+      var override = TRANSCRIPT_CLIENT_OVERRIDES[ctx.client.clientName];
+      if (override) ctx.client.clientName = override;
+      return ctx;
+    }
+
+    /**
+     * POST JSON to an Innertube endpoint from the page origin (cookies included).
+     * @param {string} endpointPath e.g. '/youtubei/v1/get_panel'
+     * @param {Object} payload Request body; payload.context.client.clientName selects the
+     *   X-YouTube-Client-Name header when it is a known client.
+     * @param {string} [queryParams]
+     * @param {Array} [trace] When given, one {endpoint, status, ms, client} record is pushed
+     *   per call so the content script can log why extraction failed.
+     */
+    function postInnertubeJson(endpointPath, payload, queryParams, trace) {
+      var startedAt = Date.now();
+      var bodyClient =
+        payload && payload.context && payload.context.client
+          ? payload.context.client.clientName || ''
+          : '';
+      function record(status) {
+        if (!Array.isArray(trace)) return;
+        trace.push({
+          endpoint: String(endpointPath).replace('/youtubei/v1/', ''),
+          status: status,
+          ms: Date.now() - startedAt,
+          client: bodyClient,
+        });
+      }
+      return new Promise(function (outerResolve) {
+        function resolve(result) {
+          record(result && typeof result.status === 'number' ? result.status : 0);
+          outerResolve(result);
+        }
         try {
           var apiKey = '';
           var clientName = '';
@@ -587,6 +693,9 @@
             apiKey = window.ytcfg.get('INNERTUBE_API_KEY') || '';
             clientName = window.ytcfg.get('INNERTUBE_CONTEXT_CLIENT_NAME') || '';
             clientVersion = window.ytcfg.get('INNERTUBE_CONTEXT_CLIENT_VERSION') || '';
+          }
+          if (INNERTUBE_CLIENT_NAME_IDS[bodyClient]) {
+            clientName = INNERTUBE_CLIENT_NAME_IDS[bodyClient];
           }
 
           var queryParts = [];
@@ -662,11 +771,16 @@
       });
     }
 
-    async function fetchTracksViaInnertube(vid) {
-      var res = await postInnertubeJson('/youtubei/v1/player', {
-        videoId: vid,
-        context: buildInnertubeContext(),
-      });
+    async function fetchTracksViaInnertube(vid, trace) {
+      var res = await postInnertubeJson(
+        '/youtubei/v1/player',
+        {
+          videoId: vid,
+          context: buildInnertubeContext(),
+        },
+        undefined,
+        trace
+      );
       var result = { tracks: null, isLive: false };
       var resp = res && res.data;
       if (!resp) return result;
@@ -872,9 +986,10 @@
       return null;
     }
 
-    async function fetchTranscriptViaGetPanel(vid) {
+    async function fetchTranscriptViaGetPanel(vid, trace) {
       var initialParams = buildTranscriptPanelParams(vid);
-      var context = buildInnertubeContext();
+      // MWEB pages use the WEB client for these calls only (see TRANSCRIPT_CLIENT_OVERRIDES).
+      var context = buildTranscriptContext();
 
       var panelRes = await postInnertubeJson(
         '/youtubei/v1/get_panel',
@@ -883,17 +998,23 @@
           panelId: 'PAmodern_transcript_view',
           params: initialParams,
         },
-        'prettyPrint=false'
+        'prettyPrint=false',
+        trace
       );
 
       var entries = parseGetPanelResponse(panelRes && panelRes.data);
       if (entries.length > 0) return entries;
 
       // Fallback if YouTube rotated panel params encoding or uses classic getTranscriptEndpoint: discover via /youtubei/v1/next
-      var nextRes = await postInnertubeJson('/youtubei/v1/next', {
-        context: context,
-        videoId: vid,
-      });
+      var nextRes = await postInnertubeJson(
+        '/youtubei/v1/next',
+        {
+          context: context,
+          videoId: vid,
+        },
+        undefined,
+        trace
+      );
       var discoveredParams = nextRes && nextRes.data ? findPanelParamsInTree(nextRes.data) : null;
       if (discoveredParams && discoveredParams !== initialParams) {
         var retryRes = await postInnertubeJson(
@@ -903,7 +1024,8 @@
             panelId: 'PAmodern_transcript_view',
             params: discoveredParams,
           },
-          'prettyPrint=false'
+          'prettyPrint=false',
+          trace
         );
         entries = parseGetPanelResponse(retryRes && retryRes.data);
         if (entries.length > 0) return entries;
@@ -912,10 +1034,15 @@
       var classicParams =
         nextRes && nextRes.data ? findGetTranscriptParamsInTree(nextRes.data) : null;
       if (classicParams) {
-        var transcriptRes = await postInnertubeJson('/youtubei/v1/get_transcript', {
-          context: context,
-          params: classicParams,
-        });
+        var transcriptRes = await postInnertubeJson(
+          '/youtubei/v1/get_transcript',
+          {
+            context: context,
+            params: classicParams,
+          },
+          undefined,
+          trace
+        );
         entries = parseGetPanelResponse(transcriptRes && transcriptRes.data);
       }
 
@@ -972,10 +1099,11 @@
     // Main flow
     // -------------------------------------------------------------------------
     async function run(requestId) {
+      var diag = createDiagnostics();
       try {
         var currentVideoId = parseCurrentVideoId();
         if (!currentVideoId) {
-          sendResult(null, null, 'No video ID found in URL/Path', requestId);
+          sendResult(null, null, 'No video ID found in URL/Path', requestId, diag);
           return;
         }
         _devLog('[YouSub] MainWorldExtractor: Video ID:', currentVideoId);
@@ -993,7 +1121,7 @@
           _devLog(
             '[YouSub] MainWorldExtractor: No usable tracks from metadata. Trying Innertube API...'
           );
-          var innertubeResult = await fetchTracksViaInnertube(currentVideoId);
+          var innertubeResult = await fetchTracksViaInnertube(currentVideoId, diag.calls);
           if (innertubeResult.tracks && innertubeResult.tracks.length > 0) {
             metadata.tracks = innertubeResult.tracks;
             _devLog(
@@ -1007,7 +1135,7 @@
 
         if (metadata.isLive) {
           _devWarn('[YouSub] MainWorldExtractor: Video is LIVE. Stopping.');
-          sendResult(metadata.tracks, null, 'LIVE_STREAM_DETECTED', requestId);
+          sendResult(metadata.tracks, null, 'LIVE_STREAM_DETECTED', requestId, diag);
           return;
         }
 
@@ -1020,7 +1148,8 @@
           _devLog('[YouSub] MainWorldExtractor: Transcript already open. Using existing segments.');
           var existingEntries = parseTranscriptSegments(existingHit.segments);
           if (existingEntries.length > 0) {
-            sendResult(metadata.tracks, existingEntries, null, requestId);
+            diag.strategy = 'open-transcript-dom';
+            sendResult(metadata.tracks, existingEntries, null, requestId, diag);
             return;
           }
         }
@@ -1028,15 +1157,35 @@
         // Step 2: Silent Innertube API FIRST — never pops open the Transcript sidebar
         if (isShorts || !hasNoTracksConfirmed) {
           _devLog('[YouSub] MainWorldExtractor: Trying silent Innertube transcript fetch...');
-          var panelEntries = await fetchTranscriptViaGetPanel(currentVideoId);
+          var panelEntries = await fetchTranscriptViaGetPanel(currentVideoId, diag.calls);
           if (panelEntries && panelEntries.length > 0) {
-            sendResult(metadata.tracks, panelEntries, null, requestId);
+            diag.strategy = 'innertube';
+            sendResult(metadata.tracks, panelEntries, null, requestId, diag);
             _devLog(
               '[YouSub] MainWorldExtractor: SUCCESS via silent Innertube. Entries:',
               panelEntries.length
             );
             return;
           }
+        }
+
+        // Step 3 is desktop-only: the mobile web (MWEB) DOM has no transcript button, so a
+        // search there can only waste seconds or, worse, hit an unrelated control.
+        if (isMobileWebHost()) {
+          diag.domFallback = 'skipped-mobile-web';
+          _devLog('[YouSub] MainWorldExtractor: DOM transcript fallback skipped on mobile web.');
+          if (metadata.tracks && metadata.tracks.length > 0) {
+            sendResult(
+              metadata.tracks,
+              null,
+              'Transcript request failed on mobile web. Tracks available but pot token required for fetch.',
+              requestId,
+              diag
+            );
+          } else {
+            sendResult(null, null, 'No caption tracks found.', requestId, diag);
+          }
+          return;
         }
 
         // Step 3: DOM fallback (Watch only unless a transcript button is already visible),
@@ -1055,6 +1204,7 @@
 
         if (btn) {
           _devLog('[YouSub] MainWorldExtractor: Clicking transcript button (DOM fallback)...');
+          diag.domFallback = 'clicked';
           var segments = null;
           try {
             btn.click();
@@ -1067,7 +1217,8 @@
                 'entries from transcript DOM.'
               );
               if (entries.length > 0) {
-                sendResult(metadata.tracks, entries, null, requestId);
+                diag.strategy = 'transcript-dom';
+                sendResult(metadata.tracks, entries, null, requestId, diag);
                 _devLog(
                   '[YouSub] MainWorldExtractor: SUCCESS via Transcript DOM. Entries:',
                   entries.length
@@ -1075,10 +1226,12 @@
                 return;
               }
             }
+            diag.domFallback = 'clicked-no-segments';
           } finally {
             closeTranscriptPanel(expandedByUs);
           }
         } else {
+          diag.domFallback = 'button-not-found';
           if (expandedByUs) closeTranscriptPanel(true);
           _devWarn('[YouSub] MainWorldExtractor: Transcript button not found.');
         }
@@ -1091,14 +1244,21 @@
             metadata.tracks,
             null,
             'Transcript button not found or segments empty. Tracks available but pot token required for fetch.',
-            requestId
+            requestId,
+            diag
           );
         } else {
-          sendResult(null, null, 'No transcript button and no caption tracks found.', requestId);
+          sendResult(
+            null,
+            null,
+            'No transcript button and no caption tracks found.',
+            requestId,
+            diag
+          );
         }
       } catch (e) {
         console.error('[YouSub] MainWorldExtractor: Error:', e.message, e.stack);
-        sendResult(null, null, 'Exception: ' + e.message, requestId);
+        sendResult(null, null, 'Exception: ' + e.message, requestId, diag);
       }
     }
 
