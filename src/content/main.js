@@ -835,10 +835,13 @@ export function summarizeExtractorDiagnostics(diagnostics) {
 
 /**
  * Write one structured JSONL entry per extraction attempt (exported from Options → About)
- * so a failed run can be diagnosed from the log alone.
+ * so a failed run can be diagnosed from the log alone. A failed run with a failed Innertube
+ * call (HTTP error, timeout or network error) is logged at ERROR so it also lands in the
+ * persistent yousub_error_logs buffer and survives a browser restart.
  */
 function logExtractionResult(videoId, result) {
   const entries = Array.isArray(result.parsedEntries) ? result.parsedEntries.length : 0;
+  const extractor = summarizeExtractorDiagnostics(result.diagnostics);
   const data = {
     videoId: videoId || null,
     entries,
@@ -846,11 +849,20 @@ function logExtractionResult(videoId, result) {
     sourceLang: result.sourceLang || 'auto',
     sourceMode: result.sourceMode || 'auto',
     error: result.error || null,
-    extractor: summarizeExtractorDiagnostics(result.diagnostics),
+    extractor,
   };
+  const failedCall = extractor
+    ? extractor.calls.find((c) => !(c.status >= 200 && c.status < 300))
+    : null;
   try {
     if (entries > 0) {
       Logger.info('Extractor', 'Transcript extracted', data);
+    } else if (failedCall) {
+      Logger.error(
+        'Extractor',
+        `Transcript extraction failed: ${failedCall.endpoint} HTTP ${failedCall.status}`,
+        data
+      );
     } else {
       Logger.warn('Extractor', 'Transcript extraction returned no entries', data);
     }

@@ -6,6 +6,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### [Hotfix] Mobile transcript extraction on `m.youtube.com`: `WEB` client for transcript calls, no self-click on YouSub UI, extractor diagnostics (2026-12-18)
+
+**Fixed**
+
+- `src/content/main-world-extractor.js`: Every transcript request failed on `m.youtube.com` (TODO bug 1: "no video translates on the phone, with or without a transcript"). The page context there is the `MWEB` client, and `/youtubei/v1/get_panel` answers **HTTP 400 `FAILED_PRECONDITION`** for it; the identical request with the `WEB` client returns the transcript. `fetchTranscriptViaGetPanel` now sends a deep-cloned context with `clientName: 'WEB'` when the page client is `MWEB` (`get_panel`, `next` and `get_transcript` only). `/player` and `ytcfg` are untouched, and `X-YouTube-Client-Name` follows the body client (`WEB` = 1, `MWEB` = 2). On a Firefox for Android 162 emulator the test video now yields 34 entries in about 0.1 s and Groq translates it in about 7 s; before, the run ended in an error after about 11.7 s.
+- `src/content/main-world-extractor.js`: v0.3.1 regression — the DOM fallback matched the drawer's own `Transcript` source chip, clicked it, started a second pipeline and persisted `yousub_source_mode = 'transcript_only'` (the `NO_SUBTITLES_TRANSCRIPT_ONLY` error in the bug report). `isElementUsable` now rejects every element inside a `[id^="yousub-"]` root, and the DOM fallback is skipped on `m.*` hosts, where YouTube renders no transcript button. A caption-less video now fails in about 0.1 s and the source mode stays `Auto` (verified on the emulator).
+
+**Added**
+
+- Extraction diagnostics: every `YOUSUB_CAPTION_TRACKS` message carries `diagnostics` (`host`, `pageClient`, `transcriptClient`, `strategy`, `domFallback`, `calls[]` with endpoint / HTTP status / ms / client). `SubtitleExtractor.extract` passes it as the 5th callback argument. `main.js` (`summarizeExtractorDiagnostics`, `logExtractionResult`) writes one `Extractor` JSONL entry per attempt — INFO on success, WARN on an empty result whose calls all succeeded, ERROR when a call failed (ERROR entries also persist in `yousub_error_logs`) — and stores the trace in `yousub_pipeline_<videoId>.error.extractor`. Verified in the store build: the entry reaches `yousub_session_logs` within about 10 s (two 5 s flush stages).
+- `YOUSUB_DESIGN_DECISIONS.md`: Decision 32 (client override, own-UI exclusion, diagnostics).
+
+**Changed**
+
+- `tests/unit/mobile-youtube-compat.test.js`: rewritten. The Phase 81 version deleted `ytcfg` and answered 200 to every request, so it passed while every phone failed. The new fake Innertube server rejects `MWEB` with 400 like YouTube does; all 5 tests fail against the v0.3.1 extractor and pass against the fix.
+- `tests/unit/main-world-extractor.test.js`, `tests/unit/subtitle-extractor.test.js`: result-shape assertions now include `diagnostics` (new message field / 5th callback argument).
+
+**Known issue (open)**: on `m.youtube.com`, YouTube replaces the placeholder `<video>` element on the first play after a page load (pause, seek, in-page navigation and fullscreen keep the element). When translation starts before that first play, `SyncEngine` stays bound to the removed element and no subtitle is rendered, although the translation completes. Starting translation after playback begins renders correctly. The fix awaits a design decision (see `TODO.md`).
+
+**Tests**: 870 -> 885 (+15): `mobile-youtube-compat` 1 -> 5 (MWEB→WEB body + header, no leak into `ytcfg` or `/player`, DOM fallback skipped, chip never clicked), `main-world-extractor` +5 (own-UI exclusion in 3 roots, real button still found, desktop `WEB` unchanged), `subtitle-extractor` +2 (diagnostics forwarded / malformed value dropped), `main` +4 (summary sanitizing, ERROR / WARN / INFO entries, telemetry trace). Coverage 88.06 / 72.96 / 86.41 / 91.01. ESLint 0, Prettier clean, both ZIPs `[VERIFY OK]`. No regressions.
+
 ## [0.3.1] — 2026-12-03
 
 **Release Summary**: Firefox for Android & Mobile UX reliability release + DEFERRED D8 completion — top-level fixed Mobile Status Toast Portal (`#yousub-status-portal`) making Playback Resume quick-jump buttons (`0:00`, `Last`, `Last Active`, `Furthest`, `✕`) 100% interactive on `m.youtube.com` with touch isolation and fullscreen reparenting, 1-tap Light-DOM segmented `"Source"` chips (`Auto` · `Transcript` · `AI Video`) eliminating GeckoView `<select>` freeze/flicker plus DOM diff-guards & focus guards, Mobile Drawer `"Translate to null"` i18n substitution fix, `'auto'` provider Gemini key alignment across Popup & Mobile Drawer, and opportunistic on-device `LanguageDetector` resolution for `src === 'auto'` (**870/870** tests across **60** suites, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`; submitted to Chrome Web Store `PENDING_REVIEW` & Firefox AMO `Version ID 6800828`).

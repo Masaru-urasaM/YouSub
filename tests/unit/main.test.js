@@ -1309,7 +1309,8 @@ describe('main.js content entry', () => {
       });
     });
 
-    test('a failed extraction writes one WARN JSONL entry and stores the trace in telemetry', async () => {
+    test('an extraction with a failed Innertube call writes one ERROR JSONL entry and stores the trace in telemetry', async () => {
+      const errorSpy = jest.spyOn(Logger, 'error').mockImplementation(() => {});
       const warnSpy = jest.spyOn(Logger, 'warn').mockImplementation(() => {});
       const infoSpy = jest.spyOn(Logger, 'info').mockImplementation(() => {});
       mockSubtitleExtractor.extract.mockImplementation((cb) => {
@@ -1325,10 +1326,10 @@ describe('main.js content entry', () => {
       );
       await flushMicrotasks();
 
-      const extractorWarns = warnSpy.mock.calls.filter((c) => c[0] === 'Extractor');
-      expect(extractorWarns).toHaveLength(1);
-      expect(extractorWarns[0][1]).toBe('Transcript extraction returned no entries');
-      expect(extractorWarns[0][2]).toEqual(
+      const extractorErrors = errorSpy.mock.calls.filter((c) => c[0] === 'Extractor');
+      expect(extractorErrors).toHaveLength(1);
+      expect(extractorErrors[0][1]).toBe('Transcript extraction failed: get_panel HTTP 400');
+      expect(extractorErrors[0][2]).toEqual(
         expect.objectContaining({
           videoId: 'v-diag-fail',
           entries: 0,
@@ -1347,6 +1348,7 @@ describe('main.js content entry', () => {
         })
       );
       expect(infoSpy.mock.calls.filter((c) => c[0] === 'Extractor')).toHaveLength(0);
+      expect(warnSpy.mock.calls.filter((c) => c[0] === 'Extractor')).toHaveLength(0);
 
       await flushMicrotasks();
       const snapshot = chrome.storage.local.store['yousub_pipeline_v-diag-fail'];
@@ -1354,8 +1356,38 @@ describe('main.js content entry', () => {
       expect(snapshot.error.extractor.domFallback).toBe('skipped-mobile-web');
       expect(snapshot.error.extractor.calls.map((c) => c.status)).toEqual([400, 200]);
 
+      errorSpy.mockRestore();
       warnSpy.mockRestore();
       infoSpy.mockRestore();
+    });
+
+    test('an empty extraction whose calls all succeeded is a WARN, not an ERROR', async () => {
+      const errorSpy = jest.spyOn(Logger, 'error').mockImplementation(() => {});
+      const warnSpy = jest.spyOn(Logger, 'warn').mockImplementation(() => {});
+      mockSubtitleExtractor.extract.mockImplementation((cb) => {
+        cb(null, null, 'No caption tracks found.', 'auto', {
+          ...MOBILE_DIAG,
+          calls: [{ endpoint: 'player', status: 200, ms: 116, client: 'MWEB' }],
+        });
+      });
+      answerNoCacheNoGemini();
+
+      messageListener(
+        { type: 'YOUSUB_START_TRANSLATION', videoId: 'v-diag-empty', targetLang: 'ja' },
+        {},
+        jest.fn()
+      );
+      await flushMicrotasks();
+
+      expect(errorSpy.mock.calls.filter((c) => c[0] === 'Extractor')).toHaveLength(0);
+      const extractorWarns = warnSpy.mock.calls.filter((c) => c[0] === 'Extractor');
+      expect(extractorWarns).toHaveLength(1);
+      expect(extractorWarns[0][1]).toBe('Transcript extraction returned no entries');
+      expect(extractorWarns[0][2].extractor.calls).toEqual([
+        { endpoint: 'player', status: 200, client: 'MWEB', ms: 116 },
+      ]);
+      errorSpy.mockRestore();
+      warnSpy.mockRestore();
     });
 
     test('a successful extraction writes an INFO entry with the strategy', async () => {

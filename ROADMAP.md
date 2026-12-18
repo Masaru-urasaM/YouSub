@@ -1,7 +1,7 @@
 # YouSub — Development Roadmap
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
-> **Last updated**: 2026-12-03
+> **Last updated**: 2026-12-18
 > **Status**: **`v0.3.1` Shipped** (**870/870 tests** across **60 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`). All completed phases (`0–99` through `v0.3.1`) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
@@ -27,7 +27,18 @@
 
 ## Active Milestone Queue
 
-_No active phases queued._ All planned milestones (`M1–M10`) and post-release updates through `v0.3.1` are **100% complete** and archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+### Hotfix v0.3.2 — Firefox for Android (`m.youtube.com`) translation & error UI (branch `hotfix/v0.3.2-mobile-transcript`)
+
+| Step | Work | Status |
+|------|------|--------|
+| H1 | Transcript calls use the `WEB` client on `MWEB` pages; DOM fallback never clicks YouSub UI and is skipped on `m.*`; extractor diagnostics in JSONL + telemetry (Decision 32) | DONE (2026-12-18) |
+| H2 | Stage pill: remove the non-interactive "Retry" chip, failure-aware past chip, ERROR pill auto-hides | PENDING |
+| H3 | Error toasts: Retry + ✕ on the no-subtitles and translation-failure toasts; ✕ also clears the pill | PENDING |
+| H4 | Re-bind subtitles when `m.youtube.com` replaces the `<video>` element on first play | NEEDS DECISION |
+| H5 | Firefox for Android emulator E2E harness (RDP) + live Groq test tier with JSONL logs | PENDING |
+| H6 | Version bump to `0.3.2` + release docs | PENDING |
+
+All earlier milestones (`M1–M10`) and post-release updates through `v0.3.1` are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 - **Deferred (Trigger-Gated)**: _None_ — all deferred items (`D1–D9`) are resolved in [`DEFERRED.md`](DEFERRED.md).
 - **Optional Post-Release Tasks**: See [`TODO.md`](TODO.md).

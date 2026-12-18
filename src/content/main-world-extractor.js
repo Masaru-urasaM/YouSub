@@ -78,7 +78,7 @@
     // forced-mobile Chrome, 2026-12-18). The override is applied ONLY to the transcript
     // panel calls (get_panel, next, get_transcript) and only when the page client is MWEB;
     // /player and every other request keep the page's own context.
-    // See YOUSUB_DESIGN_DECISIONS.md (Decision 47).
+    // See YOUSUB_DESIGN_DECISIONS.md (Decision 32).
     var TRANSCRIPT_CLIENT_OVERRIDES = { MWEB: 'WEB' };
     // Numeric client ids sent in X-YouTube-Client-Name so the header matches the body.
     var INNERTUBE_CLIENT_NAME_IDS = { WEB: '1', MWEB: '2' };

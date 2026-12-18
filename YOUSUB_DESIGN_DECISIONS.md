@@ -610,3 +610,32 @@ Layout stored in `yousub_overlay_layout` (separate from `yousub_appearance`). Re
 **Resolution**: Option 2 chosen and shipped in `v0.3.1` (`870/870` tests across `60` suites, Chrome Web Store `PENDING_REVIEW`, Firefox AMO `Version ID 6800828`).
 
 **References**: `src/content/{overlay.js,overlay.css,mobile-drawer.js,main-world-translator.js}`, `src/popup/popup.js`, `src/background/translator-quality.js`, `DEFERRED.md`.
+
+---
+
+### Decision 32 — Mobile Web Transcript Client Override (`MWEB` → `WEB`), YouSub-UI Exclusion in the DOM Fallback & Extractor Diagnostics (Hotfix v0.3.2)
+
+**Date**: 2026-12-18
+**Status**: RESOLVED (developer-approved)
+
+**Problem**:
+1. **Every transcript request failed on `m.youtube.com`**: the MAIN-world extractor sent YouTube's own page context (`ytcfg.get('INNERTUBE_CONTEXT')`) to `/youtubei/v1/get_panel`. On mobile web that context is the `MWEB` client, and `get_panel` answers **HTTP 400 `FAILED_PRECONDITION`** for it on every video that has captions. The identical request with `clientName: 'WEB'` answers 200 with the full transcript (19/19 videos, with and without cookies, with the real Firefox for Android user agent, and on a Firefox for Android 162 emulator through the extension's own XHR path). The Phase 81 unit test deleted `ytcfg` and mocked 200 for every request, so the bug never surfaced in CI.
+2. **Self-click on YouSub's own UI (v0.3.1 regression)**: after the 400, the DOM fallback searched for a "Transcript" button by aria-label/text and matched the drawer's `Transcript` source chip (`.yousub-drawer-source-chip`), clicked it, started a second pipeline and persisted `yousub_source_mode = 'transcript_only'`. Each run then waited about 10 s for segments that never appear; the user saw `NO_SUBTITLES_TRANSCRIPT_ONLY` on every video.
+3. **No evidence in the logs**: the HTTP status of the failed call was not logged anywhere, so the failure could not be diagnosed from an exported log.
+
+**Options considered**:
+1. **`WEB` client only for the transcript panel calls, only when the page client is `MWEB`** — Pros: smallest change that fixes the 400; `/player` and all other requests keep the page context; `ytcfg` is never mutated (deep clone). Cons: relies on an undocumented endpoint accepting a client that differs from the page; YouTube could reject it later (no workaround then, see rejected alternatives).
+2. **`WEB` client for every non-`WEB` page client (for example `music.youtube.com`)** — Pros: covers hosts that may have the same problem. Cons: those hosts were never tested; wider blast radius.
+3. **No change; developer finds another path** — for example capturing the player's own `timedtext` request (which carries a PO token). Cons: large, fragile, and leaves every phone broken meanwhile.
+4. **Chip self-click**: (a) exclude YouSub UI only; (b) exclude YouSub UI and skip the DOM fallback on `m.*` hosts.
+
+Alternatives measured and rejected on mobile web: `/next` with `MWEB` (no transcript panel params), `get_transcript` with `MWEB` (400), the DOM "Show transcript" button (not rendered on `m.youtube.com`), `timedtext` without a PO token (200 with an empty body).
+
+**Resolution**: Option 1 + 4(b), chosen by the developer.
+- `buildTranscriptContext()` deep-clones the page context and maps `MWEB` → `WEB` (`TRANSCRIPT_CLIENT_OVERRIDES`); `X-YouTube-Client-Name` follows the body client (`WEB` = 1, `MWEB` = 2).
+- `isElementUsable()` rejects every element inside a `[id^="yousub-"]` root. Class names are deliberately not used: YouSub toggles `yousub-*` classes on `<html>`, so a class selector would match every element.
+- The DOM fallback is skipped on `m.*` hosts (YouTube has no transcript button there).
+- Every extractor result carries `diagnostics` (`host`, `pageClient`, `transcriptClient`, `strategy`, `domFallback`, `calls[]` with endpoint/status/ms/client). `main.js` logs one `Extractor` JSONL entry per attempt: INFO on success, WARN on an empty result whose calls all succeeded, ERROR when a call failed (ERROR also persists in `yousub_error_logs` across browser restarts). The trace is stored in `yousub_pipeline_<videoId>.error.extractor`.
+- Rejected: option 2 (untested hosts), option 3 (no fix for users), option 4(a) (still wastes seconds searching a DOM that has no transcript button).
+
+**References**: `src/content/main-world-extractor.js` (`TRANSCRIPT_CLIENT_OVERRIDES`, `buildTranscriptContext`, `isYouSubUiElement`, `isMobileWebHost`, `createDiagnostics`), `src/content/subtitle-extractor.js`, `src/content/main.js` (`summarizeExtractorDiagnostics`, `logExtractionResult`), `tests/unit/mobile-youtube-compat.test.js`, `tests/unit/main-world-extractor.test.js`.
