@@ -1,6 +1,6 @@
 # YouSub — Active TODO
 
-> **Updated**: 2026-12-18 · **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and publishing** (**935/935** tests green across **62** suites, E2E 4/4 on Android + desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`)
+> **Updated**: 2026-12-18 · **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and publishing** (**936/936** tests green across **62** suites, E2E 4/4 on Android + desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`)
 > **Canonical Docs**: [`CLAUDE.md`](CLAUDE.md) · [`ROADMAP.md`](ROADMAP.md) · [`ROADMAP_DONE.md`](ROADMAP_DONE.md) · [`YOUSUB_PROJECT_SPEC.md`](YOUSUB_PROJECT_SPEC.md) · [`YOUSUB_DESIGN_DECISIONS.md`](YOUSUB_DESIGN_DECISIONS.md)
 
 ---

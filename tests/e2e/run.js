@@ -17,7 +17,7 @@ import { RunReport } from './lib/report.js';
 import { describeSecret, parseEnvText } from './lib/secrets.js';
 import { findUiNode } from './lib/ui-geometry.js';
 import { sleep } from './lib/wait.js';
-import { YouSubDriver } from './lib/yousub.js';
+import { YouSubDriver, shouldRemoveTestKeys } from './lib/yousub.js';
 import { SCENARIOS } from './scenarios.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -215,6 +215,7 @@ async function main() {
   let setupError = null;
   let session = null;
   let driver = null;
+  let addonInstalled = false;
   try {
     const keys = loadKeys(args.provider, report);
     const build = prepareBuild(args.build, report);
@@ -233,6 +234,7 @@ async function main() {
     });
     Object.assign(environment, { browser: await driver.browserInfo() });
     await driver.installAddon(session.installPath);
+    addonInstalled = true;
     if (args.platform === 'android' && !(await driver.hasYouTubeTab())) {
       session.adb.openUrl('https://m.youtube.com/');
       await sleep(6000);
@@ -275,7 +277,7 @@ async function main() {
     });
   } finally {
     if (session && session.adb) {
-      if (driver && !args.keepKeys) {
+      if (shouldRemoveTestKeys({ driver, addonInstalled, keepKeys: args.keepKeys })) {
         try {
           await driver.storageRemove(['yousub_api_keys']).catch(async () => {
             await driver.reloadAddon(); // starts a stopped event page

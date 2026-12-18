@@ -36,6 +36,15 @@ export function installedCopyProblem(addons) {
   );
 }
 
+/**
+ * After a run, its test keys are removed only from the copy this run installed. When the
+ * install was refused (a YouSub installed for real) or never happened, the add-on storage
+ * belongs to the user and is left alone.
+ */
+export function shouldRemoveTestKeys({ driver, addonInstalled, keepKeys }) {
+  return Boolean(driver) && addonInstalled === true && !keepKeys;
+}
+
 export class YouSubDriver {
   /**
    * @param {object} options
