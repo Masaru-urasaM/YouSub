@@ -1,0 +1,90 @@
+# YouSub E2E harness (Firefox for Android and desktop Firefox)
+
+End-to-end checks that drive a real Firefox over the Remote Debugging Protocol (RDP) against the packaged Firefox build, the live YouTube site and a live translation provider (the developer's own Groq keys by default). Added in hotfix `v0.3.2` (H5) after the mobile transcript and error-toast bugs, which unit tests with mocked responses could not catch.
+
+- Third test tier (see `CLAUDE.md` Rule 6): run it at milestones and after any change to extraction, the overlay, toasts or the mobile UI.
+- It is **not** part of `npm run verify`, the husky hooks or Jest. Its pure helpers are unit-tested in `tests/unit/e2e-harness.test.js`.
+- Node built-ins only, plus `adm-zip` (already a devDependency) to unpack the build.
+
+## Scenarios
+
+| Id | What it proves |
+| --- | --- |
+| `translate-and-render` | Translate is started **before the first play** (Android: real taps on the FAB and the drawer button). The pipeline completes, then play. The `Extractor` log shows `transcriptClient: WEB`, `get_panel` 200 and `strategy: innertube` (H1). A translated line renders. On `m.youtube.com` the placeholder `<video>` is swapped on the first play and `SyncEngine` follows it (H4). On desktop, nothing is adopted without a swap. |
+| `autostart-from-cache` | Translation is already on and a cached translation exists. The pipeline auto-starts on page load (before play on Android), then play renders subtitles and `SyncEngine` follows the swap (H4). Skipped when no cache exists, so run it after `translate-and-render`. |
+| `no-subtitles-retry-dismiss` | A video without subtitles gives the `no-subtitles` toast with Retry and ✕. The pill shows `Extract ✗` and auto-hides while the toast stays (H2). Retry re-runs the extraction, and ✕ removes both toast and pill (H3). The source mode stays Auto: YouSub never clicks its own chips (H1). |
+| `invalid-key-retry-dismiss` | An invalid key gives a sticky `translation-failed` toast with Retry and ✕, still shown after 25 s, while the pill auto-hides. After the key is fixed, Retry translates. A second failure is closed with ✕, which removes toast and pill without touching playback (H2, H3). |
+
+Every tap is preceded by an `elementFromPoint` hit test, recorded as an assertion. An element that is visible but covered, or not hit-testable, fails the run (this is how bug 2, "Retry/close not tappable on mobile", would be caught).
+
+## Run
+
+```bash
+npm run package                     # the harness tests dist/yousub-v<version>-firefox.zip
+npm run e2e:android -- --serial emulator-5556 --avd yousub_fx_api35
+npm run e2e:desktop                 # headless desktop Firefox, temporary profile
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--platform android\|desktop` | required | Set by the npm scripts. |
+| `--serial <id>` | required (Android) | adb serial, or `YOUSUB_E2E_SERIAL`. There is no "first device" default. |
+| `--avd <name>` | none | Refuse to run unless the emulator runs this AVD. Use it on machines with several emulators. |
+| `--package <id>` | `org.mozilla.firefox` | Firefox package (for example `org.mozilla.fenix` for Nightly). |
+| `--port <n>` | `6100` / `6200` | Local RDP port (adb forward on Android, debugger server on desktop). |
+| `--build <zip\|dir>` | `dist/yousub-v<manifest version>-firefox.zip` | Build to install as a temporary add-on. |
+| `--scenario a,b` | all | Run some scenarios only (`--list` prints them). |
+| `--provider groq\|anthropic` | `groq` | `anthropic` uses `API_CLAUDE_1` with `claude-haiku-5-5` (paid). |
+| `--captioned <id>` / `--captionless <id>` | `v_qHWgmsPrw` / `jX6kn9_U8qk` | Live videos used by the scenarios. Change them if YouTube changes them. |
+| `--firefox <path>` | auto | Desktop Firefox binary (or `FIREFOX_BIN`). |
+| `--keep-keys` | off | Android: leave the test keys in YouSub storage after the run. |
+
+Exit code: `0` passed, `1` an assertion failed, `2` setup error. The last stdout line is `E2E_SUMMARY {...}`.
+
+## Logs (read these first when a run fails)
+
+| Path | Content |
+| --- | --- |
+| `logs/e2e-latest.json` | Summary: status, environment (Firefox version, device, AVD, build, stale-build flag), totals, and per scenario the failures with `expected` / `actual` / the last observed page state. |
+| `logs/e2e-latest.jsonl` | Every event of the latest run, one JSON object per line: `{"ts","level","tag","msg", ...}`, the same shape as the extension's own JSONL logs. Find failures with `"level":"ERROR"`. |
+| `logs/e2e/<runId>/` | `events.jsonl`, `summary.json`, `<scenario>-yousub-logs.jsonl` (the extension's `storage.session` log for that scenario), and Android screenshots (`*.png`). |
+
+Only the newest 10 run folders are kept. `logs/` is gitignored.
+
+## One-time setup: Android emulator
+
+1. Install the SDK parts: `sdkmanager "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"`.
+2. Create the AVD: `avdmanager create avd -n yousub_fx_api35 -k "system-images;android-35;google_apis;x86_64" -d pixel_7`.
+3. Boot it on a fixed port so the serial stays `emulator-5556`: `emulator -avd yousub_fx_api35 -port 5556 -no-snapshot -gpu host` (add `-no-window -no-audio` to run it without a window).
+4. Install Firefox for Android. Download the x86_64 APK yourself from Mozilla's release archive, `https://archive.mozilla.org/pub/fenix/releases/<version>/android/fenix-<version>-android-x86_64/fenix-<version>.multi.android-x86_64.apk`. Check it against `SHA256SUMS` in the same release folder, then run `adb -s emulator-5556 install -r <apk>`. The harness never downloads anything.
+5. Keep YouTube links in Firefox: `adb -s emulator-5556 shell pm disable-user --user 0 com.google.android.youtube` (and `com.google.android.apps.youtube.music`).
+6. Open Firefox once **by hand** and finish its first-run screens, which include accepting Firefox's Terms of Use (turn data collection off under "Manage settings" if you prefer). The harness never taps that screen for you, and stops with an error while it is shown.
+7. Allow remote debugging:
+   - In Firefox, open Settings and turn on "Remote debugging via USB".
+   - Push the test prefs so the many short RDP connections do not each raise a prompt:
+     - `adb -s emulator-5556 push tests/e2e/geckoview-config.yaml /data/local/tmp/org.mozilla.firefox-geckoview-config.yaml`
+     - `adb -s emulator-5556 shell am set-debug-app --persistent org.mozilla.firefox`
+   - Restart Firefox (`adb -s emulator-5556 shell am force-stop org.mozilla.firefox`, then open it again).
+8. Put `API_GROQ_1` / `API_GROQ_2` in `.env` at the repository root (`API_CLAUDE_1` only for `--provider anthropic`).
+
+The same steps work for a real phone over USB, with these differences: use its serial from `adb devices`, skip steps 1–5, and enable USB debugging in Android's developer options. Step 7's `set-debug-app` is a developer setting on that phone; undo it with `adb shell am clear-debug-app`.
+
+## Safety rules built into the harness
+
+- **Devices**: every adb call carries `-s <serial>`, and `--avd` refuses any other emulator. The harness never runs `adb kill-server` or `forward --remove-all`, and removes only its own forward at the end.
+- **Keys**:
+  - Only `API_GROQ_1`, `API_GROQ_2` and `API_CLAUDE_1` are read from `.env`, by name; lines without a name are ignored.
+  - Key values and anything shaped like a provider key (`gsk_`, `sk-ant-`, `AIza`, `sk-`) are redacted in every log line and summary.
+  - On Android the keys are removed from YouSub storage after the run (`--keep-keys` keeps them).
+  - The invalid-key scenario uses a fixed fake key.
+- **Desktop**:
+  - The profile is created fresh under `tmp/e2e/` and deleted after the run.
+  - Only processes whose command line contains that profile folder are stopped; your own Firefox is never touched.
+  - The profile sets the usual automation prefs (the same kind web-ext and Selenium use): remote debugging without a prompt, telemetry and studies off, autoplay allowed, and the first-run pages and the Terms of Use notice suppressed (`termsofuse.bypassNotification`). Running it accepts Firefox's Terms of Use for that throwaway profile.
+- **Content**: subtitle text is never logged, only character counts. Screenshots stay in `logs/`.
+
+## Known limits
+
+- The run depends on live YouTube and the live provider: a video can lose or gain captions, and an ad can play before the video. YouSub currently draws subtitles over ads; this is pre-existing and tracked in `DEFERRED.md`.
+- The MV3 event page stops after about 30 s idle. Each scenario therefore starts by reloading the add-on, which starts the event page and empties the session log. Mid-scenario reads wait until the content script wakes the event page again.
+- Desktop runs do not take screenshots.

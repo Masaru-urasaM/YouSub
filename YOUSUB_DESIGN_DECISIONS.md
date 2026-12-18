@@ -680,3 +680,25 @@ Alternatives measured and rejected on mobile web: `/next` with `MWEB` (no transc
 - Rejected: B (loses streamed translations, six call sites), C (partial coverage).
 
 **References**: `src/content/sync-engine.js` (`onDocumentMediaEvent`, `adoptVideo`, `onVideoChange`, `getVideo`), `src/content/gemini-fallback-scheduler.js` (`setVideoElement`), `src/content/main.js` (`requestTranslationStreaming`, `startGeminiVideoFallback`, `stopActiveGeminiFallback`), `tests/unit/sync-engine-follow.test.js`, `tests/unit/gemini-fallback-scheduler.test.js`, `tests/unit/main.test.js` (`replaced <video> wiring (hotfix v0.3.2 H4)`).
+
+### Decision 35 — End-to-End Harness on Real Firefox over the Remote Debugging Protocol (Hotfix v0.3.2)
+
+**Date**: 2026-12-18
+**Status**: RESOLVED (built under the developer's request to create missing tests and logs and to test on an emulator; the tool choice below was Claude's and can be revisited)
+
+**Problem**: H1–H4 only appeared in a real Firefox for Android on `m.youtube.com`. The jsdom unit tests could not catch them: the Phase 81 extractor tests used a mocked `get_panel` response that YouTube never returns to the `MWEB` client, and jsdom has no layout, no touch dispatch and no `<video>` swap. A repeatable test was needed that installs the packaged build, taps the real controls, plays a real video and reads the extension's own JSONL logs, on an emulator now and on the developer's phone later.
+
+**Options considered**:
+1. **A — `web-ext run -t firefox-android` plus manual checks** — Pros: official Mozilla tool; installs and live-reloads the add-on on a device. Cons: it does not drive the page or assert anything; adds a large dev-dependency tree.
+2. **B — WebDriver (geckodriver) or Appium** — Pros: standard automation APIs and reporters. Cons: extra binaries pinned to Firefox versions and the Marionette setup on the device; reading the add-on's background page (`storage.session` logs) is outside WebDriver, so a second channel would still be needed.
+3. **C — A small Firefox Remote Debugging Protocol (RDP) client in the repository** — Pros: no new dependency (Node built-ins and the existing `adm-zip`); the protocol `about:debugging` and `web-ext` use, reachable on Android through `adb forward` and on desktop through `-start-debugger-server`; one channel installs the temporary add-on, evaluates in the page and in the add-on's background page. Taps on Android go through `adb input tap`, so real touch dispatch and hit testing are exercised. Cons: RDP is not a stable public API (verified on Firefox 160 and 162; actor names or packets may change); about 2,200 lines to maintain; the scenarios depend on live YouTube and a live provider, so they cannot run in `npm run verify`.
+
+**Resolution**: Option C.
+- `tests/e2e/run.js` + `tests/e2e/lib/*`: four scenarios (`translate-and-render`, `autostart-from-cache`, `no-subtitles-retry-dismiss`, `invalid-key-retry-dismiss`) assert outcomes the user sees (pill text, toasts, hit-testable buttons, rendered subtitle) and the extension's own log entries (`Extractor` diagnostics, the `SyncEngine` follow entry).
+- Every tap is preceded by an `elementFromPoint` hit test at the tap point; a covered or untouchable control fails the run.
+- Logs follow Rule 9: `logs/e2e-latest.json` (summary with expected/actual per assertion), `logs/e2e-latest.jsonl` (events), `logs/e2e/<runId>/` (events, the extension's `yousub_session_logs` per scenario, screenshots and page state on failure); the last 10 runs are kept.
+- Safety: an Android serial is required and no other device is touched; keys come only from the named `.env` lines (`API_GROQ_1`, `API_GROQ_2`, optionally `API_CLAUDE_1`); key values are redacted from all output; keys are removed from the add-on storage after the run; desktop runs use a throwaway profile that is deleted afterwards.
+- Kept out of `npm run verify` (device, network, YouTube and provider quota dependent); run at milestones and before a release (`npm run e2e:android -- --serial <serial>`, `npm run e2e:desktop`). The pure parts (framing, `.env` parsing and redaction, geometry, waits, report rotation) are unit-tested in `tests/unit/e2e-harness.test.js`.
+- Rejected: A (no assertions), B (extra binaries and still a second channel for the add-on logs).
+
+**References**: `tests/e2e/README.md`, `tests/e2e/run.js`, `tests/e2e/scenarios.js`, `tests/e2e/lib/`, `tests/unit/e2e-harness.test.js`, Decisions 32–34.

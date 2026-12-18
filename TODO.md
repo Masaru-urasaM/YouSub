@@ -1,6 +1,6 @@
 # YouSub — Active TODO
 
-> **Updated**: 2026-12-18 · **Status**: **`v0.3.1` Shipped**, hotfix `v0.3.2` in progress (**909/909** tests green across **61** suites, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`)
+> **Updated**: 2026-12-18 · **Status**: **`v0.3.1` Shipped**, hotfix `v0.3.2` in progress (**933/933** tests green across **62** suites, E2E 4/4 on Android + desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`)
 > **Canonical Docs**: [`CLAUDE.md`](CLAUDE.md) · [`ROADMAP.md`](ROADMAP.md) · [`ROADMAP_DONE.md`](ROADMAP_DONE.md) · [`YOUSUB_PROJECT_SPEC.md`](YOUSUB_PROJECT_SPEC.md) · [`YOUSUB_DESIGN_DECISIONS.md`](YOUSUB_DESIGN_DECISIONS.md)
 
 ---
@@ -18,7 +18,7 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 - [x] **H2** — Stage pill: remove the non-interactive "Retry" chip; the ERROR pill auto-hides. DONE 2026-12-18.
 - [x] **H3** — Error toasts: Retry + ✕ on the no-subtitles and translation-failure toasts; ✕ also clears the pill. DONE 2026-12-18.
 - [x] **H4** — Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play (Decision 34, option A). DONE 2026-12-18.
-- [ ] **H5** — Firefox for Android emulator E2E harness (RDP) + live Groq test tier with JSONL logs.
+- [x] **H5** — Firefox for Android emulator E2E harness (RDP) + live Groq test tier with JSONL logs (Decision 35; `npm run e2e:android -- --serial <serial>`, `npm run e2e:desktop`; logs in `logs/e2e-latest.json`). DONE 2026-12-18.
 - [ ] **H6** — Bump to `0.3.2`; release docs.
 
 ---

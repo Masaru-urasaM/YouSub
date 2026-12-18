@@ -36,6 +36,8 @@
     "publish:firefox": "node scripts/publish.js --target=firefox",
     "publish:stores": "node scripts/publish.js --target=all",
     "publish:dry-run": "node scripts/publish.js --target=all --dry-run",
+    "e2e:android": "node tests/e2e/run.js --platform android",
+    "e2e:desktop": "node tests/e2e/run.js --platform desktop",
     "verify": "npm run lint && npm run format:check && npm run test:log && npm run package",
     "prepare": "husky"
   },

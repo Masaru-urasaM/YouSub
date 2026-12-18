@@ -1,0 +1,14 @@
+# Test-device prefs for Firefox for Android (read at startup when Firefox is the debug app).
+# Push it once (see tests/e2e/README.md, Android setup step 7):
+#   adb -s <serial> push tests/e2e/geckoview-config.yaml /data/local/tmp/org.mozilla.firefox-geckoview-config.yaml
+#   adb -s <serial> shell am set-debug-app --persistent org.mozilla.firefox
+prefs:
+  # The harness opens many short RDP connections: do not prompt for each one.
+  devtools.debugger.remote-enabled: true
+  devtools.debugger.prompt-connection: false
+  # Privacy: no telemetry from the test device.
+  toolkit.telemetry.enabled: false
+  datareporting.healthreport.uploadEnabled: false
+  # Let media play without a user gesture.
+  media.autoplay.default: 0
+  media.autoplay.blocking_policy: 0

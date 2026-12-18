@@ -35,7 +35,7 @@
 | H2 | Stage pill: remove the non-interactive "Retry" chip, failure-aware past chip, ERROR pill auto-hides | DONE (2026-12-18) |
 | H3 | Error toasts: Retry + ✕ on the no-subtitles and translation-failure toasts; ✕ also clears the pill | DONE (2026-12-18) |
 | H4 | `SyncEngine` follows the `<video>` element that `m.youtube.com` swaps in on the first play (seek priority and the Gemini scheduler follow too) | DONE (2026-12-18) |
-| H5 | Firefox for Android emulator E2E harness (RDP) + live Groq test tier with JSONL logs | PENDING |
+| H5 | Firefox for Android emulator E2E harness (RDP) + live Groq test tier with JSONL logs (Decision 35) | DONE (2026-12-18) |
 | H6 | Version bump to `0.3.2` + release docs | PENDING |
 
 All earlier milestones (`M1–M10`) and post-release updates through `v0.3.1` are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).

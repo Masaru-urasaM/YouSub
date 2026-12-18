@@ -171,7 +171,7 @@ All projects MUST implement structured debug logging that Claude can parse direc
 **Design**:
 - Ring buffer rotation (N files x M MB) — prevent unbounded growth
 - Buffered writes with periodic flush
-- Document log retrieval path in project Claude.md (`npm run test:log` writes `logs/jest-latest.log` and `logs/jest-latest.json`; extension runtime logs export as JSONL from Options → About)
+- Document log retrieval path in project Claude.md (`npm run test:log` writes `logs/jest-latest.log` and `logs/jest-latest.json`; the end-to-end harness (`npm run e2e:android -- --serial <serial>`, `npm run e2e:desktop`) writes `logs/e2e-latest.json` + `logs/e2e-latest.jsonl` and per-run artifacts under `logs/e2e/<runId>/`, see `tests/e2e/README.md`; extension runtime logs export as JSONL from Options → About)
 - Claude reads logs directly to diagnose issues from developer testing
 
 ## Rule 10: Roadmap Management and Archiving

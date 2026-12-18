@@ -1,0 +1,366 @@
+// E2E scenarios for hotfix v0.3.2 (H1-H4). Each scenario starts from a reloaded add-on
+// (fresh event page, empty session log) and a freshly loaded watch page, so it can run
+// alone. Order still matters for one thing: autostart-from-cache reuses the cached
+// translation that translate-and-render produces.
+import { sleep } from './lib/wait.js';
+import { PIPELINE_ERROR_TOASTS, isFollowEntry } from './lib/yousub.js';
+
+const isExtractorMiss = (e) => e.tag === 'Extractor' && (e.level === 'WARN' || e.level === 'ERROR');
+const syncedCues = (state) => {
+  const match = ((state.pill && state.pill.text) || '').match(/Synced (\d+) cues/);
+  return match ? Number(match[1]) : 0;
+};
+const toastById = (state, id) => state.toasts.find((t) => t.id === id) || null;
+
+async function prepare({ driver }, { enabled, keys = 'valid', clearCacheFor = [] }) {
+  await driver.reloadAddon();
+  await driver.storageSet({
+    yousub_api_keys: driver.keys[keys],
+    yousub_translation_enabled: enabled,
+    targetLang: 'ja',
+    yousub_onboarding_dismissed: true,
+  });
+  await driver.storageRemove(['yousub_source_mode', 'yousub_autostart_video']);
+  for (const videoId of clearCacheFor) await driver.clearVideoCache(videoId);
+}
+
+/** H1: the transcript request uses the WEB client and succeeds. */
+async function checkExtractorDiagnostics({ driver, report, platform }) {
+  const entries = await driver.waitForLog(
+    (e) => e.tag === 'Extractor' && e.msg === 'Transcript extracted',
+    { description: 'the Extractor "Transcript extracted" log entry' }
+  );
+  const ex = entries[entries.length - 1].extractor || {};
+  const call = (ex.calls || [])[0] || {};
+  const pageClient = platform === 'android' ? 'MWEB' : 'WEB';
+  report.check('page InnerTube client matches the host', ex.pageClient === pageClient, {
+    expected: pageClient,
+    actual: ex.pageClient,
+  });
+  report.check('transcript requested with the WEB client (H1)', ex.transcriptClient === 'WEB', {
+    expected: 'WEB',
+    actual: ex.transcriptClient,
+  });
+  report.check('extraction strategy is innertube', ex.strategy === 'innertube', {
+    expected: 'innertube',
+    actual: ex.strategy,
+  });
+  report.check(
+    'get_panel answered HTTP 200',
+    call.endpoint === 'get_panel' && call.status === 200,
+    {
+      expected: 'get_panel 200',
+      actual: `${call.endpoint} ${call.status}`,
+    }
+  );
+  report.check('extracted entries > 0', entries[entries.length - 1].entries > 0, {
+    expected: '> 0',
+    actual: entries[entries.length - 1].entries,
+  });
+}
+
+/** H4: subtitles follow a replaced <video>; nothing is adopted when nothing was replaced. */
+async function checkVideoFollow({ driver, report, platform }, state) {
+  const replaced = Boolean(state.video) && state.video.tag !== 'bound';
+  report.log('INFO', 'H4', replaced ? 'The player replaced its <video>' : 'Same <video> element', {
+    videos: state.videos,
+  });
+  if (replaced) {
+    const follows = await driver.waitForLog(isFollowEntry, {
+      description: 'the SyncEngine follow entry',
+    });
+    report.check('SyncEngine followed the replaced <video> (H4)', follows.length >= 1, {
+      expected: '>= 1 follow entry',
+      actual: follows.length,
+    });
+    return;
+  }
+  if (platform === 'android') {
+    report.log('WARN', 'H4', 'No placeholder swap happened on this load: H4 path not exercised');
+  }
+  await sleep(16000); // let the content-script logger flush (10-15 s cadence)
+  const follows = (await driver.readSessionLogs()).filter(isFollowEntry);
+  report.check('no SyncEngine follow while the element was not replaced', follows.length === 0, {
+    expected: 0,
+    actual: follows.length,
+  });
+}
+
+async function playAndExpectSubtitles(ctx, name) {
+  const { driver, report } = ctx;
+  await driver.ensurePlaying();
+  const state = await driver.waitForState((s) => s.translatedChars > 0 && !s.video.paused, {
+    timeoutMs: 40000,
+    description: 'a translated subtitle line while playing',
+  });
+  report.check('translated subtitle renders during playback', state.translatedChars > 0, {
+    expected: '> 0 characters',
+    actual: state.translatedChars,
+  });
+  report.log('INFO', 'Playback', 'Playback state', {
+    time: state.video.time,
+    ad: state.ad,
+    videos: state.videos,
+  });
+  await driver.screenshot(`${name}-playing`);
+  await checkVideoFollow(ctx, state);
+}
+
+export const SCENARIOS = [
+  {
+    id: 'translate-and-render',
+    title: 'Translate a captioned video before the first play, then play (H1, H4)',
+    async run(ctx) {
+      const { driver, report, videos } = ctx;
+      await prepare(ctx, { enabled: false, clearCacheFor: [videos.captioned] });
+      await driver.navigate(videos.captioned);
+      await driver.screenshot('translate-and-render-loaded');
+      await driver.startTranslation(videos.captioned);
+      const end = await driver.waitForPipelineEnd();
+      // SyncEngine is bound by now: only a <video> replaced after this point must be followed.
+      await driver.tagVideos('bound');
+      report.check('pipeline reached COMPLETE', syncedCues(end) > 0, {
+        expected: 'Synced N cues (N > 0)',
+        actual: end.pill && end.pill.text,
+      });
+      report.check(
+        'no pipeline error toast',
+        !end.toasts.some((t) => PIPELINE_ERROR_TOASTS.includes(t.id)),
+        {
+          expected: [],
+          actual: end.toasts.map((t) => t.id || t.type),
+        }
+      );
+      await checkExtractorDiagnostics(ctx);
+      await playAndExpectSubtitles(ctx, 'translate-and-render');
+    },
+  },
+  {
+    id: 'autostart-from-cache',
+    title: 'Translation already on: the pipeline auto-starts from cache, then play (H4)',
+    async run(ctx) {
+      const { driver, report, videos, platform } = ctx;
+      await prepare(ctx, { enabled: true });
+      if (!(await driver.videoCacheKeys(videos.captioned)).length) {
+        report.skip(
+          'no cached translation for the captioned video (run translate-and-render first)'
+        );
+        return;
+      }
+      await driver.navigate(videos.captioned);
+      const end = await driver.waitForPipelineEnd({ timeoutMs: 60000 });
+      await driver.tagVideos('bound');
+      report.check(
+        'auto-start loaded the cached translation',
+        /Cache ✓/.test((end.pill && end.pill.text) || '') && syncedCues(end) > 0,
+        {
+          expected: 'Cache ✓ ... Synced N cues',
+          actual: end.pill && end.pill.text,
+        }
+      );
+      if (platform === 'android') {
+        report.log('INFO', 'H4', 'Pipeline finished before the first play', {
+          pausedAtCompletion: end.video ? end.video.paused : null,
+        });
+      }
+      await playAndExpectSubtitles(ctx, 'autostart-from-cache');
+    },
+  },
+  {
+    id: 'no-subtitles-retry-dismiss',
+    title: 'Video without subtitles: toast Retry re-runs, close removes toast and pill (H1-H3)',
+    async run(ctx) {
+      const { driver, report, videos } = ctx;
+      await prepare(ctx, { enabled: false });
+      await driver.navigate(videos.captionless);
+      await driver.startTranslation(videos.captionless);
+      let state = await driver.waitForState((s) => Boolean(toastById(s, 'no-subtitles')), {
+        timeoutMs: 60000,
+        description: 'the no-subtitles toast',
+      });
+      const toast = toastById(state, 'no-subtitles');
+      report.check('no-subtitles toast offers Retry', toast.buttons.includes('Retry'), {
+        expected: 'Retry',
+        actual: toast.buttons,
+      });
+      report.check('no-subtitles toast offers close (✕)', toast.buttons.includes('✕'), {
+        expected: '✕',
+        actual: toast.buttons,
+      });
+      // The pill learns about the ERROR stage through storage.onChanged, a moment after the
+      // toast (which is shown synchronously), so wait for it instead of reading it now.
+      const pillState = await driver
+        .waitForState((s) => /Extract ✗/.test((s.pill && s.pill.text) || ''), {
+          timeoutMs: 8000,
+          intervalMs: 400,
+          description: 'the stage pill to mark the failed extraction',
+        })
+        .catch((error) => error.lastValue || null);
+      report.check(
+        'stage pill marks the failed extraction',
+        /Extract ✗/.test((pillState && pillState.pill && pillState.pill.text) || ''),
+        { expected: 'Extract ✗', actual: pillState && pillState.pill && pillState.pill.text }
+      );
+      await driver.screenshot('no-subtitles-toast');
+      state = await driver.waitForState((s) => s.pill && s.pill.hidden, {
+        timeoutMs: 15000,
+        description: 'the ERROR stage pill to auto-hide',
+      });
+      report.check(
+        'ERROR pill auto-hides while the toast stays',
+        Boolean(toastById(state, 'no-subtitles')),
+        {
+          expected: 'pill hidden, toast present',
+          actual: {
+            pillHidden: Boolean(state.pill && state.pill.hidden),
+            toasts: state.toasts.map((t) => t.id || t.type),
+          },
+        }
+      );
+      const before = (
+        await driver.waitForLog(isExtractorMiss, { description: 'an Extractor miss entry' })
+      ).length;
+      await driver.tap(
+        '[data-status-id="no-subtitles"] .yousub-status-btn',
+        'Retry',
+        'toast Retry'
+      );
+      const after = await driver.waitForLog(isExtractorMiss, {
+        minCount: before + 1,
+        timeoutMs: 45000,
+        description: 'a new Extractor entry after Retry',
+      });
+      report.check('Retry re-ran the extraction', after.length > before, {
+        expected: `> ${before}`,
+        actual: after.length,
+      });
+      state = await driver.waitForState((s) => Boolean(toastById(s, 'no-subtitles')), {
+        timeoutMs: 30000,
+        description: 'the no-subtitles toast after Retry',
+      });
+      const pausedBefore = state.video ? state.video.paused : null;
+      await driver.tap(
+        '[data-status-id="no-subtitles"] .yousub-status-close',
+        undefined,
+        'toast close (✕)'
+      );
+      state = await driver.waitForState((s) => !toastById(s, 'no-subtitles'), {
+        timeoutMs: 5000,
+        intervalMs: 500,
+        description: 'the toast to close',
+      });
+      report.check('close removes the toast', !toastById(state, 'no-subtitles'), {
+        expected: 'no no-subtitles toast',
+        actual: state.toasts.map((t) => t.id || t.type),
+      });
+      report.check('close also hides the stage pill', !state.pill || state.pill.hidden, {
+        expected: 'hidden',
+        actual: state.pill,
+      });
+      report.check(
+        'close leaves playback alone',
+        (state.video ? state.video.paused : null) === pausedBefore,
+        {
+          expected: pausedBefore,
+          actual: state.video ? state.video.paused : null,
+        }
+      );
+      const stored = await driver.storageGet(['yousub_source_mode']);
+      report.check(
+        'source mode stays Auto (YouSub never clicks its own chips)',
+        stored.yousub_source_mode === undefined || stored.yousub_source_mode === 'auto',
+        {
+          expected: 'unset or auto',
+          actual: stored.yousub_source_mode,
+        }
+      );
+    },
+  },
+  {
+    id: 'invalid-key-retry-dismiss',
+    title: 'Invalid API key: sticky failure toast, Retry after fixing the key, close (H2, H3)',
+    async run(ctx) {
+      const { driver, report, videos } = ctx;
+      await prepare(ctx, { enabled: false, keys: 'invalid', clearCacheFor: [videos.captioned] });
+      await driver.navigate(videos.captioned);
+      await driver.startTranslation(videos.captioned);
+      let state = await driver.waitForState((s) => Boolean(toastById(s, 'translation-failed')), {
+        timeoutMs: 120000,
+        description: 'the translation-failed toast',
+      });
+      const shownAt = Date.now();
+      const toast = toastById(state, 'translation-failed');
+      report.check('failure toast offers Retry', toast.buttons.includes('Retry'), {
+        expected: 'Retry',
+        actual: toast.buttons,
+      });
+      report.check('failure toast offers close (✕)', toast.buttons.includes('✕'), {
+        expected: '✕',
+        actual: toast.buttons,
+      });
+      await driver.screenshot('invalid-key-toast');
+      // The user fixes the key in Settings while the toast is still up.
+      await driver.storageSet({ yousub_api_keys: driver.keys.valid });
+      await sleep(Math.max(0, 25000 - (Date.now() - shownAt)));
+      state = await driver.probe();
+      report.check(
+        'failure toast is sticky (still shown after 25 s)',
+        Boolean(toastById(state, 'translation-failed')),
+        {
+          expected: 'translation-failed toast present',
+          actual: state.toasts.map((t) => t.id || t.type),
+        }
+      );
+      report.check('ERROR pill auto-hid meanwhile', Boolean(state.pill && state.pill.hidden), {
+        expected: 'hidden',
+        actual: state.pill,
+      });
+      await driver.tap(
+        '[data-status-id="translation-failed"] .yousub-status-btn',
+        'Retry',
+        'toast Retry'
+      );
+      const end = await driver.waitForPipelineEnd();
+      report.check('Retry translated with the fixed key', syncedCues(end) > 0, {
+        expected: 'Synced N cues',
+        actual: { pill: end.pill && end.pill.text, toasts: end.toasts.map((t) => t.id || t.type) },
+      });
+
+      // Second failure, dismissed with the close button.
+      await driver.storageSet({ yousub_api_keys: driver.keys.invalid });
+      await driver.clearVideoCache(videos.captioned);
+      await driver.startTranslationByMessage(videos.captioned, 'ja', { confirm: false });
+      state = await driver.waitForState((s) => Boolean(toastById(s, 'translation-failed')), {
+        timeoutMs: 120000,
+        description: 'the translation-failed toast (second run)',
+      });
+      const pausedBefore = state.video ? state.video.paused : null;
+      await driver.tap(
+        '[data-status-id="translation-failed"] .yousub-status-close',
+        undefined,
+        'toast close (✕)'
+      );
+      state = await driver.waitForState((s) => !toastById(s, 'translation-failed'), {
+        timeoutMs: 5000,
+        intervalMs: 500,
+        description: 'the toast to close',
+      });
+      report.check('close removes the failure toast', !toastById(state, 'translation-failed'), {
+        expected: 'no translation-failed toast',
+        actual: state.toasts.map((t) => t.id || t.type),
+      });
+      report.check('close also hides the stage pill', !state.pill || state.pill.hidden, {
+        expected: 'hidden',
+        actual: state.pill,
+      });
+      report.check(
+        'close leaves playback alone',
+        (state.video ? state.video.paused : null) === pausedBefore,
+        {
+          expected: pausedBefore,
+          actual: state.video ? state.video.paused : null,
+        }
+      );
+    },
+  },
+];

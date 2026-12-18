@@ -6,6 +6,34 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### [Hotfix] End-to-end test harness on a real Firefox for Android and desktop Firefox (2026-12-18)
+
+**Added**
+
+- `tests/e2e/`: a Node harness that drives a real Firefox over the Firefox Remote Debugging Protocol (Firefox for Android on an emulator or a USB device through `adb forward`, or a headless desktop Firefox with a throwaway profile), installs the packaged build (`dist/yousub-v<version>-firefox.zip`) as a temporary add-on and runs four scenarios against live YouTube:
+  - `translate-and-render`: Translate before the first play, then play (H1 extractor diagnostics: page client, transcript client `WEB`, `get_panel` 200, entries; H4 follow entry after the `<video>` swap; a rendered translated line).
+  - `autostart-from-cache`: translation already on, the pipeline auto-starts from cache on page load, then play (H4 on the auto-start path).
+  - `no-subtitles-retry-dismiss`: caption-less video: toast with Retry, ✕ and Import, pill `Extract ✗` auto-hides, Retry re-runs the extraction, ✕ removes toast and pill, playback untouched, source mode stays Auto (H1–H3).
+  - `invalid-key-retry-dismiss`: an invalid key gives a sticky failure toast; Retry after fixing the key finishes the translation; a second failure is closed with ✕ (H2, H3).
+- On Android every input is a real `adb input tap`, preceded by an `elementFromPoint` hit test at the tap point, so a covered or untouchable control fails the run.
+- Translation uses the developer's Groq keys from `.env` (`API_GROQ_1`, `API_GROQ_2`; `--provider anthropic` uses `API_CLAUDE_1`). Only those named lines are read, key values are redacted from every log line and artifact, and the keys are removed from the add-on storage after the run.
+- Logs for Claude Code (Rule 9): `logs/e2e-latest.json` (summary with expected and actual for every assertion), `logs/e2e-latest.jsonl` (all events), and `logs/e2e/<runId>/` (events, the extension's own `yousub_session_logs` for each scenario, screenshots and page state on failure). The last 10 runs are kept. Exit codes: 0 pass, 1 fail, 2 setup error; the last stdout line is `E2E_SUMMARY {...}`.
+- `npm run e2e:android -- --serial <serial>` and `npm run e2e:desktop`; `tests/e2e/README.md` documents the one-time emulator setup, the options, the logs and the safety rules; `tests/e2e/geckoview-config.yaml` holds the GeckoView prefs for the device. Decision 35 records the design. The harness is not part of `npm run verify` (it needs a device, network, YouTube and provider quota).
+- `tests/unit/e2e-harness.test.js`: 24 unit tests for the harness's pure parts (RDP framing, `.env` parsing and secret redaction, CSS-to-screen geometry and `uiautomator` parsing, `waitFor`, report summary and rotation).
+
+**Fixed during implementation**
+
+- `RunReport.finish()` crashed with ENOENT when a run had logged nothing; found by the rotation unit test. `events.jsonl` is now created up front.
+- Desktop: right after a page load the content script was not listening yet, so the first `YOUSUB_START_TRANSLATION` was lost ("Receiving end does not exist"). The harness re-sends it until the pipeline visibly starts.
+- The ERROR stage pill is updated through `storage.onChanged` shortly after the toast appears; the scenario now waits for it instead of reading it at once.
+- The H4 check tags the `<video>` when the pipeline completes (the element `SyncEngine` is bound to) instead of at page load: on desktop the element present right after load was not always the one the pipeline bound to, which looked like a swap `SyncEngine` never had to follow.
+
+**Found with the harness, not fixed** (recorded in `DEFERRED.md`): YouSub has no ad detection; during a pre-roll ad on `m.youtube.com` it shows the main video's translated lines timed by the ad's `currentTime`. A one-off probe built on the harness also confirmed that the translator's force-timeout timer is never cleared: while the background stays awake, a finished translation is marked `ERROR` / `TRANSLATOR_FORCE_TIMEOUT` 180 s after it started (D11).
+
+**Verified** (2026-12-18, store build `dist/yousub-v0.3.1-firefox.zip` with H1–H4): Firefox for Android 162 on an Android 15 emulator (`npm run e2e:android -- --serial emulator-5556`): 4/4 scenarios, 44 assertions passed (run `20261218-103720-android`). Headless desktop Firefox 162 with a throwaway profile (`npm run e2e:desktop`): 4/4 scenarios, 33 assertions passed (run `20261218-103438-desktop`).
+
+**Tests**: 909 -> 933 (+24, new `tests/unit/e2e-harness.test.js`); suites 61 -> 62. Coverage 88.27 / 73.12 / 86.49 / 91.23 (the harness is outside `src/`). ESLint 0, Prettier clean, both ZIPs `[VERIFY OK]`.
+
 ### [Hotfix] Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play (2026-12-18)
 
 **Fixed**
