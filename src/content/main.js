@@ -309,6 +309,9 @@ function stopActiveGeminiFallback() {
   } catch {
     /* already disposed */
   }
+  if (typeof activeGeminiFallback.offVideoChange === 'function') {
+    activeGeminiFallback.offVideoChange();
+  }
   activeGeminiFallback = null;
 }
 
@@ -368,6 +371,7 @@ function requestTranslationStreaming(
     let port = null;
     let attachedVideo = null;
     let lastSentSeekMs = -1;
+    let offVideoChange = null;
 
     const STREAM_IDLE_TIMEOUT_MS = 150000;
     let watchdog = null;
@@ -408,6 +412,10 @@ function requestTranslationStreaming(
         activeStreamPort = null;
       }
       detachSeekListeners();
+      if (offVideoChange) {
+        offVideoChange();
+        offVideoChange = null;
+      }
       if (watchdog) {
         clearTimeout(watchdog);
         watchdog = null;
@@ -453,6 +461,10 @@ function requestTranslationStreaming(
       }
       if (typeof streamOptions.registerVideoBinder === 'function') {
         streamOptions.registerVideoBinder(attachSeekListeners);
+      }
+      // Hotfix v0.3.2 (H4): follow the player when it replaces the bound <video>.
+      if (typeof SyncEngine.onVideoChange === 'function') {
+        offVideoChange = SyncEngine.onVideoChange((nextVideo) => attachSeekListeners(nextVideo));
       }
 
       // Phase 52.1: Keepalive — ping every 25s to keep the SW/event page alive.
@@ -1127,7 +1139,12 @@ function startGeminiVideoFallback(videoId, targetLang, cachedPartial = null, run
       },
     });
 
-    activeGeminiFallback = { scheduler, fetcher };
+    // Hotfix v0.3.2 (H4): keep scheduling against the player's current <video>.
+    const offVideoChange =
+      typeof SyncEngine.onVideoChange === 'function'
+        ? SyncEngine.onVideoChange((nextVideo) => scheduler.setVideoElement(nextVideo))
+        : null;
+    activeGeminiFallback = { scheduler, fetcher, offVideoChange };
     scheduler.start();
   });
 }

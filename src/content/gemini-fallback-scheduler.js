@@ -450,6 +450,29 @@ export function createGeminiFallbackScheduler({
     evaluate();
   }
 
+  /**
+   * Follow a replacement <video> element (hotfix v0.3.2 H4: m.youtube.com swaps its
+   * placeholder video on the first play). Moves the playback listeners and re-evaluates.
+   * @param {HTMLVideoElement} next
+   */
+  function setVideoElement(next) {
+    if (!next || next === videoElement) return;
+    if (active && videoElement) {
+      videoElement.removeEventListener('timeupdate', onPlaybackEvent);
+      videoElement.removeEventListener('seeked', onPlaybackEvent);
+      videoElement.removeEventListener('loadedmetadata', onPlaybackEvent);
+      videoElement.removeEventListener('durationchange', onPlaybackEvent);
+    }
+    videoElement = next;
+    if (active) {
+      videoElement.addEventListener('timeupdate', onPlaybackEvent);
+      videoElement.addEventListener('seeked', onPlaybackEvent);
+      videoElement.addEventListener('loadedmetadata', onPlaybackEvent);
+      videoElement.addEventListener('durationchange', onPlaybackEvent);
+      evaluate();
+    }
+  }
+
   function stop() {
     if (!active && !inFlight) return;
     active = false;
@@ -484,6 +507,7 @@ export function createGeminiFallbackScheduler({
     stop,
     retry,
     evaluate,
+    setVideoElement,
     getDebugState,
   };
 }

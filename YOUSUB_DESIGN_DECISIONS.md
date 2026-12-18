@@ -659,3 +659,24 @@ Alternatives measured and rejected on mobile web: `/next` with `MWEB` (no transc
 - Rejected: A (pill could still get stuck), B (complexity, duplicated controls, touch conflicts with the YouTube player).
 
 **References**: `src/content/overlay.js` (`updateStagePill`, `STAGE_PILL_ERROR_HIDE_MS`, `showStatus` `onDismiss`), `src/content/main.js` (`createPipelineRetryAction`, `clearPipelineErrorUi`, `dismissPipelineError`, `showPipelineCrashToast`), `tests/unit/overlay.test.js`, `tests/unit/main.test.js` (`error toast Retry & dismiss (hotfix v0.3.2 H3)`).
+
+### Decision 34 — SyncEngine Follows a Replaced `<video>` Element (Hotfix v0.3.2)
+
+**Date**: 2026-12-18
+**Status**: RESOLVED (developer-approved, option A)
+
+**Problem**: Measured on Firefox for Android 162: after a full page load `m.youtube.com` renders a placeholder `<video>` (readyState 0, no `src`). The first tap on play removes it and inserts a new element; pause/play, seek, SPA navigation and fullscreen keep the element (ads and quality changes not measured). `VideoBinder` binds once, so a pipeline started before the first play (Translate tapped first, or auto-start from cache on page load) translated everything but rendered nothing: `SyncEngine` stayed bound to the removed element and its Phase 50.7 guard skips hidden elements. The seek-priority listeners and the Gemini fallback scheduler held the same stale element.
+
+**Options considered**:
+1. **A — SyncEngine follows the player's new video** — a capture-phase document listener for `playing`/`timeupdate` adopts another video when the bound one is gone or hidden. Pros: one place covers all six `VideoBinder.bind` call sites and later swaps; translated lines are kept. Cons: must filter unrelated videos (inline previews, another page's video).
+2. **B — VideoBinder re-invokes its callbacks on a swap** — Pros: generic. Cons: the callbacks restart `SyncEngine` with the entries captured at bind time (translations streamed since then would be lost); six call sites to audit; highest risk.
+3. **C — Bind only after the first `playing` event** — Pros: simple. Cons: covers only the measured first-play swap, not swaps at other moments.
+
+**Resolution**: Option A, chosen by the developer.
+- `SyncEngine.start()` registers capture-phase `playing`/`timeupdate` listeners on `document` (media events do not bubble but do pass the capture phase); `stop()` removes them.
+- Adoption requires all of: the event target is another `<video>`; the bound video is disconnected or has no layout size; the new video has a layout size and sits inside a YouTube player root (`#movie_player`, `.html5-video-player`, `#player-container-id`, `#shorts-player`, `ytd-shorts`, `ytd-reel-video-renderer`); the page video id (`v` parameter, or the `/shorts/` or `/live/` id) is unchanged since `start()`. A follow therefore never crosses into another video (Shorts swipe, SPA navigation): the PageDetector leave/enter path restarts the pipeline there.
+- `SyncEngine.onVideoChange(listener)` lets the other consumers of the bound element follow: the streaming seek-priority listeners (`requestTranslationStreaming`) and the Gemini fallback scheduler (`setVideoElement`). Each unsubscribes when its run ends.
+- Every follow writes an INFO `SyncEngine` JSONL entry (`videoKey`, `previousConnected`).
+- Rejected: B (loses streamed translations, six call sites), C (partial coverage).
+
+**References**: `src/content/sync-engine.js` (`onDocumentMediaEvent`, `adoptVideo`, `onVideoChange`, `getVideo`), `src/content/gemini-fallback-scheduler.js` (`setVideoElement`), `src/content/main.js` (`requestTranslationStreaming`, `startGeminiVideoFallback`, `stopActiveGeminiFallback`), `tests/unit/sync-engine-follow.test.js`, `tests/unit/gemini-fallback-scheduler.test.js`, `tests/unit/main.test.js` (`replaced <video> wiring (hotfix v0.3.2 H4)`).

@@ -1,5 +1,6 @@
 import { Overlay } from './overlay.js';
 import { devLog, devWarn } from '../shared/constants.js';
+import { Logger } from '../shared/logger.js';
 
 let subtitles = [];
 let videoElement = null;
@@ -8,6 +9,85 @@ let onTimeUpdateBound = null;
 let isRunning = false;
 let isDualMode = false;
 let translatedIndices = new Set();
+
+// Hotfix v0.3.2 (H4, Decision 34): m.youtube.com replaces its placeholder <video> with a
+// new element on the first play. An engine bound before that play would stay attached to
+// the removed element and render nothing, so the engine follows the player's new video.
+const FOLLOW_MEDIA_EVENTS = ['playing', 'timeupdate'];
+const PLAYER_ROOT_SELECTOR =
+  '#movie_player, .html5-video-player, #player-container-id, #shorts-player, ytd-shorts, ytd-reel-video-renderer';
+let onDocumentMediaEventBound = null;
+let followedPageVideoKey = null;
+const videoChangeListeners = new Set();
+
+/** Video id of the current page (watch, live or Shorts), so a follow never crosses videos. */
+function getPageVideoKey() {
+  const path = window.location.pathname || '';
+  const idInPath = path.match(/^\/(?:shorts|live)\/([^/?#]+)/);
+  if (idInPath) return idInPath[1];
+  return new URLSearchParams(window.location.search).get('v') || path;
+}
+
+function isDisplayed(el) {
+  return Boolean(el) && el.isConnected !== false && Boolean(el.offsetWidth || el.offsetHeight);
+}
+
+function adoptVideo(next) {
+  const previous = videoElement;
+  if (previous && onTimeUpdateBound && typeof previous.removeEventListener === 'function') {
+    previous.removeEventListener('timeupdate', onTimeUpdateBound);
+  }
+  videoElement = next;
+  currentIndex = -1;
+  if (onTimeUpdateBound) next.addEventListener('timeupdate', onTimeUpdateBound);
+  Logger.info('SyncEngine', 'Bound video element was replaced; following the new one', {
+    videoKey: followedPageVideoKey,
+    previousConnected: Boolean(previous && previous.isConnected),
+  });
+  for (const listener of videoChangeListeners) {
+    try {
+      listener(next, previous);
+    } catch (err) {
+      devWarn('[YouSub] SyncEngine: video change listener failed:', err);
+    }
+  }
+  if (onTimeUpdateBound) onTimeUpdateBound();
+}
+
+/**
+ * Capture-phase listener on the document (media events do not bubble, but they do pass
+ * through the capture phase). Adopts another player video only when the bound one is
+ * gone or hidden, the new one is visible inside a YouTube player, and the page still
+ * shows the same video.
+ */
+function onDocumentMediaEvent(event) {
+  const next = event.target;
+  if (!videoElement || !next || next === videoElement || next.tagName !== 'VIDEO') return;
+  if (isDisplayed(videoElement)) return;
+  if (!isDisplayed(next) || typeof next.closest !== 'function') return;
+  if (!next.closest(PLAYER_ROOT_SELECTOR)) return;
+  if (getPageVideoKey() !== followedPageVideoKey) return;
+  adoptVideo(next);
+}
+
+function startFollowingVideo() {
+  stopFollowingVideo();
+  followedPageVideoKey = getPageVideoKey();
+  onDocumentMediaEventBound = onDocumentMediaEvent;
+  for (const type of FOLLOW_MEDIA_EVENTS) {
+    document.addEventListener(type, onDocumentMediaEventBound, true);
+  }
+}
+
+function stopFollowingVideo() {
+  if (onDocumentMediaEventBound) {
+    for (const type of FOLLOW_MEDIA_EVENTS) {
+      document.removeEventListener(type, onDocumentMediaEventBound, true);
+    }
+  }
+  onDocumentMediaEventBound = null;
+  followedPageVideoKey = null;
+}
 
 // Binary search implementation to accurately and efficiently find matching subtitle
 function findSubtitleAt(subs, timeMs) {
@@ -127,6 +207,7 @@ export const SyncEngine = {
 
       onTimeUpdateBound = onTimeUpdate.bind(this);
       videoElement.addEventListener('timeupdate', onTimeUpdateBound);
+      startFollowingVideo();
       isRunning = true;
       devLog('[YouSub] SyncEngine: Started (Dual Mode: ' + isDualMode + ')');
 
@@ -137,6 +218,7 @@ export const SyncEngine = {
 
   stop: function () {
     isRunning = false;
+    stopFollowingVideo();
     if (videoElement && onTimeUpdateBound) {
       videoElement.removeEventListener('timeupdate', onTimeUpdateBound);
     }
@@ -323,6 +405,25 @@ export const SyncEngine = {
 
   isActive: function () {
     return isRunning;
+  },
+
+  /** The <video> element the engine currently renders against (null when stopped). */
+  getVideo: function () {
+    return videoElement;
+  },
+
+  /**
+   * Subscribe to replacements of the bound <video> element (hotfix v0.3.2 H4), so other
+   * consumers of the same element (seek priority, Gemini scheduler) can follow it too.
+   * @param {function(HTMLVideoElement, HTMLVideoElement|null)} listener (next, previous)
+   * @returns {function(): void} unsubscribe
+   */
+  onVideoChange: function (listener) {
+    if (typeof listener !== 'function') return () => {};
+    videoChangeListeners.add(listener);
+    return () => {
+      videoChangeListeners.delete(listener);
+    };
   },
 
   // Phase 64 (b): number of lines currently holding a translation (vs original).

@@ -59,6 +59,7 @@ const mockSyncEngine = {
   setDualMode: jest.fn(),
   isActive: jest.fn(() => false),
   isDualModeActive: jest.fn(() => false),
+  onVideoChange: jest.fn(() => jest.fn()),
 };
 
 const mockPlaybackResume = {
@@ -1698,6 +1699,107 @@ describe('main.js content entry', () => {
       });
       errorSpy.mockRestore();
       consoleSpy.mockRestore();
+    });
+  });
+
+  // Hotfix v0.3.2 H4: m.youtube.com replaces the placeholder <video> on the first play;
+  // SyncEngine follows it and the other consumers of the bound video follow SyncEngine.
+  describe('replaced <video> wiring (hotfix v0.3.2 H4)', () => {
+    const ENTRIES = [{ startMs: 0, endMs: 1000, text: 'Hello.' }];
+
+    function makeFakeVideo(duration = 600) {
+      const listeners = new Map();
+      return {
+        currentTime: 0,
+        duration,
+        addEventListener: jest.fn((evt, fn) => {
+          if (!listeners.has(evt)) listeners.set(evt, new Set());
+          listeners.get(evt).add(fn);
+        }),
+        removeEventListener: jest.fn((evt, fn) => listeners.get(evt)?.delete(fn)),
+        emit: (evt) => listeners.get(evt)?.forEach((fn) => fn()),
+      };
+    }
+
+    afterEach(() => {
+      mockSyncEngine.onVideoChange.mockImplementation(() => jest.fn());
+    });
+
+    test('seek-priority listeners follow the replacement video; the subscription ends with the stream', async () => {
+      const first = makeFakeVideo();
+      mockVideoBinder.bind.mockImplementation((cb) => cb(first));
+      const unsubscribe = jest.fn();
+      let onVideoChange = null;
+      mockSyncEngine.onVideoChange.mockImplementation((fn) => {
+        onVideoChange = fn;
+        return unsubscribe;
+      });
+      mockSubtitleExtractor.extract.mockImplementation((cb) =>
+        cb([{ languageCode: 'en' }], ENTRIES, null, 'en')
+      );
+
+      messageListener(
+        { type: 'YOUSUB_START_TRANSLATION', videoId: 'v-h4-seek', targetLang: 'ja' },
+        {},
+        jest.fn()
+      );
+      await flushMicrotasks();
+      expect(typeof onVideoChange).toBe('function');
+
+      const second = makeFakeVideo();
+      onVideoChange(second, first);
+      expect(first.removeEventListener).toHaveBeenCalledWith('seeking', expect.any(Function));
+      expect(second.addEventListener).toHaveBeenCalledWith('seeking', expect.any(Function));
+
+      second.currentTime = 125;
+      second.emit('seeking');
+      expect(activePort.postMessage).toHaveBeenCalledWith({
+        type: 'SEEK_PRIORITY',
+        playheadMs: 125000,
+      });
+
+      activePort.emitMessage({ type: 'COMPLETE', translated: ['A'] });
+      await flushMicrotasks();
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+    });
+
+    test('the Gemini fallback scheduler follows the replacement video and unsubscribes on stop', async () => {
+      const first = makeFakeVideo();
+      mockVideoBinder.bind.mockImplementation((cb) => cb(first));
+      const unsubscribe = jest.fn();
+      let onVideoChange = null;
+      mockSyncEngine.onVideoChange.mockImplementation((fn) => {
+        onVideoChange = fn;
+        return unsubscribe;
+      });
+      const geminiPort = makeMockPort();
+      geminiPort.name = 'yousub-gemini-video';
+      chrome.runtime.connect.mockReturnValue(geminiPort);
+      mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (msg.type === 'YOUSUB_GET_GENERATED_CACHE') cb({ cached: null });
+        else if (msg.type === 'YOUSUB_CHECK_GEMINI_AVAILABLE')
+          cb({ available: true, hasKey: true });
+        else if (cb) cb({});
+      });
+
+      messageListener(
+        { type: 'YOUSUB_START_TRANSLATION', videoId: 'v-h4-gem', targetLang: 'ja' },
+        {},
+        jest.fn()
+      );
+      await flushMicrotasks();
+      expect(typeof onVideoChange).toBe('function');
+      expect(first.addEventListener).toHaveBeenCalledWith('timeupdate', expect.any(Function));
+
+      const second = makeFakeVideo();
+      onVideoChange(second, first);
+      expect(first.removeEventListener).toHaveBeenCalledWith('timeupdate', expect.any(Function));
+      expect(second.addEventListener).toHaveBeenCalledWith('timeupdate', expect.any(Function));
+
+      messageListener({ type: 'YOUSUB_TOGGLE_TRANSLATION', enabled: false }, {}, jest.fn());
+      expect(unsubscribe).toHaveBeenCalledTimes(1);
+      expect(second.removeEventListener).toHaveBeenCalledWith('timeupdate', expect.any(Function));
     });
   });
 });

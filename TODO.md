@@ -1,6 +1,6 @@
 # YouSub — Active TODO
 
-> **Updated**: 2026-12-18 · **Status**: **`v0.3.1` Shipped**, hotfix `v0.3.2` in progress (**897/897** tests green across **60** suites, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`)
+> **Updated**: 2026-12-18 · **Status**: **`v0.3.1` Shipped**, hotfix `v0.3.2` in progress (**909/909** tests green across **61** suites, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`)
 > **Canonical Docs**: [`CLAUDE.md`](CLAUDE.md) · [`ROADMAP.md`](ROADMAP.md) · [`ROADMAP_DONE.md`](ROADMAP_DONE.md) · [`YOUSUB_PROJECT_SPEC.md`](YOUSUB_PROJECT_SPEC.md) · [`YOUSUB_DESIGN_DECISIONS.md`](YOUSUB_DESIGN_DECISIONS.md)
 
 ---
@@ -17,7 +17,7 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 - [x] **H1** — Transcript extraction on `m.youtube.com`: `WEB` client for transcript calls, the DOM fallback never clicks YouSub UI and is skipped on `m.*`, extractor diagnostics in JSONL + telemetry. DONE 2026-12-18 (Decision 32).
 - [x] **H2** — Stage pill: remove the non-interactive "Retry" chip; the ERROR pill auto-hides. DONE 2026-12-18.
 - [x] **H3** — Error toasts: Retry + ✕ on the no-subtitles and translation-failure toasts; ✕ also clears the pill. DONE 2026-12-18.
-- [ ] **H4** — Subtitles are not rendered when translation starts before the first play: `m.youtube.com` replaces the `<video>` element on first play and `SyncEngine` stays bound to the removed one. **Needs a developer decision.**
+- [x] **H4** — Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play (Decision 34, option A). DONE 2026-12-18.
 - [ ] **H5** — Firefox for Android emulator E2E harness (RDP) + live Groq test tier with JSONL logs.
 - [ ] **H6** — Bump to `0.3.2`; release docs.
 

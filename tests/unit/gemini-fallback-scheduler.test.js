@@ -114,6 +114,74 @@ describe('gemini-fallback-scheduler.js (Phase 78)', () => {
     scheduler.stop();
   });
 
+  // Hotfix v0.3.2 (H4): m.youtube.com replaces the placeholder <video> on the first play.
+  test('setVideoElement moves playback listeners to a replaced <video> and keeps scheduling', async () => {
+    const placeholder = makeVideoElement(3600, 0);
+    const { fetchBatch, calls } = makeDeferredFetch();
+    const scheduler = createGeminiFallbackScheduler({
+      videoId: 'vid-mweb',
+      videoElement: placeholder,
+      targetLang: 'ja',
+      windowSec: DEFAULT_GEMINI_WINDOW_SEC,
+      fetchBatch,
+      onEntries: jest.fn(),
+    });
+
+    scheduler.start();
+    calls[0].resolve({ success: true, batchIndex: 0, entries: [] });
+    await flushMicrotasks();
+    calls[1].resolve({ success: true, batchIndex: 1, entries: [] });
+    await flushMicrotasks();
+    expect(calls.map((c) => c.batchIndex)).toEqual([0, 1]);
+
+    const next = makeVideoElement(3600, 0);
+    scheduler.setVideoElement(next);
+    expect(placeholder.listenerCount('timeupdate')).toBe(0);
+    expect(placeholder.listenerCount('seeked')).toBe(0);
+    expect(next.listenerCount('timeupdate')).toBe(1);
+    expect(next.listenerCount('durationchange')).toBe(1);
+
+    // Playback on the new element drives the schedule; the removed one no longer does.
+    next.currentTime = 241;
+    next.emit('timeupdate');
+    await flushMicrotasks();
+    expect(calls.map((c) => c.batchIndex)).toEqual([0, 1, 2]);
+
+    placeholder.currentTime = 1500;
+    placeholder.emit('timeupdate');
+    await flushMicrotasks();
+    expect(calls.map((c) => c.batchIndex)).toEqual([0, 1, 2]);
+
+    // Same element or no element: no-op.
+    scheduler.setVideoElement(next);
+    scheduler.setVideoElement(null);
+    expect(next.listenerCount('timeupdate')).toBe(1);
+
+    scheduler.stop();
+    expect(next.listenerCount('timeupdate')).toBe(0);
+  });
+
+  test('setVideoElement before start() only swaps the element', () => {
+    const placeholder = makeVideoElement(3600, 0);
+    const next = makeVideoElement(3600, 0);
+    const { fetchBatch } = makeDeferredFetch();
+    const scheduler = createGeminiFallbackScheduler({
+      videoId: 'vid-mweb-idle',
+      videoElement: placeholder,
+      targetLang: 'ja',
+      windowSec: DEFAULT_GEMINI_WINDOW_SEC,
+      fetchBatch,
+      onEntries: jest.fn(),
+    });
+
+    scheduler.setVideoElement(next);
+    expect(next.addEventListener).not.toHaveBeenCalled();
+    scheduler.start();
+    expect(placeholder.addEventListener).not.toHaveBeenCalled();
+    expect(next.listenerCount('timeupdate')).toBe(1);
+    scheduler.stop();
+  });
+
   test('seek jump (batch 1 -> batch 6) aborts stale prefetch, runs batch 6 first, then prefetches batch 7', async () => {
     const video = makeVideoElement(3600, 10);
     const { fetchBatch, calls } = makeDeferredFetch();

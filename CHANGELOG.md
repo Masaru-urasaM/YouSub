@@ -6,6 +6,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### [Hotfix] Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play (2026-12-18)
+
+**Fixed**
+
+- `src/content/sync-engine.js`: On `m.youtube.com` the first tap on play replaces the placeholder `<video>` with a new element. A translation started before that play (Translate tapped first, or auto-start from cache on page load) finished but showed no subtitles, because `SyncEngine` stayed bound to the removed element. `SyncEngine` now follows the player's new video (capture-phase `playing`/`timeupdate` listener on `document`). It adopts only when the bound video is gone or hidden, the new one is visible inside a YouTube player, and the page video id is unchanged, so inline previews and another page's video are never adopted. Each follow writes an INFO `SyncEngine` JSONL entry.
+- `src/content/main.js`, `src/content/gemini-fallback-scheduler.js`: The seek-priority listeners of a streaming translation and the Gemini fallback scheduler held the same stale element (seeks no longer reprioritised batches; the scheduler stopped advancing after the first windows). Both now follow through `SyncEngine.onVideoChange()` and unsubscribe when their run ends; the scheduler gained `setVideoElement()`.
+
+**Added**
+
+- `SyncEngine.onVideoChange(listener)` (returns an unsubscribe function) and `SyncEngine.getVideo()`. Decision 34 records the design.
+
+**Verified on device** (Firefox for Android 162 emulator, store build, real taps): Translate tapped before the first play on a captioned video, translation finished against the placeholder; after tapping play the player swapped the element and the Japanese subtitles rendered on the new element and advanced to the next cue. Passed for a fresh Groq translation (34 cues) and for the cache path. `yousub_session_logs` shows `PlaybackResume [VIDEO_REBOUND]` followed by the new `SyncEngine` follow entry.
+
+**Tests**: 897 -> 909 (+12: new `sync-engine-follow.test.js` with 8 tests, +2 `gemini-fallback-scheduler.test.js`, +2 `main.test.js`); suites 60 -> 61. All 12 fail against the previous code. Coverage 88.27 / 73.11 / 86.49 / 91.23. ESLint 0, Prettier clean, both ZIPs `[VERIFY OK]`.
+
 ### [Hotfix] Error toasts on touch devices: Retry + ✕ on every pipeline error, stale-run guards (2026-12-18)
 
 **Fixed**
