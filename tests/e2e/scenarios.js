@@ -12,6 +12,9 @@ const syncedCues = (state) => {
 };
 const toastById = (state, id) => state.toasts.find((t) => t.id === id) || null;
 
+/** A toast with this id that was not on screen before the last markToasts(). */
+const freshToast = (state, id) => state.toasts.find((t) => t.id === id && !t.seen);
+
 async function prepare({ driver }, { enabled, keys = 'valid', clearCacheFor = [] }) {
   await driver.reloadAddon();
   await driver.storageSet({
@@ -220,6 +223,7 @@ export const SCENARIOS = [
       const before = (
         await driver.waitForLog(isExtractorMiss, { description: 'an Extractor miss entry' })
       ).length;
+      await driver.markToasts();
       await driver.tap(
         '[data-status-id="no-subtitles"] .yousub-status-btn',
         'Retry',
@@ -234,13 +238,13 @@ export const SCENARIOS = [
         expected: `> ${before}`,
         actual: after.length,
       });
-      state = await driver.waitForState((s) => Boolean(toastById(s, 'no-subtitles')), {
+      state = await driver.waitForState((s) => Boolean(freshToast(s, 'no-subtitles')), {
         timeoutMs: 30000,
-        description: 'the no-subtitles toast after Retry',
+        description: 'a new no-subtitles toast after Retry',
       });
       const pausedBefore = state.video ? state.video.paused : null;
       await driver.tap(
-        '[data-status-id="no-subtitles"] .yousub-status-close',
+        '[data-status-id="no-subtitles"]:not([data-e2e-seen]) .yousub-status-close',
         undefined,
         'toast close (✕)'
       );
@@ -315,11 +319,18 @@ export const SCENARIOS = [
         expected: 'hidden',
         actual: state.pill,
       });
+      await driver.markToasts();
       await driver.tap(
         '[data-status-id="translation-failed"] .yousub-status-btn',
         'Retry',
         'toast Retry'
       );
+      // The new run removes the old toast when it starts; only then can the end be judged.
+      await driver.waitForState((s) => !s.toasts.some((t) => t.seen), {
+        timeoutMs: 10000,
+        intervalMs: 250,
+        description: 'Retry to replace the failure toast',
+      });
       const end = await driver.waitForPipelineEnd();
       report.check('Retry translated with the fixed key', syncedCues(end) > 0, {
         expected: 'Synced N cues',
@@ -329,14 +340,15 @@ export const SCENARIOS = [
       // Second failure, dismissed with the close button.
       await driver.storageSet({ yousub_api_keys: driver.keys.invalid });
       await driver.clearVideoCache(videos.captioned);
+      await driver.markToasts();
       await driver.startTranslationByMessage(videos.captioned, 'ja', { confirm: false });
-      state = await driver.waitForState((s) => Boolean(toastById(s, 'translation-failed')), {
+      state = await driver.waitForState((s) => Boolean(freshToast(s, 'translation-failed')), {
         timeoutMs: 120000,
-        description: 'the translation-failed toast (second run)',
+        description: 'a new translation-failed toast (second run)',
       });
       const pausedBefore = state.video ? state.video.paused : null;
       await driver.tap(
-        '[data-status-id="translation-failed"] .yousub-status-close',
+        '[data-status-id="translation-failed"]:not([data-e2e-seen]) .yousub-status-close',
         undefined,
         'toast close (✕)'
       );

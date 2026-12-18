@@ -2,7 +2,7 @@
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
 > **Last updated**: 2026-12-18
-> **Status**: **`v0.3.1` Shipped** (**870/870 tests** across **60 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`). All completed phases (`0–99` through `v0.3.1`) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and store publishing** (**935/935 tests** across **62 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`, E2E 4/4 on the Firefox for Android emulator and headless desktop Firefox). All completed phases (`0–99` through the `v0.3.2` hotfix) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -27,18 +27,18 @@
 
 ## Active Milestone Queue
 
-### Hotfix v0.3.2 — Firefox for Android (`m.youtube.com`) translation & error UI (branch `hotfix/v0.3.2-mobile-transcript`)
+### `v0.3.2` — developer review and store publishing (branch `hotfix/v0.3.2-mobile-transcript`)
+
+The hotfix itself (H1–H6) is done and archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md). Remaining steps belong to the developer:
 
 | Step | Work | Status |
 |------|------|--------|
-| H1 | Transcript calls use the `WEB` client on `MWEB` pages; DOM fallback never clicks YouSub UI and is skipped on `m.*`; extractor diagnostics in JSONL + telemetry (Decision 32) | DONE (2026-12-18) |
-| H2 | Stage pill: remove the non-interactive "Retry" chip, failure-aware past chip, ERROR pill auto-hides | DONE (2026-12-18) |
-| H3 | Error toasts: Retry + ✕ on the no-subtitles and translation-failure toasts; ✕ also clears the pill | DONE (2026-12-18) |
-| H4 | `SyncEngine` follows the `<video>` element that `m.youtube.com` swaps in on the first play (seek priority and the Gemini scheduler follow too) | DONE (2026-12-18) |
-| H5 | Firefox for Android emulator E2E harness (RDP) + live Groq test tier with JSONL logs (Decision 35) | DONE (2026-12-18) |
-| H6 | Version bump to `0.3.2` + release docs | PENDING |
+| R1 | Decide on the open items: D11 (clear the force-timeout timer in `0.3.2`?), D17 (reset a saved Transcript-only Source?), D16 (existing Vietnamese-language literals) — see [`DEFERRED.md`](DEFERRED.md) | PENDING (developer) |
+| R2 | Review the `v0.3.2` release notes in `scripts/amo-metadata.json` | PENDING (developer) |
+| R3 | Check on the developer's phone (temporary install over USB, or after publishing) | PENDING (developer) |
+| R4 | Merge the branch into `master`, push, publish (`npm run publish:*`) | PENDING (developer) |
 
-All earlier milestones (`M1–M10`) and post-release updates through `v0.3.1` are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+All earlier milestones (`M1–M10`), post-release updates through `v0.3.1` and the `v0.3.2` hotfix (H1–H6) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
-- **Deferred (Trigger-Gated)**: _None_ — all deferred items (`D1–D9`) are resolved in [`DEFERRED.md`](DEFERRED.md).
+- **Deferred (Trigger-Gated)**: `D10–D17` (found during the `v0.3.2` investigation) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9` are resolved.
 - **Optional Post-Release Tasks**: See [`TODO.md`](TODO.md).

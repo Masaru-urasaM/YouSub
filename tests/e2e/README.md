@@ -67,7 +67,12 @@ Only the newest 10 run folders are kept. `logs/` is gitignored.
    - Restart Firefox (`adb -s emulator-5556 shell am force-stop org.mozilla.firefox`, then open it again).
 8. Put `API_GROQ_1` / `API_GROQ_2` in `.env` at the repository root (`API_CLAUDE_1` only for `--provider anthropic`).
 
-The same steps work for a real phone over USB, with these differences: use its serial from `adb devices`, skip steps 1–5, and enable USB debugging in Android's developer options. Step 7's `set-debug-app` is a developer setting on that phone; undo it with `adb shell am clear-debug-app`.
+A real phone over USB works the same way, with these differences:
+
+- **Use a Firefox that does not have YouSub installed**, for example Firefox Beta (`--package org.mozilla.firefox_beta`) or Nightly (`--package org.mozilla.fenix`) from Google Play. The temporary add-on has the same ID as the YouSub installed from addons.mozilla.org, so it would read and overwrite that copy's settings and remove its API keys. The harness stops with a setup error when it finds a YouSub that is not a temporary add-on.
+- In step 7 use that package name: `/data/local/tmp/<package>-geckoview-config.yaml` and `am set-debug-app --persistent <package>`.
+- Use the phone's serial from `adb devices`, skip steps 1–5, and enable USB debugging in Android's developer options. Leave the YouTube app installed, but in that Firefox set Settings → "Open links in apps" to "Never" so YouTube pages stay in the browser. Keep the phone unlocked with the screen on during the run: taps cannot pass a lock screen.
+- `set-debug-app` is a developer setting on that phone; undo it with `adb shell am clear-debug-app`.
 
 ## Safety rules built into the harness
 

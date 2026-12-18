@@ -10,6 +10,7 @@ import { describeSecret, parseEnvText, redactSecrets } from '../e2e/lib/secrets.
 import { cssRectToScreen, findUiNode, parseUiNodes } from '../e2e/lib/ui-geometry.js';
 import { waitFor, WaitTimeoutError } from '../e2e/lib/wait.js';
 import { RunReport, makeLogEntry, makeRunId, summarizeScenarios } from '../e2e/lib/report.js';
+import { ADDON_ID, installedCopyProblem } from '../e2e/lib/yousub.js';
 
 /**
  * Hotfix v0.3.2 (H5): pure helpers of the Firefox E2E harness (tests/e2e). The harness
@@ -338,5 +339,22 @@ describe('JSONL run report', () => {
     expect(left).toHaveLength(2);
     expect(left).toContain(report.runId);
     expect(left).not.toContain('20260101-000000-android');
+  });
+});
+
+describe('installed-copy guard', () => {
+  test('allows a Firefox without YouSub or with the temporary copy of an earlier run', () => {
+    expect(installedCopyProblem([])).toBeNull();
+    expect(
+      installedCopyProblem([{ id: 'other@example.com', temporarilyInstalled: false }])
+    ).toBeNull();
+    expect(installedCopyProblem([{ id: ADDON_ID, temporarilyInstalled: true }])).toBeNull();
+  });
+
+  test('stops when YouSub is installed for real, or when the install state is unknown', () => {
+    const installed = installedCopyProblem([{ id: ADDON_ID, temporarilyInstalled: false }]);
+    expect(installed).toMatch(/already installed/);
+    expect(installed).toMatch(/org\.mozilla\.firefox_beta/);
+    expect(installedCopyProblem([{ id: ADDON_ID }])).toMatch(/already installed/);
   });
 });

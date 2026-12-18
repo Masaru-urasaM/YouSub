@@ -6,6 +6,30 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.2] — 2026-12-18
+
+**Release Summary**: Firefox for Android hotfix (packaged, not yet published to the stores). On `m.youtube.com` every translation failed: YouTube rejects the mobile (`MWEB`) InnerTube client for transcript requests (HTTP 400 `FAILED_PRECONDITION`), so transcript calls now use the `WEB` client there, and the DOM fallback no longer clicks YouSub's own "Transcript" chip (which switched the Source to Transcript-only). Error toasts carry working `Retry` and ✕ buttons on touch devices, and the stage pill has no dead "Retry" chip and hides itself after an error. Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play, so a translation started before playback now renders. A real-browser E2E harness (Firefox for Android emulator and headless desktop Firefox) with JSONL logs covers these paths. 870 -> **935/935 tests** across **62 suites**; Chrome & Firefox `v0.3.2` ZIPs (`78` files, `0.79 MB`) `[VERIFY OK]`.
+
+### [Hotfix] Version 0.3.2, release notes and E2E harness hardening (2026-12-18)
+
+**Changed**
+
+- Version `0.3.1` -> `0.3.2` in `manifest.json`, `package.json`, `package-lock.json` and `src/shared/constants.js` (`VERSION`).
+- `scripts/amo-metadata.json`: `v0.3.2` release notes (a draft for the developer to review before publishing).
+- Status lines in `CLAUDE.md`, `README.md`, `ROADMAP.md`, `TODO.md`, `MEMORY.md` and `YOUSUB_PROJECT_SPEC.md`; the hotfix plan (H1–H6) is archived in `ROADMAP_DONE.md`.
+
+**Added**
+
+- E2E harness: it now refuses a Firefox where YouSub is installed for real (from addons.mozilla.org). The temporary copy has the same add-on ID and therefore the same storage, so a run would have overwritten that copy's settings and removed its API keys (`installedCopyProblem` in `tests/e2e/lib/yousub.js`). `tests/e2e/README.md` now tells phone users to run it against Firefox Beta or Nightly.
+
+**Fixed during implementation**
+
+- E2E harness: on the first Android run against the `0.3.2` ZIP the invalid-key scenario judged Retry 20 ms after the tap and read the previous failure toast, because `adb input tap` returns before Firefox has handled the touch. The toasts on screen are now marked before each Retry or restart, and only a new toast or a `Synced N cues` pill counts as the result (`pageMarkToasts` in `tests/e2e/lib/page-scripts.js`, `freshToast` in `tests/e2e/scenarios.js`).
+
+**Verified** (store build `dist/yousub-v0.3.2-firefox.zip`): Firefox for Android 162 on the Android 15 emulator, 4/4 scenarios and 44 assertions in three consecutive runs after the race fix (last run `20261218-110201-android`); headless desktop Firefox 162, 4/4 scenarios and 33 assertions (`20261218-110357-desktop`).
+
+**Tests**: 933 -> 935 (+2, installed-copy guard in `tests/unit/e2e-harness.test.js`). Coverage 88.27 / 73.11 / 86.49 / 91.23 (the branch figure moves by 0.01 between runs). ESLint 0, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs (`78` files, `0.79 MB`) `[VERIFY OK]`. Not pushed, not published.
+
 ### [Hotfix] End-to-end test harness on a real Firefox for Android and desktop Firefox (2026-12-18)
 
 **Added**

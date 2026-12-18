@@ -44,6 +44,7 @@ export function pageStateProbe() {
       buttons: [...toast.querySelectorAll('button')].map((b) => b.textContent.trim()),
       text: toast.textContent.replace(/\s+/g, ' ').trim().slice(0, 160),
       inPortal: Boolean(toast.closest('#yousub-status-portal')),
+      seen: toast.dataset.e2eSeen === '1',
     })),
     video: active
       ? {
@@ -61,6 +62,17 @@ export function pageStateProbe() {
     drawerOpen: drawer ? !drawer.classList.contains('hidden') : null,
     translateActive: translateBtn ? translateBtn.classList.contains('yousub-btn-active') : null,
   });
+}
+
+/**
+ * Mark every toast that is on screen now. Input from adb reaches the page a moment after
+ * `adb input tap` returns, so right after a tap the previous toast can still be there; a
+ * marked toast is never taken for the result of the next action.
+ */
+export function pageMarkToasts() {
+  const toasts = document.querySelectorAll('.yousub-status-msg');
+  for (const toast of toasts) toast.dataset.e2eSeen = '1';
+  return JSON.stringify({ marked: toasts.length });
 }
 
 /**

@@ -10,6 +10,7 @@ import {
   pageReadyProbe,
   pageStateProbe,
   pageTagVideos,
+  pageMarkToasts,
 } from './page-scripts.js';
 
 export const ADDON_ID = 'yousub@xinh.tools';
@@ -18,6 +19,22 @@ const BACKGROUND_PAGE = /_generated_background_page\.html/;
 
 export const isFollowEntry = (e) =>
   e.tag === 'SyncEngine' && /Bound video element was replaced/.test(e.msg);
+
+/**
+ * A temporary add-on shares its ID, and with it the storage, with a YouSub installed from
+ * addons.mozilla.org: a run would overwrite that copy's settings and remove its API keys.
+ * Returns why the run must stop, or null. Unknown install state counts as installed.
+ */
+export function installedCopyProblem(addons) {
+  const copy = (addons || []).find((a) => a && a.id === ADDON_ID);
+  if (!copy || copy.temporarilyInstalled === true) return null;
+  return (
+    'YouSub is already installed in this Firefox (not as a temporary add-on). A temporary copy ' +
+    'has the same ID and would overwrite its settings and remove its API keys. Use a Firefox ' +
+    'without YouSub, for example Firefox Beta or Nightly (--package org.mozilla.firefox_beta ' +
+    'or --package org.mozilla.fenix).'
+  );
+}
 
 export class YouSubDriver {
   /**
@@ -60,6 +77,9 @@ export class YouSubDriver {
   async installAddon(addonPath) {
     const reply = await withRdp(this.port, async (rdp) => {
       const root = await rdp.request('root', 'getRoot');
+      const { addons } = await rdp.request('root', 'listAddons', { iconDataURL: false });
+      const problem = installedCopyProblem(addons);
+      if (problem) throw new Error(problem);
       return rdp.request(root.addonsActor, 'installTemporaryAddon', { addonPath });
     });
     const id = reply.addon && reply.addon.id;
@@ -239,7 +259,7 @@ export class YouSubDriver {
     return this.waitForState(
       (s) =>
         /Synced \d+ cues/.test((s.pill && s.pill.text) || '') ||
-        s.toasts.some((t) => PIPELINE_ERROR_TOASTS.includes(t.id)),
+        s.toasts.some((t) => PIPELINE_ERROR_TOASTS.includes(t.id) && !t.seen),
       { timeoutMs, description: 'the subtitle pipeline to finish' }
     );
   }
@@ -271,6 +291,11 @@ export class YouSubDriver {
 
   tagVideos(tag) {
     return this.pageCall(pageTagVideos, tag);
+  }
+
+  /** Mark the toasts on screen now as stale (see pageMarkToasts). */
+  markToasts() {
+    return this.pageCall(pageMarkToasts);
   }
 
   async screenshot(name) {

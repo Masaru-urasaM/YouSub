@@ -1,6 +1,6 @@
 # YouSub — Active TODO
 
-> **Updated**: 2026-12-18 · **Status**: **`v0.3.1` Shipped**, hotfix `v0.3.2` in progress (**933/933** tests green across **62** suites, E2E 4/4 on Android + desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.1` ZIPs `78` files `[VERIFY OK]`)
+> **Updated**: 2026-12-18 · **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and publishing** (**935/935** tests green across **62** suites, E2E 4/4 on Android + desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`)
 > **Canonical Docs**: [`CLAUDE.md`](CLAUDE.md) · [`ROADMAP.md`](ROADMAP.md) · [`ROADMAP_DONE.md`](ROADMAP_DONE.md) · [`YOUSUB_PROJECT_SPEC.md`](YOUSUB_PROJECT_SPEC.md) · [`YOUSUB_DESIGN_DECISIONS.md`](YOUSUB_DESIGN_DECISIONS.md)
 
 ---
@@ -19,7 +19,14 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 - [x] **H3** — Error toasts: Retry + ✕ on the no-subtitles and translation-failure toasts; ✕ also clears the pill. DONE 2026-12-18.
 - [x] **H4** — Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play (Decision 34, option A). DONE 2026-12-18.
 - [x] **H5** — Firefox for Android emulator E2E harness (RDP) + live Groq test tier with JSONL logs (Decision 35; `npm run e2e:android -- --serial <serial>`, `npm run e2e:desktop`; logs in `logs/e2e-latest.json`). DONE 2026-12-18.
-- [ ] **H6** — Bump to `0.3.2`; release docs.
+- [x] **H6** — Bump to `0.3.2`; release docs (AMO release-notes draft in `scripts/amo-metadata.json`). DONE 2026-12-18.
+
+#### Next — developer
+
+- [ ] Decide on D11 (clear the force-timeout timer in `0.3.2`?), D17 (reset a saved Transcript-only Source?) and D16 (existing Vietnamese-language literals) in [`DEFERRED.md`](DEFERRED.md).
+- [ ] Review the `v0.3.2` release notes in `scripts/amo-metadata.json`.
+- [ ] Check on the phone (temporary install over USB, or after publishing).
+- [ ] Merge `hotfix/v0.3.2-mobile-transcript` into `master`, push, publish.
 
 ---
 
@@ -31,4 +38,4 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 
 ## Deferred (Trigger-Gated)
 
-- _None._ All deferred items (`D1–D9`, including `D8` on-device `LanguageDetector`) are resolved and archived in [`DEFERRED.md`](DEFERRED.md).
+- `D10–D17` (found during the `v0.3.2` investigation) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9` are resolved and archived there.
