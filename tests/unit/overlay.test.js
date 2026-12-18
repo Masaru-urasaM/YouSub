@@ -799,6 +799,102 @@ describe('Overlay Module', () => {
       expect(pill.classList.contains('hidden')).toBe(false);
     });
 
+    // Hotfix v0.3.2 (TODO bug 2): the pill is not tappable, so an ERROR pill must not
+    // advertise "Retry" and must not stay on screen forever.
+    test('ERROR pill has no Retry chip, marks a failed extraction, and auto-hides after 8 s', () => {
+      jest.useFakeTimers();
+      Overlay.updateStagePill({
+        mode: 'transcript',
+        stage: 'ERROR',
+        coalescer: { rawCount: 0, coalescedCount: 0 },
+        error: { failureReason: 'NO_SUBTITLES', message: 'Could not find subtitles' },
+        batches: [],
+      });
+
+      const pill = document.getElementById('yousub-stage-pill');
+      expect(pill.classList.contains('hidden')).toBe(false);
+      expect(pill.textContent).toBe('Extract ✗→NO_SUBTITLES');
+      expect(pill.textContent).not.toContain('Retry');
+      expect(pill.querySelector('.yousub-pill-future')).toBeNull();
+      expect(pill.querySelector('.yousub-pill-error').textContent).toBe('NO_SUBTITLES');
+
+      jest.advanceTimersByTime(7999);
+      expect(pill.classList.contains('hidden')).toBe(false);
+      jest.advanceTimersByTime(1);
+      expect(pill.classList.contains('hidden')).toBe(true);
+      jest.useRealTimers();
+    });
+
+    test('ERROR after extraction keeps the extracted cue count and shows no Next chip', () => {
+      Overlay.updateStagePill({
+        mode: 'transcript',
+        stage: 'ERROR',
+        coalescer: { rawCount: 40, coalescedCount: 34 },
+        error: { failureReason: 'TRANSLATION_FAILED' },
+        batches: [
+          { batchIndex: 0, status: 'FAILED' },
+          { batchIndex: 1, status: 'PENDING' },
+        ],
+      });
+
+      const pill = document.getElementById('yousub-stage-pill');
+      expect(pill.textContent).toContain('Extract ✓ 40→34 cues');
+      expect(pill.textContent).toContain('TRANSLATION_FAILED');
+      expect(pill.textContent).not.toContain('Next');
+      expect(pill.textContent).not.toContain('Retry');
+    });
+
+    test('a newer stage cancels the pending ERROR auto-hide', () => {
+      jest.useFakeTimers();
+      Overlay.updateStagePill({
+        mode: 'transcript',
+        stage: 'ERROR',
+        error: { failureReason: 'NO_SUBTITLES' },
+        batches: [],
+      });
+      Overlay.updateStagePill({ mode: 'transcript', stage: 'EXTRACT', batches: [] });
+
+      jest.advanceTimersByTime(9000);
+      const pill = document.getElementById('yousub-stage-pill');
+      expect(pill.classList.contains('hidden')).toBe(false);
+      expect(pill.textContent).toContain('Scanning subtitles...');
+      jest.useRealTimers();
+    });
+
+    test('showStatus onDismiss runs once on ✕, never on the auto timeout, and cannot break dismissal', () => {
+      jest.useFakeTimers();
+      const onTap = jest.fn();
+      Overlay.showStatus('Translation failed', 'error', 0, {
+        id: 'tap-close',
+        dismissible: true,
+        onDismiss: onTap,
+      });
+      document.querySelector('[data-status-id="tap-close"] .yousub-status-close').click();
+      expect(onTap).toHaveBeenCalledTimes(1);
+      expect(document.querySelector('[data-status-id="tap-close"]')).toBeNull();
+
+      const onTimeout = jest.fn();
+      Overlay.showStatus('Loaded', 'info', 3000, {
+        id: 'auto-close',
+        dismissible: true,
+        onDismiss: onTimeout,
+      });
+      jest.advanceTimersByTime(3000);
+      expect(document.querySelector('[data-status-id="auto-close"]')).toBeNull();
+      expect(onTimeout).not.toHaveBeenCalled();
+
+      Overlay.showStatus('Boom', 'error', 0, {
+        id: 'throws',
+        dismissible: true,
+        onDismiss: () => {
+          throw new Error('handler failure');
+        },
+      });
+      document.querySelector('[data-status-id="throws"] .yousub-status-close').click();
+      expect(document.querySelector('[data-status-id="throws"]')).toBeNull();
+      jest.useRealTimers();
+    });
+
     test('tracks live .ytp-chrome-bottom control bar height and suspends dodge during drag', async () => {
       const player = document.getElementById('movie_player');
       setupPlayerMetrics(player, { left: 0, top: 0, width: 1000, height: 500 });

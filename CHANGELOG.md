@@ -6,6 +6,19 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### [Hotfix] Stage pill on touch devices: no dead "Retry" chip, ERROR pill auto-hides, `onDismiss` for toasts (2026-12-18)
+
+**Fixed**
+
+- `src/content/overlay.js`: The ERROR stage pill showed a "Retry" chip that was only a `<span>` inside a `pointer-events: none` overlay, so tapping it reached the YouTube player instead (TODO bug 2: "Retry does nothing on mobile"). The ERROR pill now has no future chip, never shows `Next #N`, and hides itself after 8 s (`STAGE_PILL_ERROR_HIDE_MS`; COMPLETE keeps 2.5 s). Before, it stayed on screen until translation was toggled off and on.
+- `src/content/overlay.js`: The past chip read `Extract ✓` even when nothing was extracted. An ERROR with zero cues now reads `Extract ✗`.
+
+**Added**
+
+- `Overlay.showStatus(..., { onDismiss })`: runs once when the user taps ✕ (not on the auto timeout); a throwing handler cannot block the dismissal. Used by H3 to clear the pill together with its error toast.
+
+**Tests**: 885 -> 889 (+4, `overlay.test.js`): ERROR pill text/auto-hide, ERROR after extraction keeps the cue count and shows no Next chip, a newer stage cancels the ERROR auto-hide, `onDismiss` on ✕ only. 3 of the 4 fail against the previous `overlay.js`. Coverage 88.12 / 73.04 / 86.41 / 91.08. ESLint 0, Prettier clean, both ZIPs `[VERIFY OK]`.
+
 ### [Hotfix] Mobile transcript extraction on `m.youtube.com`: `WEB` client for transcript calls, no self-click on YouSub UI, extractor diagnostics (2026-12-18)
 
 **Fixed**

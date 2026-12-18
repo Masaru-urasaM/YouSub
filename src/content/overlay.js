@@ -26,6 +26,12 @@ let isDragging = false;
 let pendingStatusQueue = [];
 let pendingCreateTimer = null;
 
+// How long the stage pill stays on screen after a terminal stage. The pill is not
+// interactive (pointer-events: none), so an ERROR pill must never stay forever; the
+// accompanying toast carries the Retry / dismiss controls.
+const STAGE_PILL_COMPLETE_HIDE_MS = 2500;
+const STAGE_PILL_ERROR_HIDE_MS = 8000;
+
 const LAYOUT_MIN_WIDTH = 200;
 const LAYOUT_MIN_HEIGHT = 40;
 const BAR_SAFE_MARGIN_PX = 10;
@@ -940,7 +946,9 @@ export const Overlay = {
    * @param {string} message Text/HTML to show (sanitized via TrustedTypes).
    * @param {string} type 'info', 'success', 'warning', 'error'.
    * @param {number} [duration=4000] Timeout in ms; <= 0 stays sticky until dismissed.
-   * @param {Object} [options] Optional interactive controls (dismissible, onImportSubtitleFile, actions, id).
+   * @param {Object} [options] Optional interactive controls (dismissible, onImportSubtitleFile,
+   *   actions, id). `onDismiss()` runs once when the user taps ✕ (not on the auto timeout),
+   *   for example to clear the stage pill that belongs to the same error.
    */
   showStatus: function (message, type, duration, options = {}) {
     const usePortal = shouldUseStatusPortal();
@@ -1025,6 +1033,13 @@ export const Overlay = {
         e.preventDefault();
         e.stopPropagation();
         removeMsg();
+        if (typeof options.onDismiss === 'function') {
+          try {
+            options.onDismiss();
+          } catch (err) {
+            devWarn('[YouSub] Overlay: onDismiss handler failed:', err);
+          }
+        }
       });
       msgEl.appendChild(closeBtn);
     }
@@ -1281,6 +1296,9 @@ export const Overlay = {
     if (snapshot.mode === 'cache') {
       const cacheCount = snapshot.sink?.totalCues || coalCount || 0;
       pastText = cacheCount > 0 ? `Cache ✓ ${cacheCount} cues` : 'Cache ✓';
+    } else if (snapshot.stage === 'ERROR' && rawCount === 0 && coalCount === 0) {
+      // Nothing was extracted, so the failure happened at the extraction step.
+      pastText = 'Extract ✗';
     } else if (snapshot.stage === 'EXTRACT' || snapshot.stage === 'IDLE') {
       pastText = snapshot.mode === 'gemini-video' ? 'Gemini AI' : 'Subtitles';
     } else if (rawCount > 0 && coalCount > 0 && rawCount !== coalCount) {
@@ -1309,14 +1327,16 @@ export const Overlay = {
       presentText = `${modelStr} · Translating...`;
     }
 
-    // Future chip (hidden when there is nothing upcoming)
+    // Future chip (hidden when there is nothing upcoming). An ERROR pill has no future
+    // chip: the pill cannot be tapped, so a "Retry" label here was a dead end on touch
+    // devices. Retry / dismiss live in the error toast instead.
     const prefetch = batches.find((b) => b.status === 'PREFETCH');
     const nextPending = prefetch || batches.find((b) => b.status === 'PENDING');
     let futureText = '';
     if (snapshot.stage === 'COMPLETE') {
       if (snapshot.sink?.cached) futureText = 'Cached ✓';
     } else if (snapshot.stage === 'ERROR') {
-      futureText = 'Retry';
+      futureText = '';
     } else if (nextPending) {
       futureText = `Next #${(nextPending.batchIndex ?? 0) + 1}`;
     } else if (totalBatches > 1 && inFlight && (inFlight.batchIndex ?? 0) + 1 < totalBatches) {
@@ -1359,11 +1379,17 @@ export const Overlay = {
     stagePillElement.classList.remove('hidden');
     this.show();
 
-    if (snapshot.stage === 'COMPLETE') {
+    const hideAfterMs =
+      snapshot.stage === 'COMPLETE'
+        ? STAGE_PILL_COMPLETE_HIDE_MS
+        : snapshot.stage === 'ERROR'
+          ? STAGE_PILL_ERROR_HIDE_MS
+          : 0;
+    if (hideAfterMs > 0) {
       stagePillTimer = setTimeout(() => {
         stagePillTimer = null;
         this.clearStagePill();
-      }, 2500);
+      }, hideAfterMs);
     }
   },
 

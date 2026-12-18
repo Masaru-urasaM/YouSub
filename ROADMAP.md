@@ -32,7 +32,7 @@
 | Step | Work | Status |
 |------|------|--------|
 | H1 | Transcript calls use the `WEB` client on `MWEB` pages; DOM fallback never clicks YouSub UI and is skipped on `m.*`; extractor diagnostics in JSONL + telemetry (Decision 32) | DONE (2026-12-18) |
-| H2 | Stage pill: remove the non-interactive "Retry" chip, failure-aware past chip, ERROR pill auto-hides | PENDING |
+| H2 | Stage pill: remove the non-interactive "Retry" chip, failure-aware past chip, ERROR pill auto-hides | DONE (2026-12-18) |
 | H3 | Error toasts: Retry + ✕ on the no-subtitles and translation-failure toasts; ✕ also clears the pill | PENDING |
 | H4 | Re-bind subtitles when `m.youtube.com` replaces the `<video>` element on first play | NEEDS DECISION |
 | H5 | Firefox for Android emulator E2E harness (RDP) + live Groq test tier with JSONL logs | PENDING |
