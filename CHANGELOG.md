@@ -6,9 +6,24 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [0.3.2] — 2026-12-18
+## [0.3.2] — 2026-12-21
 
-**Release Summary**: Firefox for Android hotfix (packaged, not yet published to the stores). On `m.youtube.com` every translation failed: YouTube rejects the mobile (`MWEB`) InnerTube client for transcript requests (HTTP 400 `FAILED_PRECONDITION`), so transcript calls now use the `WEB` client there, and the DOM fallback no longer clicks YouSub's own "Transcript" chip (which switched the Source to Transcript-only). Error toasts carry working `Retry` and ✕ buttons on touch devices, and the stage pill has no dead "Retry" chip and hides itself after an error. Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play, so a translation started before playback now renders. A real-browser E2E harness (Firefox for Android emulator and headless desktop Firefox) with JSONL logs covers these paths. 870 -> **936/936 tests** across **62 suites**; Chrome & Firefox `v0.3.2` ZIPs (`78` files, `0.79 MB`) `[VERIFY OK]`.
+**Release Summary**: Firefox for Android hotfix (packaged, not yet published to the stores). On `m.youtube.com` every translation failed: YouTube rejects the mobile (`MWEB`) InnerTube client for transcript requests (HTTP 400 `FAILED_PRECONDITION`), so transcript calls now use the `WEB` client there, and the DOM fallback no longer clicks YouSub's own "Transcript" chip (which switched the Source to Transcript-only). Error toasts carry working `Retry` and ✕ buttons on touch devices, and the stage pill has no dead "Retry" chip and hides itself after an error. Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play, so a translation started before playback now renders. A translation that finished no longer turns into a false `TRANSLATOR_FORCE_TIMEOUT` error minutes later. A real-browser E2E harness (Firefox for Android emulator and headless desktop Firefox) with JSONL logs covers these paths. 870 -> **939/939 tests** across **62 suites**; Chrome & Firefox `v0.3.2` ZIPs (`78` files, `0.79 MB`) `[VERIFY OK]`.
+
+### [Hotfix] Clear the translator force timeout when a run settles (D11) and close the developer decisions (2026-12-21)
+
+**Fixed**
+
+- `src/background/translator.js` (`_translateInternal`): the run raced its work against `setTimeout(forceTimeoutMs)` and never cleared the timer, so a translation that had finished still fired the force timeout 180–600 s after its start whenever the background was awake by then: an ERROR `Translator` entry "Force timeout after 180s", an abort of the finished run and the pipeline telemetry set to `ERROR` / `TRANSLATOR_FORCE_TIMEOUT` (a red stage pill). The timer id is now kept and cleared when the race settles (`.finally`); a run that really hangs still ends with `TRANSLATOR_FORCE_TIMEOUT`.
+
+**Changed**
+
+- `DEFERRED.md`: D11 resolved; D16 (pre-existing Vietnamese-language literals) kept as they are by the developer's decision, recorded as Decision 36 in `YOUSUB_DESIGN_DECISIONS.md`; D17 (a Source saved as Transcript-only by the `v0.3.1` bug) removed at the developer's request, who resets it by hand (the release-note line stays). The `v0.3.2` release notes were approved as drafted.
+- `tests/unit/translator-translate.test.js`: the fake-timer comment no longer says a finished run leaves the force timeout pending.
+
+**Verified**: on the old code the finished-run and failed-run tests fail (a "Force timeout after 180s" entry; the late timer replaced `NO_API_KEYS` with `TRANSLATOR_FORCE_TIMEOUT`), and all three pass with the fix. An adversarial review (two independent reviewers) found no defect in the fix; it reproduced a separate, older defect, now recorded as D12 (b): an abort between batches can return `success: true` with untranslated lines, which then get cached. Desktop probe on the repackaged store build: the same event page instance stayed awake past 180 s after a 34-cue translation (a marker set in the background survived every tick), and no red pill, no `ERROR` stage and no "Force timeout" entry appeared.
+
+**Tests**: 936 -> 939 (+3 in `tests/unit/translator-translate.test.js`: a finished run reports no force timeout; a failed run keeps its own failure reason; a hung run still ends with `TRANSLATOR_FORCE_TIMEOUT`). Coverage 88.35 / 73.16 / 86.56 / 91.32. ESLint 0, Prettier clean, both `v0.3.2` ZIPs repackaged `[VERIFY OK]`.
 
 ### [Hotfix] Version 0.3.2, release notes and E2E harness hardening (2026-12-18)
 

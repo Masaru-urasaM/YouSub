@@ -45,7 +45,10 @@ jest.unstable_mockModule('../../src/background/merge-fixer.js', () => ({
   MergeFixer: { fix: fixFn },
 }));
 
-const { translate } = await import('../../src/background/translator.js');
+const { translate, _internals } = await import('../../src/background/translator.js');
+const { Logger } = await import('../../src/shared/logger.js');
+const { PipelineTelemetry } = await import('../../src/shared/pipeline-telemetry.js');
+const { APIManager } = await import('../../src/background/api-manager.js');
 
 // ─── Helpers ──────────────────────────────────────────────────────────
 
@@ -108,9 +111,9 @@ function seedKeys(keys) {
 
 describe('translate() characterization', () => {
   beforeEach(() => {
-    // Fake timers: translate() leaves a force-timeout setTimeout pending after it
-    // resolves (Promise.race does not cancel the loser), and the module registers
-    // a 60s setInterval at load. Virtual timers keep both from hanging Jest.
+    // Fake timers: translate() can leave the 10 s context-summary timer pending after
+    // it resolves (Promise.race does not cancel the loser), and a hung run waits for
+    // the force timeout. Virtual timers keep both from hanging Jest.
     jest.useFakeTimers();
     jest.clearAllMocks();
     chat.mockImplementation(defaultChatImpl());
@@ -517,5 +520,92 @@ describe('translate() characterization', () => {
     const res2 = await translate([seg('Second video line', 0)], 'en', TGT);
     expect(res2.success).toBe(true);
     expect(modelsTried).toEqual([activeFallback]);
+  });
+});
+
+// ─── D11: the force timeout belongs to the run it guards ──────────────
+
+describe('translate() force timeout (D11)', () => {
+  const isForceTimeoutLog = (call) => String(call[1]).startsWith('Force timeout');
+  const isForceTimeoutTelemetry = (call) =>
+    call[1]?.error?.failureReason === 'TRANSLATOR_FORCE_TIMEOUT';
+  let errorSpy;
+  let telemetrySpy;
+  let keysSpy = null;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    chat.mockImplementation(defaultChatImpl());
+    errorSpy = jest.spyOn(Logger, 'error');
+    telemetrySpy = jest.spyOn(PipelineTelemetry, 'update');
+  });
+
+  afterEach(() => {
+    // Restored here, not in the test: a run that never settles must not leave
+    // getValidKeys hanging for the tests that follow.
+    keysSpy?.mockRestore();
+    keysSpy = null;
+    errorSpy.mockRestore();
+    telemetrySpy.mockRestore();
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  test('a finished run reports no force timeout afterwards', async () => {
+    seedKeys([{ provider: 'openai', apiKey: 'd11-done-key', model: 'gpt-4o-mini' }]);
+
+    const result = await translate([seg('Hello', 0)], 'en', TGT, 7, null, null, null, {
+      videoId: 'd11-done',
+    });
+    expect(result.success).toBe(true);
+
+    // Well past the longest force timeout the run could have armed.
+    await jest.advanceTimersByTimeAsync(_internals.MAX_FORCE_TIMEOUT_MS + 1000);
+
+    expect(errorSpy.mock.calls.filter(isForceTimeoutLog)).toEqual([]);
+    expect(telemetrySpy.mock.calls.filter(isForceTimeoutTelemetry)).toEqual([]);
+  });
+
+  test('a run that failed keeps its own failure reason', async () => {
+    seedKeys([]);
+
+    const result = await translate([seg('Hello', 0)], 'en', TGT, 7, null, null, null, {
+      videoId: 'd11-failed',
+    });
+    expect(result.success).not.toBe(true);
+
+    await jest.advanceTimersByTimeAsync(_internals.MAX_FORCE_TIMEOUT_MS + 1000);
+
+    // The late timer used to overwrite NO_API_KEYS with TRANSLATOR_FORCE_TIMEOUT.
+    expect(errorSpy.mock.calls.filter(isForceTimeoutLog)).toEqual([]);
+    expect(telemetrySpy.mock.calls.filter(isForceTimeoutTelemetry)).toEqual([]);
+    expect(telemetrySpy.mock.calls.map((call) => call[1]?.error?.failureReason)).toContain(
+      'NO_API_KEYS'
+    );
+  });
+
+  test('a run that hangs still ends with TRANSLATOR_FORCE_TIMEOUT', async () => {
+    seedKeys([{ provider: 'openai', apiKey: 'd11-hang-key', model: 'gpt-4o-mini' }]);
+    // Hang before the batch loop so no per-batch timeout can end the run first.
+    keysSpy = jest
+      .spyOn(APIManager, 'getValidKeys')
+      .mockImplementation(() => new Promise(() => {}));
+    const forceTimeoutMs = _internals.computeForceTimeoutMs(1);
+
+    const pending = translate([seg('Hello', 0)], 'en', TGT, 7, null, null, null, {
+      videoId: 'd11-hang',
+    });
+    await jest.advanceTimersByTimeAsync(forceTimeoutMs);
+    // A run that never settles fails here with a readable diff, not a Jest timeout.
+    const result = await Promise.race([pending, Promise.resolve('STILL_PENDING')]);
+
+    expect(result).toEqual({ success: false, failureReason: 'TRANSLATOR_FORCE_TIMEOUT' });
+    expect(errorSpy.mock.calls.filter(isForceTimeoutLog)).toEqual([
+      ['Translator', `Force timeout after ${forceTimeoutMs / 1000}s`],
+    ]);
+    expect(telemetrySpy.mock.calls.filter(isForceTimeoutTelemetry)).toEqual([
+      ['d11-hang', { stage: 'ERROR', error: { failureReason: 'TRANSLATOR_FORCE_TIMEOUT' } }],
+    ]);
   });
 });

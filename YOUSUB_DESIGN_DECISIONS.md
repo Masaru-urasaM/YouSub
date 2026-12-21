@@ -702,3 +702,19 @@ Alternatives measured and rejected on mobile web: `/next` with `MWEB` (no transc
 - Rejected: A (no assertions), B (extra binaries and still a second channel for the add-on logs).
 
 **References**: `tests/e2e/README.md`, `tests/e2e/run.js`, `tests/e2e/scenarios.js`, `tests/e2e/lib/`, `tests/unit/e2e-harness.test.js`, Decisions 32–34.
+
+### Decision 36 — Pre-Existing Vietnamese-Language Literals Stay as a Documented Exception (Hotfix v0.3.2)
+
+**Date**: 2026-12-21
+**Status**: RESOLVED (developer decision)
+
+**Problem**: The working rules say code, comments, tests and docs are written in English or Japanese only. The repository already holds Vietnamese-language literals written before that rule (listed under D16): YouTube UI label matching in `src/content/main-world-extractor.js` and a category name in `src/shared/video-context.js`, example placeholders in `src/options/options.html` and `_locales/en/messages.json`, Vietnamese translation fixtures in 8 files under `tests/unit/`, the store showcase `assets/store/showcase.html`, and quotes in `CHANGELOG.md`, `YOUSUB_DESIGN_DECISIONS.md` and `ISSUE.md`. Several are functional: the extractor recognizes YouTube's Vietnamese interface labels, and Vietnamese is a supported target language.
+
+**Options considered**:
+1. **A — Keep them as a documented exception** — Pros: no behavior change; label matching for users with a Vietnamese YouTube interface keeps working; tests keep covering Vietnamese as a target. Cons: the files still contain Vietnamese text.
+2. **B — Rewrite them as `\u` escape sequences** — Pros: same behavior, no Vietnamese letters in the source. Cons: unreadable data, churn in many files and tests, no functional gain.
+3. **C — Remove them** — Pros: the rule holds literally. Cons: breaks label matching for Vietnamese YouTube interfaces and drops test coverage for a supported target language.
+
+**Resolution**: Option A, chosen by the developer. The exception covers only the existing literals listed above, which are functional data, fixtures or historical quotes. Everything newly written (code, comments, tests, docs, commits) stays English or Japanese, and the pre-commit scan applies to added lines. Do not propose B or C again unless the developer asks.
+
+**References**: `DEFERRED.md` (D16 tombstone), `src/content/main-world-extractor.js`, `src/shared/video-context.js`.

@@ -17,15 +17,10 @@
 - **Effort**: Small–Medium.
 - **Revisit**: next milestone, or the first user report.
 
-### D11 — Force-timeout timer outlives a finished translation
-- **What**: `translateSegments` (`src/background/translator.js`) races the work against `setTimeout(forceTimeoutMs)` and never clears the timer. After a successful run it still fires `forceTimeoutMs` after the start (180 s minimum, 600 s maximum): an ERROR `Translator` entry "Force timeout after 180s", an abort of the finished run's controller, and the pipeline telemetry set to `ERROR` / `TRANSLATOR_FORCE_TIMEOUT`. With the session still active the stage pill pops up red (`Extract ✓ 34 cues→TRANSLATOR_FORCE_TIMEOUT`) and auto-hides after 8 s. The timer only fires while the background is awake: on headless desktop Firefox 162 (store build, 2026-12-18) it fired when other activity kept the event page awake (periodic debugger evaluations in the probe; in real use, for example, a translation in another tab or a long translation that ends shortly before the timeout); in a passive run the event page idled out about 30 s after the translation finished and nothing appeared. Same result on the Firefox for Android 162 emulator (store build `0.3.2`, translation started from the drawer, video playing on `m.youtube.com`): the event page stopped about 40 s after the translation finished and no red pill appeared in 215 s. So in normal use the stray timer dies with the idle event page; the visible case needs the background kept awake until `forceTimeoutMs`. Besides the pill, the false ERROR entry misleads anyone reading the JSONL logs. Chrome not measured.
-- **Why deferred**: outside the approved fixes; awaiting the developer's decision on including the fix (clear the timer when the work settles) in `0.3.2`.
-- **Effort**: Small.
-- **Revisit**: before publishing `0.3.2`.
-
 ### D12 — Translator lifecycle suspects (read-only review)
-- (a) Turning Translate off and on quickly on the same video can get the in-flight promise of the stopped run (dedup key `${tabId}_${videoId}_${src}_${tgt}` in `translateSegments`).
-- (b) The review suspected that a run with untranslated lines can be cached; the service worker caches only `success && !hadFallback`, so this needs a targeted test before any change.
+- (a) Turning Translate off and on quickly on the same video can get the in-flight promise of the stopped run (dedup key `${tabId}_${videoId}_${src}_${tgt}` in `translate()`).
+- (b) **Reproduced 2026-12-21** (scratch copy of `src/`, by the D11 review): when the external signal aborts while the batch loop waits between batches (a short pause, 3 s after a rate-limited batch), the loop breaks at the `globalAbort` check with batches still pending. No range is marked failed, the sweep is skipped, and `translate()` returns `success: true, hadFallback: false` with `null` lines (60 segments, abort after the first batch: 10 nulls). On the streaming path the service worker then stores it with `Cache.set` (which does not check for nulls), and later views load it from cache with those lines left in the original language until the TTL ends. The port disconnect that aborts a run (navigation, a new run replacing the port, the content idle watchdog) is the likely trigger in real use (read from the code, not reproduced in a browser). An abort in the middle of a batch is handled (the batch fails, `INCOMPLETE_AFTER_SWEEP`). Not caused or changed by the D11 fix.
+- (c) When the force timeout really fires, the losing work keeps running, then overwrites the `TRANSLATOR_FORCE_TIMEOUT` snapshot with its own final stage; `translate()` also drops the dedup entry while that work still runs, so a repeated request can start a second run (read only).
 - **Effort**: Small–Medium.
 - **Revisit**: next translator change.
 
@@ -53,21 +48,17 @@
 - **Effort**: Medium.
 - **Revisit**: next mobile milestone.
 
-### D16 — Pre-existing Vietnamese-language literals (awaiting the developer's decision)
-- **What**: the rule "no Vietnamese in code, docs or tests" conflicts with existing data: YouTube UI label matching in `src/content/main-world-extractor.js` (4 lines) and a category name in `src/shared/video-context.js`; example placeholders in `src/options/options.html` and `_locales/en/messages.json`; Vietnamese translation fixtures in 8 files under `tests/unit/`; the store showcase `assets/store/showcase.html`; quotes in `CHANGELOG.md`, `YOUSUB_DESIGN_DECISIONS.md` and `ISSUE.md`. Several are functional (label matching, Vietnamese as a target language). Nothing was changed.
-- **Effort**: Small–Medium, depending on the decision.
-- **Revisit**: when the developer decides.
-
-### D17 — Users switched to Transcript-only by the v0.3.1 bug stay switched
-- **What**: in `v0.3.1` the DOM fallback clicked YouSub's own "Transcript" chip, which saved `yousub_source_mode = transcript_only`. `0.3.2` stops the click but does not reset a saved mode. Options: a one-time migration back to Auto, or a release-note line only.
-- **Effort**: Small.
-- **Revisit**: before publishing `0.3.2`.
-
 ---
 
 ## Resolved
 
 > Tombstones kept for traceability (Rule 8 — removed from the active list above).
+
+- **D11** — Force-timeout timer outlived a finished translation. **Resolved 2026-12-21** (in `0.3.2`, developer decision): `_translateInternal` in `src/background/translator.js` keeps the timer id and clears it when the race settles, so a finished run no longer logs "Force timeout after 180s" or sets `ERROR` / `TRANSLATOR_FORCE_TIMEOUT` later. Two tests in `tests/unit/translator-translate.test.js` (the finished-run test failed on the old code); a desktop probe kept the same event page awake past 180 s on the store build with no false error.
+
+- **D16** — Pre-existing Vietnamese-language literals. **Resolved 2026-12-21 (developer decision)**: kept as they are, as a documented exception (Decision 36 in `YOUSUB_DESIGN_DECISIONS.md`). Several are functional (YouTube UI label matching, Vietnamese as a target language in tests).
+
+- **D17** — removed 2026-12-21 at the developer's request (a Source saved as Transcript-only by the `v0.3.1` bug is reset by hand; the `v0.3.2` release notes tell users how).
 
 - **D8** — Detect transcript source language via `LanguageDetector` (replace conservative single-track heuristic for `src === 'auto'`). **Resolved 2026-12-03**: updated `buildRoughTranslateDelegate(tabId, src)` in `src/background/translator-quality.js` to allow `src === 'auto'` through when `tabId` is present, and implemented strictly opportunistic on-device `LanguageDetector` resolution (`availability() === 'available'`, cached `create()` promise, 20-line / 1000-char sample, `confidence >= 0.7`, rejecting `'und'` and same-as-target detections, zero in-path model downloads, fail-open all-null on unavailability/error) in `src/content/main-world-translator.js`. Expanded `tests/unit/main-world-translator.test.js` (+4 tests) and updated `tests/unit/rough-delegate.test.js` + `tests/unit/translator-translate.test.js`.
 

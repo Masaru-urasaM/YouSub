@@ -306,6 +306,9 @@ async function _translateInternal(
   }
 
   const forceTimeoutMs = computeForceTimeoutMs(segments.length);
+  // Cleared when the race settles: a timer left running after the work wins would still
+  // fire later and report a false TRANSLATOR_FORCE_TIMEOUT for the finished run (D11).
+  let forceTimer = null;
   return await Promise.race([
     (async () => {
       try {
@@ -837,8 +840,8 @@ async function _translateInternal(
         return { success: false, failureReason: 'TRANSLATOR_CRASH', error: err.message };
       }
     })(),
-    new Promise((resolve) =>
-      setTimeout(() => {
+    new Promise((resolve) => {
+      forceTimer = setTimeout(() => {
         Logger.error('Translator', `Force timeout after ${forceTimeoutMs / 1000}s`);
         globalAbort.abort();
         if (videoId) {
@@ -848,9 +851,9 @@ async function _translateInternal(
           });
         }
         resolve({ success: false, failureReason: 'TRANSLATOR_FORCE_TIMEOUT' });
-      }, forceTimeoutMs)
-    ),
-  ]);
+      }, forceTimeoutMs);
+    }),
+  ]).finally(() => clearTimeout(forceTimer));
 }
 
 /**
