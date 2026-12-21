@@ -1,6 +1,6 @@
 # YouSub — Active TODO
 
-> **Updated**: 2026-12-21 · **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and publishing** (**977/977** tests green across **62** suites, E2E 4/4 on the Android emulator, a real Galaxy S24 FE and desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`)
+> **Updated**: 2026-12-21 · **Status**: **`v0.3.1` Shipped**; **`v0.3.2` submitted for store review (2026-12-21)** (**977/977** tests green across **62** suites, E2E 4/4 on the Android emulator, a real Galaxy S24 FE and desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`)
 > **Canonical Docs**: [`CLAUDE.md`](CLAUDE.md) · [`ROADMAP.md`](ROADMAP.md) · [`ROADMAP_DONE.md`](ROADMAP_DONE.md) · [`YOUSUB_PROJECT_SPEC.md`](YOUSUB_PROJECT_SPEC.md) · [`YOUSUB_DESIGN_DECISIONS.md`](YOUSUB_DESIGN_DECISIONS.md)
 
 ---
@@ -33,7 +33,7 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 - [x] Review the release notes again after H9–H11: kept unchanged (developer decision). DONE 2026-12-21.
 - [x] Phone check on the final build: 8/8 on the Galaxy S24 FE in Firefox Beta 163, `autostart-from-cache` 5/5 (`20261221-040345-android`). DONE 2026-12-21.
 - [x] Check on the phone: E2E 4/4 on a Galaxy S24 FE in Firefox Beta 163 (`20261221-015537-android`); the last run was 3/4 because the harness missed the COMPLETE pill (D19). DONE 2026-12-21.
-- [ ] Merge `hotfix/v0.3.2-mobile-transcript` into `master`, push, publish.
+- [x] Merge `hotfix/v0.3.2-mobile-transcript` into `master`, push, publish: `master` `1604d2d` pushed (GitHub CI green); Firefox AMO Version ID `6897260` (unreviewed) and Chrome Web Store `PENDING_REVIEW`. DONE 2026-12-21.
 
 ---
 

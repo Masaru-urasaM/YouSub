@@ -2,7 +2,7 @@
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
 > **Last updated**: 2026-12-21
-> **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and store publishing** (**977/977 tests** across **62 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`, E2E 4/4 on the Firefox for Android emulator, on a real Galaxy S24 FE (Firefox Beta) and on headless desktop Firefox). All completed phases (`0–99` through the `v0.3.2` hotfix) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Status**: **`v0.3.1` Shipped**; **`v0.3.2` submitted for store review (2026-12-21)** (**977/977 tests** across **62 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`, E2E 4/4 on the Firefox for Android emulator, on a real Galaxy S24 FE (Firefox Beta) and on headless desktop Firefox). All completed phases (`0–99` through the `v0.3.2` hotfix) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -27,20 +27,9 @@
 
 ## Active Milestone Queue
 
-### `v0.3.2` — developer review and store publishing (branch `hotfix/v0.3.2-mobile-transcript`)
+No active milestone. `v0.3.2` (hotfix H1–H11 and developer steps R1–R4) is done and archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md): merged into `master` (`1604d2d`), pushed (GitHub CI green) and submitted to both stores on 2026-12-21. Store review is pending: Firefox AMO Version ID `6897260` (`unreviewed`) and Chrome Web Store `PENDING_REVIEW` (`0.3.1` stays live until approval).
 
-The hotfix itself (H1–H11, including the developer's additions of 2026-12-21: D12 (b), D18 and the D19 measurement) is done and archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
-
-Developer steps:
-
-| Step | Work | Status |
-|------|------|--------|
-| R1 | Decide on the open items: D11 fixed in `0.3.2`; D16 kept as an exception (Decision 36); D17 dropped (reset by hand) — see [`DEFERRED.md`](DEFERRED.md) | DONE (2026-12-21) |
-| R2 | Review the `v0.3.2` release notes in `scripts/amo-metadata.json` | DONE (2026-12-21: approved as drafted; reviewed again after H9–H11 and kept unchanged) |
-| R3 | Check on the developer's phone (temporary install over USB, or after publishing) | DONE (2026-12-21: Galaxy S24 FE, Firefox Beta 163, E2E 4/4 in `20261221-015537-android`; the last run `20261221-023542-android` was 3/4: the harness missed the COMPLETE pill, see D19); new run on the final build DONE (2026-12-21, `20261221-040345-android`: 8/8, `autostart-from-cache` 5/5) |
-| R4 | Merge the branch into `master`, push, publish (`npm run publish:*`) | PENDING (developer) |
-
-All earlier milestones (`M1–M10`), post-release updates through `v0.3.1` and the `v0.3.2` hotfix (H1–H8) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+All earlier milestones (`M1–M10`), post-release updates through `v0.3.1` and `v0.3.2` (hotfix H1–H11, developer steps R1–R4) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 - **Deferred (Trigger-Gated)**: `D10` and `D12–D15` (found during the `v0.3.2` investigation and the phone check) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9`, `D11`, `D12 (b)`, `D16`, `D18` and `D19` are resolved; `D17` was dropped.
 - **Optional Post-Release Tasks**: See [`TODO.md`](TODO.md).
