@@ -2,7 +2,7 @@
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
 > **Last updated**: 2026-12-21
-> **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and store publishing** (**949/949 tests** across **62 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`, E2E 4/4 on the Firefox for Android emulator, on a real Galaxy S24 FE (Firefox Beta) and on headless desktop Firefox). All completed phases (`0–99` through the `v0.3.2` hotfix) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and store publishing** (**954/954 tests** across **62 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`, E2E 4/4 on the Firefox for Android emulator, on a real Galaxy S24 FE (Firefox Beta) and on headless desktop Firefox). All completed phases (`0–99` through the `v0.3.2` hotfix) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -29,13 +29,21 @@
 
 ### `v0.3.2` — developer review and store publishing (branch `hotfix/v0.3.2-mobile-transcript`)
 
-The hotfix itself (H1–H8) is done and archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md). Remaining steps belong to the developer:
+The hotfix itself (H1–H8) is done and archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md). On 2026-12-21 the developer added H9–H11 (fix D12 (b) and D18 in `0.3.2`, log and measure D19) and asked for a new phone run on the rebuilt package. Steps:
+
+| Step | Work | Status |
+|------|------|--------|
+| H9 | D12 (b): a run stopped between batches is no longer reported as a success or cached; old cache entries with missing lines are dropped on read (Decision 37) | DONE (2026-12-21) |
+| H10 | D18: a key rejected with HTTP 401 is skipped for the rest of the run (403: that model only); streaming errors carry the HTTP status | PENDING |
+| H11 | D19: log every auto-start step to the JSONL log, repackage, measure on the emulator and the phone, then propose the fix | PENDING |
+
+Developer steps:
 
 | Step | Work | Status |
 |------|------|--------|
 | R1 | Decide on the open items: D11 fixed in `0.3.2`; D16 kept as an exception (Decision 36); D17 dropped (reset by hand) — see [`DEFERRED.md`](DEFERRED.md) | DONE (2026-12-21) |
-| R2 | Review the `v0.3.2` release notes in `scripts/amo-metadata.json` | DONE (2026-12-21, approved as drafted) |
-| R3 | Check on the developer's phone (temporary install over USB, or after publishing) | DONE (2026-12-21: Galaxy S24 FE, Firefox Beta 163, E2E 4/4 in `20261221-015537-android`; the last run `20261221-023542-android` was 3/4 because of the pre-existing D19) |
+| R2 | Review the `v0.3.2` release notes in `scripts/amo-metadata.json` | RE-OPENED (2026-12-21: approved as drafted, to be reviewed again after H9–H10) |
+| R3 | Check on the developer's phone (temporary install over USB, or after publishing) | DONE (2026-12-21: Galaxy S24 FE, Firefox Beta 163, E2E 4/4 in `20261221-015537-android`; the last run `20261221-023542-android` was 3/4 because of the pre-existing D19); a new run on the rebuilt package is PENDING (approved 2026-12-21) |
 | R4 | Merge the branch into `master`, push, publish (`npm run publish:*`) | PENDING (developer) |
 
 All earlier milestones (`M1–M10`), post-release updates through `v0.3.1` and the `v0.3.2` hotfix (H1–H8) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).

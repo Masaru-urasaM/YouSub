@@ -1,6 +1,6 @@
 # YouSub — Active TODO
 
-> **Updated**: 2026-12-21 · **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and publishing** (**949/949** tests green across **62** suites, E2E 4/4 on the Android emulator, a real Galaxy S24 FE and desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`)
+> **Updated**: 2026-12-21 · **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and publishing** (**954/954** tests green across **62** suites, E2E 4/4 on the Android emulator, a real Galaxy S24 FE and desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`)
 > **Canonical Docs**: [`CLAUDE.md`](CLAUDE.md) · [`ROADMAP.md`](ROADMAP.md) · [`ROADMAP_DONE.md`](ROADMAP_DONE.md) · [`YOUSUB_PROJECT_SPEC.md`](YOUSUB_PROJECT_SPEC.md) · [`YOUSUB_DESIGN_DECISIONS.md`](YOUSUB_DESIGN_DECISIONS.md)
 
 ---
@@ -22,11 +22,16 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 - [x] **H6** — Bump to `0.3.2`; release docs (AMO release-notes draft in `scripts/amo-metadata.json`). DONE 2026-12-18.
 - [x] **H7** — D11: clear the translator force timeout when a run settles (no false `TRANSLATOR_FORCE_TIMEOUT` after a finished run). DONE 2026-12-21.
 - [x] **H8** — Phone check on a Galaxy S24 FE; unit tests for the last untested hotfix paths; the E2E render check no longer passes on a line drawn over an ad. DONE 2026-12-21.
+- [x] **H9** — D12 (b): a run stopped between batches is reported as `ABORTED` and never cached; cached entries with missing lines are dropped on read (Decision 37). DONE 2026-12-21.
+- [ ] **H10** — D18: skip a key rejected with HTTP 401 for the rest of the run (403: that model only); streaming errors carry the HTTP status.
+- [ ] **H11** — D19: log every auto-start step, repackage, measure on the emulator and the phone, then propose the fix.
 
 #### Next — developer
 
 - [x] Decide on D11, D17 and D16: D11 fixed in `0.3.2` (H7); D16 kept as an exception (Decision 36); D17 dropped (reset by hand). DONE 2026-12-21.
 - [x] Review the `v0.3.2` release notes in `scripts/amo-metadata.json`. Approved as drafted, 2026-12-21.
+- [ ] Review the release notes again after H9–H10.
+- [ ] Phone check on the rebuilt package (approved 2026-12-21).
 - [x] Check on the phone: E2E 4/4 on a Galaxy S24 FE in Firefox Beta 163 (`20261221-015537-android`); the last run was 3/4 because of the pre-existing, intermittent D19. DONE 2026-12-21.
 - [ ] Merge `hotfix/v0.3.2-mobile-transcript` into `master`, push, publish.
 

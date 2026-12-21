@@ -609,3 +609,90 @@ describe('translate() force timeout (D11)', () => {
     ]);
   });
 });
+
+// ─── D12 (b): a run stopped between two batches is not a finished translation ─
+
+describe('translate() stopped between batches (D12 b)', () => {
+  let telemetrySpy;
+  let warnSpy;
+
+  // Stages a run wrote for its video. emitTelemetry() passes an updater function, other
+  // writes pass a patch object.
+  const stagesWritten = () =>
+    telemetrySpy.mock.calls.map((call) =>
+      typeof call[1] === 'function' ? call[1]({}).stage : call[1]?.stage
+    );
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    chat.mockImplementation(defaultChatImpl());
+    telemetrySpy = jest.spyOn(PipelineTelemetry, 'update');
+    warnSpy = jest.spyOn(Logger, 'warn');
+  });
+
+  afterEach(() => {
+    telemetrySpy.mockRestore();
+    warnSpy.mockRestore();
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  // Two lines per batch, set on the key (not the batch-size constant): 4 lines -> 2 batches.
+  const twoBatchKey = (apiKey) => ({
+    provider: 'openai',
+    apiKey,
+    model: 'gpt-4o-mini',
+    maxLinesPerBatch: 2,
+  });
+  const fourLines = () => [seg('One', 0), seg('Two', 1000), seg('Three', 2000), seg('Four', 3000)];
+
+  test('a stop between batches ends the run as ABORTED, with the missing lines left null', async () => {
+    seedKeys([twoBatchKey('d12b-stop-key')]);
+    const ac = new AbortController();
+    // The port disconnects (navigation, a new run) right after the first batch arrives,
+    // while the loop waits before the second batch.
+    const onBatchComplete = jest.fn(() => ac.abort());
+
+    const pending = translate(fourLines(), 'en', TGT, 7, onBatchComplete, ac.signal, null, {
+      videoId: 'd12b-stop',
+    });
+    await jest.advanceTimersByTimeAsync(1000);
+    const result = await pending;
+
+    expect(onBatchComplete).toHaveBeenCalledTimes(1);
+    expect(batchCallCount()).toBe(1);
+    expect(result).toMatchObject({ success: false, failureReason: 'ABORTED' });
+    expect(result.translated).toEqual(['JA:One', 'JA:Two', null, null]);
+    // A stopped run claims no terminal stage for the video: no COMPLETE (it is not
+    // complete) and no ERROR (nothing failed; a replacement run may own the video now).
+    expect(stagesWritten()).not.toContain('COMPLETE');
+    expect(stagesWritten()).not.toContain('ERROR');
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Translator',
+      '[ABORTED] Run stopped with 1 of 2 batch(es) not translated.',
+      { videoId: 'd12b-stop', doneBatches: 1, totalBatches: 2 }
+    );
+  });
+
+  test('a stop after the last batch keeps the finished translation', async () => {
+    seedKeys([twoBatchKey('d12b-late-key')]);
+    const ac = new AbortController();
+    let completed = 0;
+    const onBatchComplete = jest.fn(() => {
+      completed += 1;
+      if (completed === 2) ac.abort();
+    });
+
+    const pending = translate(fourLines(), 'en', TGT, 7, onBatchComplete, ac.signal, null, {
+      videoId: 'd12b-late',
+    });
+    await jest.advanceTimersByTimeAsync(1000);
+    const result = await pending;
+
+    expect(result.success).toBe(true);
+    expect(result.failureReason).toBeUndefined();
+    expect(result.translated).toEqual(['JA:One', 'JA:Two', 'JA:Three', 'JA:Four']);
+    expect(stagesWritten()).toContain('COMPLETE');
+  });
+});

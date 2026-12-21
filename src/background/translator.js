@@ -806,17 +806,34 @@ async function _translateInternal(
         stats.verification = { ...verificationTotals };
         Logger.info('Translator', '[CHECKPOINT 6] Translation pipeline complete.');
 
-        const succeeded = anyBatchSucceeded && !incompleteAfterSweep;
+        // D12 (b): a run is a success only when every batch is translated. A stop
+        // (port disconnect, force timeout) between two batches leaves later batches
+        // PENDING with null lines and no failed range, so the sweep alone cannot tell.
+        const doneBatches = batches.filter((b) => b.status === 'DONE').length;
+        const aborted = globalAbort.signal.aborted;
+        const succeeded = anyBatchSucceeded && doneBatches === batches.length;
         const failureReason = succeeded
           ? undefined
-          : incompleteAfterSweep
-            ? 'INCOMPLETE_AFTER_SWEEP'
-            : 'ALL_BATCHES_FAILED';
+          : aborted
+            ? 'ABORTED'
+            : incompleteAfterSweep
+              ? 'INCOMPLETE_AFTER_SWEEP'
+              : 'ALL_BATCHES_FAILED';
 
-        emitTelemetry(succeeded ? 'COMPLETE' : 'ERROR', {
-          sink: { syncedCues: completedCueCount, totalCues: totalLines },
-          ...(failureReason ? { error: { failureReason } } : {}),
-        });
+        if (failureReason === 'ABORTED') {
+          // No terminal stage: nothing failed, and a replacement run (or the force
+          // timeout) may already own this video's snapshot.
+          Logger.warn(
+            'Translator',
+            `[ABORTED] Run stopped with ${batches.length - doneBatches} of ${batches.length} batch(es) not translated.`,
+            { videoId, doneBatches, totalBatches: batches.length }
+          );
+        } else {
+          emitTelemetry(succeeded ? 'COMPLETE' : 'ERROR', {
+            sink: { syncedCues: completedCueCount, totalCues: totalLines },
+            ...(failureReason ? { error: { failureReason } } : {}),
+          });
+        }
 
         return {
           success: succeeded,

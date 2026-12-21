@@ -1,5 +1,6 @@
 import { jest } from '@jest/globals';
-import { Cache } from '../../src/background/cache.js';
+import { Cache, CACHE_SCHEMA_VERSION } from '../../src/background/cache.js';
+import { Logger } from '../../src/shared/logger.js';
 
 describe('Cache Module', () => {
   beforeEach(async () => {
@@ -207,5 +208,68 @@ describe('Cache Module', () => {
       expect(await Cache.get('vid_style', 'en', 'vi')).toBeNull();
       expect(await Cache.get('vid_style', 'en', 'vi', 'technical_1a2b3c')).toBeNull();
     });
+  });
+});
+
+describe('Cache: translations with missing lines (D12 b)', () => {
+  const key = 'yousub_vcache_vid_gap_en_vi';
+  let warnSpy;
+
+  beforeEach(async () => {
+    jest.clearAllMocks();
+    await chrome.storage.local.clear();
+    warnSpy = jest.spyOn(Logger, 'warn');
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+  });
+
+  test('set() refuses a translation with missing (null) lines', async () => {
+    await Cache.set('vid_gap', 'en', 'vi', ['one', 'two', null, null]);
+
+    const stored = await chrome.storage.local.get([key, 'yousub_vcache_metadata']);
+    expect(stored[key]).toBeUndefined();
+    expect(stored.yousub_vcache_metadata).toBeUndefined();
+    expect(warnSpy).toHaveBeenCalledWith('Cache', 'Not caching a translation with missing lines', {
+      videoId: 'vid_gap',
+      sl: 'en',
+      tl: 'vi',
+      missingLines: 2,
+      totalLines: 4,
+    });
+  });
+
+  test('set() still stores a complete translation, empty strings included', async () => {
+    await Cache.set('vid_gap', 'en', 'vi', ['one', '', 'three']);
+    expect(await Cache.get('vid_gap', 'en', 'vi')).toEqual(['one', '', 'three']);
+  });
+
+  test('get() treats an entry with missing lines (written before the fix) as a miss and removes it', async () => {
+    await chrome.storage.local.set({
+      [key]: {
+        videoId: 'vid_gap',
+        sl: 'en',
+        tl: 'vi',
+        version: CACHE_SCHEMA_VERSION,
+        timestamp: Date.now(),
+        translated: ['one', 'two', null, null],
+      },
+      yousub_vcache_metadata: {
+        keys: [{ key, videoId: 'vid_gap', sl: 'en', tl: 'vi', lastUsed: Date.now() }],
+      },
+    });
+
+    expect(await Cache.get('vid_gap', 'en', 'vi')).toBeNull();
+
+    const stored = await chrome.storage.local.get([key, 'yousub_vcache_metadata']);
+    expect(stored[key]).toBeUndefined();
+    expect(stored.yousub_vcache_metadata.keys).toEqual([]);
+    // The auto-start probe stops matching once the entry is gone.
+    expect(await Cache.hasAnyForVideoTarget('vid_gap', 'vi')).toBe(false);
+    expect(warnSpy).toHaveBeenCalledWith(
+      'Cache',
+      'Cache INCOMPLETE for vid_gap (en->vi): 2 of 4 lines missing, entry removed'
+    );
   });
 });

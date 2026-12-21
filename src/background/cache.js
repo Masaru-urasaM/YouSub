@@ -14,6 +14,15 @@ const MAX_ENTRIES = 100;
 const TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const CACHE_SCHEMA_VERSION = 2;
 
+/**
+ * Lines with no translation (null/undefined). An empty string is a translation.
+ * A non-array payload counts as one missing line, so it is never served.
+ */
+function countMissingLines(translated) {
+  if (!Array.isArray(translated)) return 1;
+  return translated.filter((line) => line === null || line === undefined).length;
+}
+
 function buildCacheKey(videoId, sl, tl, variant = '') {
   const base = `${CACHE_PREFIX}${videoId}_${sl}_${tl}`;
   return variant ? `${base}_${variant}` : base;
@@ -52,6 +61,18 @@ export const Cache = {
         Logger.info(
           'Cache',
           `Cache STALE schema (v${data.version || 1} < v${CACHE_SCHEMA_VERSION}) for ${videoId} (${sl}->${tl})`
+        );
+        await this.remove(videoId, sl, tl, variant);
+        return null;
+      }
+
+      // D12 (b): before 0.3.2 a run stopped between batches could be stored with
+      // null lines; serving it would leave those lines untranslated until the TTL.
+      const missing = countMissingLines(data.translated);
+      if (missing > 0) {
+        Logger.warn(
+          'Cache',
+          `Cache INCOMPLETE for ${videoId} (${sl}->${tl}): ${missing} of ${Array.isArray(data.translated) ? data.translated.length : 0} lines missing, entry removed`
         );
         await this.remove(videoId, sl, tl, variant);
         return null;
@@ -112,6 +133,20 @@ export const Cache = {
    */
   async set(videoId, sl, tl, translated, variant = '') {
     if (!videoId || !translated || translated.length === 0) return;
+
+    // D12 (b): never store a translation with missing lines; it would be served as
+    // complete on every later view.
+    const missingLines = countMissingLines(translated);
+    if (missingLines > 0) {
+      Logger.warn('Cache', 'Not caching a translation with missing lines', {
+        videoId,
+        sl,
+        tl,
+        missingLines,
+        totalLines: translated.length,
+      });
+      return;
+    }
 
     const key = buildCacheKey(videoId, sl, tl, variant);
     const now = Date.now();

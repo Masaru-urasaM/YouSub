@@ -718,3 +718,26 @@ Alternatives measured and rejected on mobile web: `/next` with `MWEB` (no transc
 **Resolution**: Option A, chosen by the developer. The exception covers only the existing literals listed above, which are functional data, fixtures or historical quotes. Everything newly written (code, comments, tests, docs, commits) stays English or Japanese, and the pre-commit scan applies to added lines. Do not propose B or C again unless the developer asks.
 
 **References**: `DEFERRED.md` (D16 tombstone), `src/content/main-world-extractor.js`, `src/shared/video-context.js`.
+
+---
+
+### Decision 37 — A Stopped Translation Run Is Not a Result (Hotfix v0.3.2, D12 b)
+
+**Date**: 2026-12-21
+**Status**: RESOLVED (developer decision)
+
+**Problem**: When the external signal stopped a run while the batch loop waited between two batches (the port disconnects on navigation or when a new run replaces it; the force timeout also aborts), `_translateInternal` broke out of the loop with batches still `PENDING`. No range was marked failed, so the sweep had nothing to do, and the run returned `success: true` with `null` lines. The streaming path cached it with `Cache.set`, and every later view served those lines untranslated until the 30-day TTL ran out. Entries written that way may already exist on users' devices.
+
+**Options considered**:
+1. **Success only when every batch is `DONE`; a stopped run returns `ABORTED`** — Pros: states the real invariant instead of inferring it from failed ranges; also covers any other path that leaves a batch unprocessed. Cons: a new failure reason (only the service worker sees it; the port is already gone).
+2. **Mark pending batches as failed ranges when the loop breaks** — Pros: reuses `INCOMPLETE_AFTER_SWEEP`. Cons: mislabels a stop as a translation failure, and the sweep is skipped on abort anyway.
+3. **Cache guard only** — Pros: one place. Cons: the run would still report success and `COMPLETE` to telemetry.
+For old entries: (a) treat an entry with missing lines as a miss on read, or (b) guard writes only.
+
+**Resolution**: Option 1 plus a write guard and a read guard, with (a) for old entries (developer's choice).
+- `translator.js`: `succeeded = anyBatchSucceeded && every batch DONE`; when the run was aborted the reason is `ABORTED` (it takes precedence over `INCOMPLETE_AFTER_SWEEP`). An aborted run writes **no terminal telemetry stage**: not `COMPLETE` (it is not), and not `ERROR` (nothing failed, and a replacement run or the force-timeout snapshot may own the video by then). This matches the Gemini fallback path, which skips the `ERROR` stage for `ABORTED`. It logs `[ABORTED] Run stopped with N of M batch(es) not translated.` A stop after the last batch keeps the finished result.
+- `cache.js`: `Cache.set` refuses a translation with `null`/`undefined` lines (one place for both service-worker callers). `Cache.get` treats such an entry as a miss and removes it with its metadata, like an expired or old-schema entry; the video is translated once more. `hasAnyForVideoTarget` still reads only the metadata index (by design it does not open entries), so a damaged entry can trigger one auto-start, which then translates again. An empty string remains a valid line.
+- Rejected: option 2 (wrong label) and option 3 alone (wrong result and telemetry).
+
+**References**: `src/background/translator.js`, `src/background/cache.js`, `tests/unit/translator-translate.test.js`, `tests/unit/cache.test.js`, `DEFERRED.md` (D12).
+
