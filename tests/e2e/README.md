@@ -11,7 +11,7 @@ End-to-end checks that drive a real Firefox over the Remote Debugging Protocol (
 | Id | What it proves |
 | --- | --- |
 | `translate-and-render` | Translate is started **before the first play** (Android: real taps on the FAB and the drawer button). The pipeline completes, then play. The `Extractor` log shows `transcriptClient: WEB`, `get_panel` 200 and `strategy: innertube` (H1). A translated line renders. On `m.youtube.com` the placeholder `<video>` is swapped on the first play and `SyncEngine` follows it (H4). On desktop, nothing is adopted without a swap. |
-| `autostart-from-cache` | Translation is already on and a cached translation exists. The pipeline auto-starts on page load (before play on Android), then play renders subtitles and `SyncEngine` follows the swap (H4). Skipped when no cache exists, so run it after `translate-and-render`. |
+| `autostart-from-cache` | Translation is already on and a cached translation exists. The pipeline auto-starts on page load (before play on Android), then play renders subtitles and `SyncEngine` follows the swap (H4). Skipped when no cache exists, so run it after `translate-and-render`. The auto-start steps of the page load (`AutoStart` / `VideoBinder` log entries) are logged under the `D19` tag; if the pipeline has not finished after 25 s they are read at once, before the idle event page stops. |
 | `no-subtitles-retry-dismiss` | A video without subtitles gives the `no-subtitles` toast with Retry and ✕. The pill shows `Extract ✗` and auto-hides while the toast stays (H2). Retry re-runs the extraction, and ✕ removes both toast and pill (H3). The source mode stays Auto: YouSub never clicks its own chips (H1). |
 | `invalid-key-retry-dismiss` | An invalid key gives a sticky `translation-failed` toast with Retry and ✕; this run's session log shows one rejection, no further provider errors and no sweep rounds (D18); still shown after 25 s, while the pill auto-hides. After the key is fixed, Retry translates. A second failure is closed with ✕, which removes toast and pill without touching playback (H2, H3). |
 
@@ -34,6 +34,7 @@ npm run e2e:desktop                 # headless desktop Firefox, temporary profil
 | `--port <n>` | `6100` / `6200` | Local RDP port (adb forward on Android, debugger server on desktop). |
 | `--build <zip\|dir>` | `dist/yousub-v<manifest version>-firefox.zip` | Build to install as a temporary add-on. |
 | `--scenario a,b` | all | Run some scenarios only (`--list` prints them). |
+| `--repeat <id>=<n>` | off | Run one selected scenario n times (1-50) in the same browser session, for intermittent failures; later runs are labelled `<id>-r2`, `<id>-r3`, ... |
 | `--provider groq\|anthropic` | `groq` | `anthropic` uses `API_CLAUDE_1` with `claude-haiku-5-5` (paid). |
 | `--captioned <id>` / `--captionless <id>` | `v_qHWgmsPrw` / `jX6kn9_U8qk` | Live videos used by the scenarios. Change them if YouTube changes them. |
 | `--firefox <path>` | auto | Desktop Firefox binary (or `FIREFOX_BIN`). |
@@ -96,4 +97,6 @@ A real phone over USB works the same way, with these differences:
 
 - The run depends on live YouTube and the live provider: a video can lose or gain captions, and an ad can play before the video. YouSub currently draws subtitles over ads (pre-existing, `D10` in `DEFERRED.md`), so the render check waits up to 120 s for an ad to end, checks a line while the main video plays and logs a `D10` warning when an ad came first.
 - The MV3 event page stops after about 30 s idle. Each scenario therefore starts by reloading the add-on, which starts the event page and empties the session log. Mid-scenario reads wait until the content script wakes the event page again.
+- The COMPLETE stage pill hides itself 2.5 s after it appears, and a cached translation completes about 0.6 s after the page starts, so a poll can miss the pill (this was D19). A pipeline end therefore also counts when a COMPLETE or ERROR telemetry snapshot (`yousub_pipeline_<videoId>`) newer than the one read before the run appears; `autostart-from-cache` then checks in the session log that this page load found the cache and started the pipeline, and that the snapshot was written after this page load began (Decision 39). The `D19` log entry `Pipeline end seen` says whether the pill or the snapshot ended the wait.
+- The first Firefox start after an emulator boots can hang on a blank page with no debugger socket. When the harness started that Firefox itself and its socket is missing after 20 s, it stops and restarts it once (emulators only; on a phone a missing socket means the setting is off).
 - Desktop runs do not take screenshots.

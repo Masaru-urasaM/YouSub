@@ -17,7 +17,13 @@ import {
   declineNativePrompts,
   findNativePrompts,
   stripSubtitleText,
+  autoStartTrail,
+  pipelineEndedOnPage,
+  isNewTerminalSnapshot,
+  summarizeSnapshot,
+  lastPageLoad,
 } from '../e2e/lib/yousub.js';
+import { expandScenarioPlan, parseRepeatSpec, MAX_REPEAT } from '../e2e/lib/run-plan.js';
 
 /**
  * Hotfix v0.3.2 (H5): pure helpers of the Firefox E2E harness (tests/e2e). The harness
@@ -500,5 +506,214 @@ describe('native prompts over the page', () => {
     declineNativePrompts(adb, fakeReport(), [node('Not now', 0, 0, 10, 10)]);
     expect(adb.uiNodes).not.toHaveBeenCalled();
     expect(adb.tap).not.toHaveBeenCalled(); // a decline button alone is not a known prompt
+  });
+});
+
+describe('run plan: --repeat (D19 measurement)', () => {
+  const scenarios = [{ id: 'translate-and-render' }, { id: 'autostart-from-cache' }];
+
+  test('parses <id>=<count> and rejects anything else', () => {
+    expect(parseRepeatSpec('autostart-from-cache=10')).toEqual({
+      id: 'autostart-from-cache',
+      count: 10,
+    });
+    expect(() => parseRepeatSpec('autostart-from-cache')).toThrow('<scenario id>=<count>');
+    expect(() => parseRepeatSpec('autostart-from-cache=0')).toThrow(`1-${MAX_REPEAT}`);
+    expect(() => parseRepeatSpec(`autostart-from-cache=${MAX_REPEAT + 1}`)).toThrow(
+      `1-${MAX_REPEAT}`
+    );
+  });
+
+  test('repeats only the named scenario, in place, with distinct labels', () => {
+    const plan = expandScenarioPlan(scenarios, { id: 'autostart-from-cache', count: 3 });
+    expect(plan.map((p) => [p.scenario.id, p.label])).toEqual([
+      ['translate-and-render', 'translate-and-render'],
+      ['autostart-from-cache', 'autostart-from-cache'],
+      ['autostart-from-cache', 'autostart-from-cache-r2'],
+      ['autostart-from-cache', 'autostart-from-cache-r3'],
+    ]);
+  });
+
+  test('without --repeat every scenario runs once; an unselected id is an error', () => {
+    expect(expandScenarioPlan(scenarios).map((p) => p.label)).toEqual([
+      'translate-and-render',
+      'autostart-from-cache',
+    ]);
+    expect(() =>
+      expandScenarioPlan(scenarios, { id: 'invalid-key-retry-dismiss', count: 2 })
+    ).toThrow('not among the selected scenarios');
+  });
+});
+
+describe('auto-start trail from the session log (D19)', () => {
+  const at = (ms) => new Date(Date.UTC(2026, 11, 21, 3, 0, 0, ms)).toISOString();
+
+  test('keeps the auto-start steps in order, timed from the first, without the video id', () => {
+    const entries = [
+      { ts: at(0), level: 'INFO', tag: 'Translator', msg: 'unrelated' },
+      { ts: at(100), level: 'INFO', tag: 'AutoStart', msg: 'Watch page entered', videoId: 'v1' },
+      {
+        ts: at(400),
+        level: 'DEBUG',
+        tag: 'VideoBinder',
+        msg: 'Video element found',
+        via: 'observer',
+        waitedMs: 300,
+        readyState: 0,
+      },
+      {
+        ts: at(450),
+        level: 'INFO',
+        tag: 'AutoStart',
+        msg: 'Settings read',
+        videoId: 'v1',
+        enabled: true,
+        autostartFlag: false,
+      },
+      {
+        ts: at(900),
+        level: 'INFO',
+        tag: 'Pipeline',
+        msg: 'Subtitle pipeline started',
+        videoId: 'v1',
+        sourceMode: 'auto',
+      },
+      { ts: at(950), level: 'ERROR', tag: 'Pipeline', msg: 'Subtitle pipeline crashed' },
+    ];
+
+    expect(autoStartTrail(entries)).toEqual([
+      { atMs: 0, level: 'INFO', tag: 'AutoStart', msg: 'Watch page entered' },
+      {
+        atMs: 300,
+        level: 'DEBUG',
+        tag: 'VideoBinder',
+        msg: 'Video element found',
+        via: 'observer',
+        waitedMs: 300,
+        readyState: 0,
+      },
+      {
+        atMs: 350,
+        level: 'INFO',
+        tag: 'AutoStart',
+        msg: 'Settings read',
+        enabled: true,
+        autostartFlag: false,
+      },
+      {
+        atMs: 800,
+        level: 'INFO',
+        tag: 'Pipeline',
+        msg: 'Subtitle pipeline started',
+        sourceMode: 'auto',
+      },
+    ]);
+  });
+
+  test('an empty or missing log gives an empty trail', () => {
+    expect(autoStartTrail([])).toEqual([]);
+    expect(autoStartTrail(undefined)).toEqual([]);
+  });
+});
+
+describe('pipeline end: pill, error toast or a new telemetry snapshot (D19)', () => {
+  const page = (pillText, toasts = []) => ({ pill: { hidden: !pillText, text: pillText }, toasts });
+
+  test('the page shows the end with a Synced pill or a new pipeline error toast', () => {
+    expect(pipelineEndedOnPage(page('Cache ✓ 34 cues Synced 34 cues'))).toBe(true);
+    expect(pipelineEndedOnPage(page('', [{ id: 'translation-failed', seen: false }]))).toBe(true);
+    // A toast that was on screen before the run, a hidden pill or another toast is not an end.
+    expect(pipelineEndedOnPage(page('', [{ id: 'translation-failed', seen: true }]))).toBe(false);
+    expect(pipelineEndedOnPage(page('', [{ id: 'resume', seen: false }]))).toBe(false);
+    expect(pipelineEndedOnPage(page('Extract ✓ 34 cues Translating...'))).toBe(false);
+    expect(pipelineEndedOnPage(null)).toBe(false);
+  });
+
+  test('only a COMPLETE or ERROR snapshot written after the run started ends the wait', () => {
+    expect(isNewTerminalSnapshot({ stage: 'COMPLETE', updatedAt: 2000 }, 1000)).toBe(true);
+    expect(isNewTerminalSnapshot({ stage: 'ERROR', updatedAt: 2000 }, 1000)).toBe(true);
+    expect(isNewTerminalSnapshot({ stage: 'COMPLETE', updatedAt: 1000 }, 1000)).toBe(false);
+    expect(isNewTerminalSnapshot({ stage: 'TRANSLATE', updatedAt: 2000 }, 1000)).toBe(false);
+    expect(isNewTerminalSnapshot(null, 0)).toBe(false);
+    // Snapshot time unreadable before the run: the telemetry path is off.
+    expect(isNewTerminalSnapshot({ stage: 'COMPLETE', updatedAt: 2000 }, Infinity)).toBe(false);
+  });
+
+  test('summarizes the copy written last, with the cue count the pill would show', () => {
+    const local = {
+      stage: 'COMPLETE',
+      mode: 'cache',
+      updatedAt: 3000,
+      sink: { syncedCues: 34, totalCues: 34 },
+    };
+    const session = { stage: 'TRANSLATE', updatedAt: 2000, coalescer: { coalescedCount: 30 } };
+    expect(summarizeSnapshot(local, session)).toEqual({
+      stage: 'COMPLETE',
+      mode: 'cache',
+      updatedAt: 3000,
+      cues: 34,
+      failureReason: null,
+    });
+    expect(summarizeSnapshot(null, { ...session, updatedAt: 4000 })).toEqual({
+      stage: 'TRANSLATE',
+      mode: null,
+      updatedAt: 4000,
+      cues: 30,
+      failureReason: null,
+    });
+    expect(
+      summarizeSnapshot(
+        { stage: 'ERROR', updatedAt: 1, error: { failureReason: 'NO_API_KEYS' } },
+        null
+      )
+    ).toMatchObject({ stage: 'ERROR', failureReason: 'NO_API_KEYS', cues: 0 });
+    expect(summarizeSnapshot(null, null)).toBe(null);
+  });
+});
+
+describe('last page load of a video in the session log (D19)', () => {
+  const at = (ms) => new Date(Date.UTC(2026, 11, 21, 3, 0, 0, ms)).toISOString();
+  const entry = (ms, tag, msg, videoId = 'v1') => ({
+    ts: at(ms),
+    level: 'INFO',
+    tag,
+    msg,
+    videoId,
+  });
+
+  test('reads the last load: entry time and whether auto-start reached the pipeline', () => {
+    const entries = [
+      entry(0, 'AutoStart', 'Watch page entered'),
+      entry(5, 'AutoStart', 'Cached translation found; starting the pipeline'),
+      entry(6, 'Pipeline', 'Subtitle pipeline started'),
+      entry(500, 'AutoStart', 'Watch page entered'),
+      entry(560, 'AutoStart', 'Settings read'),
+    ];
+    // The earlier load's cache hit does not count for the last one.
+    expect(lastPageLoad(entries, 'v1')).toEqual({
+      enteredAt: Date.parse(at(500)),
+      cacheHit: false,
+      pipelineStarted: false,
+    });
+    entries.push(
+      entry(600, 'AutoStart', 'Cached translation found; starting the pipeline'),
+      entry(601, 'Pipeline', 'Subtitle pipeline started')
+    );
+    expect(lastPageLoad(entries, 'v1')).toMatchObject({ cacheHit: true, pipelineStarted: true });
+  });
+
+  test('ignores other videos; no load gives null', () => {
+    const entries = [
+      entry(0, 'AutoStart', 'Watch page entered'),
+      entry(10, 'AutoStart', 'Watch page entered', 'v2'),
+      entry(20, 'Pipeline', 'Subtitle pipeline started', 'v2'),
+    ];
+    expect(lastPageLoad(entries, 'v1')).toEqual({
+      enteredAt: Date.parse(at(0)),
+      cacheHit: false,
+      pipelineStarted: false,
+    });
+    expect(lastPageLoad(entries, 'v3')).toBe(null);
+    expect(lastPageLoad(undefined, 'v1')).toBe(null);
   });
 });

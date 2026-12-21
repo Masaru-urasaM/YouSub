@@ -89,6 +89,11 @@ export class Adb {
     this.shell(`am start -a android.intent.action.VIEW -d '${url}' ${this.firefoxPackage}`);
   }
 
+  /** Stop the test Firefox (only the package this run was given). */
+  forceStopFirefox() {
+    this.shell(`am force-stop ${this.firefoxPackage}`, { allowFail: true });
+  }
+
   debuggerSocketName() {
     return `${this.firefoxPackage}/firefox-debugger-socket`;
   }

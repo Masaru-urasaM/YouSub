@@ -3,6 +3,7 @@ import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globa
 // chrome mock auto-loads via jest.config.js setupFilesAfterEach.
 // VideoBinder imports devLog from constants.js (IS_PRODUCTION=false) -> console.
 import { VideoBinder } from '../../src/content/video-binder.js';
+import { Logger } from '../../src/shared/logger.js';
 
 /**
  * VideoBinder.bind(onBound):
@@ -148,23 +149,58 @@ describe('VideoBinder', () => {
   });
 
   describe('Timeout path', () => {
-    test('logs an error and stops observing after TIMEOUT_MS with no video', () => {
+    test('logs a warning with the page videos and stops observing after TIMEOUT_MS (D19)', () => {
       jest.useFakeTimers();
-      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      const warnSpy = jest.spyOn(Logger, 'warn').mockImplementation(() => {});
+      // A <video> that exists but has no size: jsdom reports 0 x 0 and no client rects.
+      document.body.appendChild(document.createElement('video'));
 
       const onBound = jest.fn();
-      VideoBinder.bind(onBound); // no video -> observer + 10s timeout
+      VideoBinder.bind(onBound); // no visible video -> observer + 10s timeout
 
       jest.advanceTimersByTime(10000);
 
       expect(onBound).not.toHaveBeenCalled();
-      expect(errorSpy).toHaveBeenCalled();
-      const loggedTimeout = errorSpy.mock.calls.some((args) =>
-        String(args[0]).includes('Timed out waiting for video element')
+      expect(warnSpy).toHaveBeenCalledWith(
+        'VideoBinder',
+        'No visible <video> within 10000 ms; the bound callback will not run.',
+        {
+          count: 1,
+          videos: [{ width: 0, height: 0, rects: 0, readyState: 0, paused: true, inPlayer: false }],
+        }
       );
-      expect(loggedTimeout).toBe(true);
 
-      errorSpy.mockRestore();
+      // The observer is gone: a video added later does not fire the callback.
+      document.body.appendChild(makeVisibleVideo());
+      expect(onBound).not.toHaveBeenCalled();
+
+      warnSpy.mockRestore();
+    });
+  });
+
+  describe('Found-video log (D19)', () => {
+    test('records whether the video was there at once or came later', async () => {
+      const debugSpy = jest.spyOn(Logger, 'debug').mockImplementation(() => {});
+
+      const later = jest.fn();
+      VideoBinder.bind(later);
+      document.body.appendChild(makeVisibleVideo());
+      await flushObserver();
+      expect(later).toHaveBeenCalledTimes(1);
+      expect(debugSpy).toHaveBeenLastCalledWith('VideoBinder', 'Video element found', {
+        via: 'observer',
+        waitedMs: expect.any(Number),
+        readyState: 0,
+      });
+
+      VideoBinder.bind(jest.fn());
+      expect(debugSpy).toHaveBeenLastCalledWith('VideoBinder', 'Video element found', {
+        via: 'immediate',
+        waitedMs: expect.any(Number),
+        readyState: 0,
+      });
+
+      debugSpy.mockRestore();
     });
   });
 

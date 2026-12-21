@@ -2,14 +2,48 @@
 // (fresh event page, empty session log) and a freshly loaded watch page, so it can run
 // alone. Order still matters for one thing: autostart-from-cache reuses the cached
 // translation that translate-and-render produces.
-import { sleep } from './lib/wait.js';
-import { PIPELINE_ERROR_TOASTS, isFollowEntry } from './lib/yousub.js';
+import { sleep, WaitTimeoutError } from './lib/wait.js';
+import {
+  PIPELINE_ERROR_TOASTS,
+  autoStartTrail,
+  isFollowEntry,
+  lastPageLoad,
+  pipelineEndedOnPage,
+} from './lib/yousub.js';
 
 const isExtractorMiss = (e) => e.tag === 'Extractor' && (e.level === 'WARN' || e.level === 'ERROR');
 const syncedCues = (state) => {
   const match = ((state.pill && state.pill.text) || '').match(/Synced (\d+) cues/);
   return match ? Number(match[1]) : 0;
 };
+/** How the end was seen: the pill (or an error toast), or the telemetry snapshot (D19). */
+const endedVia = (end) => (pipelineEndedOnPage(end) ? 'pill' : 'telemetry');
+/** Cues of a COMPLETE run, from the pill or, when the pill had hidden, from the snapshot. */
+const endCues = (end) =>
+  endedVia(end) === 'pill'
+    ? syncedCues(end)
+    : end.pipeline && end.pipeline.stage === 'COMPLETE'
+      ? end.pipeline.cues
+      : 0;
+
+/**
+ * The video's snapshot time before a run, so only that run's terminal snapshot ends the
+ * wait. Unreadable: Infinity, which leaves the pill as the only signal.
+ */
+async function snapshotTime({ driver, report }, videoId) {
+  try {
+    const snapshot = await driver.pipelineSnapshot(videoId);
+    return snapshot ? snapshot.updatedAt : 0;
+  } catch (e) {
+    report.log(
+      'WARN',
+      'D19',
+      `Telemetry snapshot not read; the pill is the only end signal: ${e.message}`
+    );
+    return Number.POSITIVE_INFINITY;
+  }
+}
+
 const toastById = (state, id) => state.toasts.find((t) => t.id === id) || null;
 
 /** A toast with this id that was not on screen before the last markToasts(). */
@@ -160,13 +194,14 @@ export const SCENARIOS = [
       await prepare(ctx, { enabled: false, clearCacheFor: [videos.captioned] });
       await driver.navigate(videos.captioned);
       await driver.screenshot('translate-and-render-loaded');
+      const after = await snapshotTime(ctx, videos.captioned);
       await driver.startTranslation(videos.captioned);
-      const end = await driver.waitForPipelineEnd();
+      const end = await driver.waitForPipelineEnd({ videoId: videos.captioned, after });
       // SyncEngine is bound by now: only a <video> replaced after this point must be followed.
       await driver.tagVideos('bound');
-      report.check('pipeline reached COMPLETE', syncedCues(end) > 0, {
+      report.check('pipeline reached COMPLETE', endCues(end) > 0, {
         expected: 'Synced N cues (N > 0)',
-        actual: end.pill && end.pill.text,
+        actual: { via: endedVia(end), pill: end.pill && end.pill.text, pipeline: end.pipeline },
       });
       report.check(
         'no pipeline error toast',
@@ -192,23 +227,81 @@ export const SCENARIOS = [
         );
         return;
       }
-      await driver.navigate(videos.captioned);
-      const end = await driver.waitForPipelineEnd({ timeoutMs: 60000 });
-      await driver.tagVideos('bound');
-      report.check(
-        'auto-start loaded the cached translation',
-        /Cache ✓/.test((end.pill && end.pill.text) || '') && syncedCues(end) > 0,
-        {
-          expected: 'Cache ✓ ... Synced N cues',
-          actual: end.pill && end.pill.text,
+      // D19: the auto-start steps of this page load, read from the session log. On a
+      // failure they must be read early: the idle event page stops about 30 s after the
+      // last message, and the harness can only read the log through it.
+      const logOffset = (await driver.readSessionLogs()).length;
+      const after = await snapshotTime(ctx, videos.captioned);
+      const readRunLogs = async () =>
+        (await driver.readSessionLogs({ wakeTimeoutMs: 8000 })).slice(logOffset);
+      const readTrail = async () => {
+        try {
+          return autoStartTrail(await readRunLogs());
+        } catch (e) {
+          return { unreadable: e.message };
         }
-      );
+      };
+      await driver.navigate(videos.captioned);
+      let end;
+      try {
+        end = await driver.waitForPipelineEnd({
+          timeoutMs: 25000,
+          videoId: videos.captioned,
+          after,
+        });
+      } catch (e) {
+        if (!(e instanceof WaitTimeoutError)) throw e;
+        report.log('WARN', 'D19', 'Auto-start has not finished 25 s after the page loaded', {
+          trail: await readTrail(),
+        });
+        end = await driver.waitForPipelineEnd({
+          timeoutMs: 35000,
+          videoId: videos.captioned,
+          after,
+        });
+      }
+      await driver.tagVideos('bound');
+      report.log('INFO', 'D19', 'Pipeline end seen', {
+        via: endedVia(end),
+        pipeline: end.pipeline || null,
+      });
+      const fromCache =
+        endedVia(end) === 'pill'
+          ? /Cache ✓/.test((end.pill && end.pill.text) || '')
+          : Boolean(end.pipeline && end.pipeline.mode === 'cache');
+      report.check('auto-start loaded the cached translation', fromCache && endCues(end) > 0, {
+        expected: 'Cache ✓ ... Synced N cues (the pill, or a new COMPLETE cache snapshot)',
+        actual: { via: endedVia(end), pill: end.pill && end.pill.text, pipeline: end.pipeline },
+      });
       if (platform === 'android') {
         report.log('INFO', 'H4', 'Pipeline finished before the first play', {
           pausedAtCompletion: end.video ? end.video.paused : null,
         });
       }
-      await playAndExpectSubtitles(ctx, 'autostart-from-cache');
+      await playAndExpectSubtitles(ctx, ctx.label || 'autostart-from-cache');
+      // The content script relays its log every 5 s: by now this load's steps are in.
+      const runLogs = await readRunLogs();
+      const load = lastPageLoad(runLogs, videos.captioned);
+      report.check(
+        'auto-start found the cache and started the pipeline on this page load (D19)',
+        Boolean(load && load.cacheHit && load.pipelineStarted),
+        {
+          expected: 'Watch page entered -> Cached translation found -> Subtitle pipeline started',
+          actual: load,
+        }
+      );
+      if (endedVia(end) === 'telemetry') {
+        // Only this load may end the wait, not a page that was there before it.
+        report.check(
+          'the telemetry end was written by this page load (D19)',
+          Boolean(load && end.pipeline.updatedAt >= load.enteredAt),
+          {
+            expected: `updatedAt >= ${load ? load.enteredAt : 'page entry'}`,
+            actual: end.pipeline.updatedAt,
+          }
+        );
+      }
+      report.log('INFO', 'D19', 'Auto-start steps', { trail: autoStartTrail(runLogs) });
     },
   },
   {
@@ -380,6 +473,7 @@ export const SCENARIOS = [
         actual: state.pill,
       });
       await driver.markToasts();
+      const retryAfter = await snapshotTime(ctx, videos.captioned);
       await driver.tap(
         '[data-status-id="translation-failed"] .yousub-status-btn',
         'Retry',
@@ -391,10 +485,15 @@ export const SCENARIOS = [
         intervalMs: 250,
         description: 'Retry to replace the failure toast',
       });
-      const end = await driver.waitForPipelineEnd();
-      report.check('Retry translated with the fixed key', syncedCues(end) > 0, {
+      const end = await driver.waitForPipelineEnd({ videoId: videos.captioned, after: retryAfter });
+      report.check('Retry translated with the fixed key', endCues(end) > 0, {
         expected: 'Synced N cues',
-        actual: { pill: end.pill && end.pill.text, toasts: end.toasts.map((t) => t.id || t.type) },
+        actual: {
+          via: endedVia(end),
+          pill: end.pill && end.pill.text,
+          pipeline: end.pipeline,
+          toasts: end.toasts.map((t) => t.id || t.type),
+        },
       });
 
       // Second failure, dismissed with the close button.

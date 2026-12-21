@@ -14,6 +14,7 @@ import AdmZip from 'adm-zip';
 import { Adb } from './lib/adb.js';
 import { launchDesktopFirefox, resolveFirefoxPath, firefoxVersion } from './lib/firefox-desktop.js';
 import { RunReport } from './lib/report.js';
+import { expandScenarioPlan, parseRepeatSpec } from './lib/run-plan.js';
 import { describeSecret, parseEnvText } from './lib/secrets.js';
 import { findUiNode } from './lib/ui-geometry.js';
 import { sleep, waitFor } from './lib/wait.js';
@@ -51,6 +52,7 @@ function parseArgs(argv) {
     else if (name === '--captioned') args.captioned = value();
     else if (name === '--captionless') args.captionless = value();
     else if (name === '--firefox') args.firefox = value();
+    else if (name === '--repeat') args.repeat = parseRepeatSpec(value());
     else if (name === '--keep-keys') args.keepKeys = true;
     else if (name === '--list') args.list = true;
     else throw new Error(`Unknown option ${name} (see tests/e2e/README.md)`);
@@ -161,7 +163,8 @@ async function setupAndroid(args, build, report) {
   if (!firefox)
     throw new Error(`${adb.firefoxPackage} is not installed on ${args.serial} (README: setup)`);
   adb.wakeScreen();
-  if (!adb.isFirefoxRunning()) {
+  const startedHere = !adb.isFirefoxRunning();
+  if (startedHere) {
     adb.openUrl('https://m.youtube.com/');
     await sleep(8000);
   } else if (!adb.isFirefoxInFront()) {
@@ -181,6 +184,26 @@ async function setupAndroid(args, build, report) {
       (up) => up,
       { timeoutMs: 10000, description: 'the Firefox debugger socket' }
     ).catch(() => {});
+  }
+  const socketUp = (timeoutMs) =>
+    waitFor(
+      async () => adb.hasDebuggerSocket(),
+      (up) => up,
+      { timeoutMs, description: 'the Firefox debugger socket' }
+    ).then(
+      () => true,
+      () => false
+    );
+  // The first start after an emulator boots can hang on a blank page with no engine and no
+  // socket (a restart fixes it): restart a Firefox this run started.
+  // Emulators only: on a phone a missing socket means the setting is off, and the package
+  // may be the user's own Firefox, which must not be stopped.
+  if (startedHere && avd && !(await socketUp(20000))) {
+    report.log('WARN', 'Setup', 'Firefox started without its debugger socket; restarting it once');
+    adb.forceStopFirefox();
+    await sleep(2000);
+    adb.openUrl('https://m.youtube.com/');
+    await socketUp(30000);
   }
   if (!adb.hasDebuggerSocket()) {
     throw new Error(
@@ -214,6 +237,7 @@ async function main() {
     ? SCENARIOS.filter((s) => args.scenarios.includes(s.id))
     : SCENARIOS;
   if (!selected.length) throw new Error(`No scenario matches ${args.scenarios}`);
+  const plan = expandScenarioPlan(selected, args.repeat || null);
 
   const report = new RunReport({ repoRoot: REPO_ROOT, platform: args.platform });
   const videos = {
@@ -254,15 +278,15 @@ async function main() {
       await sleep(6000);
     }
 
-    for (const scenario of selected) {
-      report.startScenario(scenario.id, scenario.title);
+    for (const { scenario, label } of plan) {
+      report.startScenario(label, scenario.title);
       if (session.adb) session.adb.wakeScreen();
       let error = null;
       try {
-        await scenario.run({ driver, report, platform: args.platform, videos });
+        await scenario.run({ driver, report, platform: args.platform, videos, label });
       } catch (e) {
         error = e;
-        await driver.screenshot(`${scenario.id}-failure`);
+        await driver.screenshot(`${label}-failure`);
         try {
           report.log('ERROR', 'State', 'Page state at failure', { state: await driver.probe() });
         } catch {
@@ -276,10 +300,7 @@ async function main() {
       }
       try {
         const logs = await driver.readSessionLogs({ wakeTimeoutMs: 20000 });
-        const file = report.writeJsonl(
-          `${scenario.id}-yousub-logs.jsonl`,
-          logs.map(stripSubtitleText)
-        );
+        const file = report.writeJsonl(`${label}-yousub-logs.jsonl`, logs.map(stripSubtitleText));
         report.log('INFO', 'Artifact', 'Extension session log saved', {
           file,
           entries: logs.length,

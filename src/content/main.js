@@ -1173,6 +1173,10 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
       'sourceMode:',
       effectiveSourceMode
     );
+    Logger.info('Pipeline', 'Subtitle pipeline started', {
+      videoId,
+      sourceMode: effectiveSourceMode,
+    });
     isPipelineActive = true;
     syncMobileDrawerState();
     stopActiveGeminiFallback();
@@ -1636,6 +1640,8 @@ devLog('[YouSub] Main: Registering PageDetector callbacks...');
 PageDetector.init(
   function onEnter(videoId) {
     devLog('[YouSub] Main: ON_ENTER fired for video:', videoId);
+    // D19: every auto-start step goes to the JSONL log (store builds drop devLog).
+    Logger.info('AutoStart', 'Watch page entered', { videoId });
 
     if (activeVideoSourceOverride.videoId !== videoId) {
       resetVideoSourceOverride();
@@ -1648,8 +1654,14 @@ PageDetector.init(
       ShortsController.onEnter(videoId);
     }
 
-    VideoBinder.bind(function (_videoEl) {
+    const bindStartedAt = Date.now();
+    VideoBinder.bind(function (videoEl) {
       devLog('[YouSub] Main: Video element bound properly. Checking storage...');
+      Logger.info('AutoStart', 'Video element bound', {
+        videoId,
+        waitedMs: Date.now() - bindStartedAt,
+        readyState: videoEl ? videoEl.readyState : null,
+      });
 
       chrome.storage.local.get(
         [
@@ -1664,6 +1676,10 @@ PageDetector.init(
         function (res) {
           if (chrome.runtime.lastError) {
             console.error('[YouSub] Main: Storage error:', chrome.runtime.lastError);
+            Logger.error('AutoStart', 'Settings read failed; auto-start skipped', {
+              videoId,
+              error: chrome.runtime.lastError.message,
+            });
             return;
           }
 
@@ -1675,9 +1691,16 @@ PageDetector.init(
           }
           const autostartVideo = res.yousub_autostart_video;
           devLog('[YouSub] Main: Settings result:', { enabled, targetLang, autostartVideo });
+          // Flags only: `res` also holds the API keys.
+          Logger.info('AutoStart', 'Settings read', {
+            videoId,
+            enabled: Boolean(enabled),
+            autostartFlag: Boolean(autostartVideo && autostartVideo === videoId),
+          });
 
           if (autostartVideo && autostartVideo === videoId) {
             devLog('[YouSub] Main: Consuming autostart flag and starting pipeline:', videoId);
+            Logger.info('AutoStart', 'Starting from the one-time auto-start flag', { videoId });
             chrome.storage.local.remove(['yousub_autostart_video']);
             startSubtitlePipeline(videoId, targetLang);
             return;
@@ -1687,10 +1710,14 @@ PageDetector.init(
             devLog('[YouSub] Main: Auto-translation is ENABLED. Checking cache...');
             // Phase 52.1: Guard cache check with timeout
             let cacheCheckDone = false;
+            const cacheCheckStartedAt = Date.now();
             const cacheTimeout = setTimeout(() => {
               if (!cacheCheckDone) {
                 cacheCheckDone = true;
                 devWarn('[YouSub] Main: Cache check timed out after 10s. Skipping auto-start.');
+                Logger.warn('AutoStart', 'Cache check timed out after 10 s; auto-start skipped', {
+                  videoId,
+                });
               }
             }, 10000);
 
@@ -1711,13 +1738,24 @@ PageDetector.init(
                       '[YouSub] Main: Cache check message error:',
                       chrome.runtime.lastError
                     );
+                    Logger.warn('AutoStart', 'Cache check failed; auto-start skipped', {
+                      videoId,
+                      error: chrome.runtime.lastError.message,
+                    });
                     return;
                   }
                   if (checkRes && checkRes.exists) {
                     devLog('[YouSub] Main: Cache hit. Auto-starting pipeline.');
+                    Logger.info('AutoStart', 'Cached translation found; starting the pipeline', {
+                      videoId,
+                      waitedMs: Date.now() - cacheCheckStartedAt,
+                    });
                     startSubtitlePipeline(videoId, targetLang);
                   } else {
                     devLog('[YouSub] Main: Cache miss or no cache found.');
+                    Logger.info('AutoStart', 'No cached translation; checking smart auto-enable', {
+                      videoId,
+                    });
                     trySmartAutoEnable(videoId, res).catch(() => {});
                   }
                 }
@@ -1727,10 +1765,17 @@ PageDetector.init(
                 cacheCheckDone = true;
                 clearTimeout(cacheTimeout);
                 console.error('[YouSub] Main: Cache check sendMessage threw:', e);
+                Logger.error('AutoStart', 'Cache check could not be sent; auto-start skipped', {
+                  videoId,
+                  error: e.message,
+                });
               }
             }
           } else {
             devLog('[YouSub] Main: Auto-translation is DISABLED.');
+            Logger.debug('AutoStart', 'Translation is off; checking smart auto-enable', {
+              videoId,
+            });
             trySmartAutoEnable(videoId, res).catch(() => {});
           }
         }

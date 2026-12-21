@@ -874,6 +874,134 @@ describe('main.js content entry', () => {
       chrome.runtime.lastError = null;
     });
 
+    test('D19: every auto-start step is logged, without the API keys', async () => {
+      const logged = [];
+      const record = (level) => (tag, msg, data) => logged.push({ level, tag, msg, data });
+      const spies = ['info', 'warn', 'error', 'debug'].map((level) =>
+        jest.spyOn(Logger, level).mockImplementation(record(level))
+      );
+      try {
+        chrome.storage.local.store = {
+          yousub_translation_enabled: true,
+          targetLang: 'vi',
+          yousub_api_keys: [{ provider: 'groq', apiKey: 'gsk_d19_must_not_be_logged' }],
+        };
+        chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+          if (msg.type === 'YOUSUB_CHECK_CACHE') cb({ exists: true });
+          else if (cb) cb({});
+        });
+        mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));
+
+        onEnterCb('vid-d19');
+        await flushMicrotasks();
+
+        const trail = logged
+          .filter((e) => e.tag === 'AutoStart' || e.msg === 'Subtitle pipeline started')
+          .map((e) => [e.level, e.tag, e.msg]);
+        expect(trail).toEqual([
+          ['info', 'AutoStart', 'Watch page entered'],
+          ['info', 'AutoStart', 'Video element bound'],
+          ['info', 'AutoStart', 'Settings read'],
+          ['info', 'AutoStart', 'Cached translation found; starting the pipeline'],
+          ['info', 'Pipeline', 'Subtitle pipeline started'],
+        ]);
+        expect(logged.find((e) => e.msg === 'Settings read').data).toEqual({
+          videoId: 'vid-d19',
+          enabled: true,
+          autostartFlag: false,
+        });
+        expect(JSON.stringify(logged)).not.toContain('gsk_d19_must_not_be_logged');
+      } finally {
+        spies.forEach((spy) => spy.mockRestore());
+      }
+    });
+
+    test('D19: a cache-check timeout and a storage error are logged as auto-start exits', async () => {
+      jest.useFakeTimers();
+      const warnSpy = jest.spyOn(Logger, 'warn').mockImplementation(() => {});
+      const errorSpy = jest.spyOn(Logger, 'error').mockImplementation(() => {});
+      try {
+        chrome.storage.local.store = { yousub_translation_enabled: true };
+        chrome.runtime.sendMessage.mockImplementation(() => {});
+        onEnterCb('v-d19-timeout');
+        await jest.advanceTimersByTimeAsync(10000);
+        expect(warnSpy).toHaveBeenCalledWith(
+          'AutoStart',
+          'Cache check timed out after 10 s; auto-start skipped',
+          { videoId: 'v-d19-timeout' }
+        );
+
+        chrome.runtime.lastError = { message: 'storage fail' };
+        onEnterCb('v-d19-storage');
+        expect(errorSpy).toHaveBeenCalledWith(
+          'AutoStart',
+          'Settings read failed; auto-start skipped',
+          { videoId: 'v-d19-storage', error: 'storage fail' }
+        );
+      } finally {
+        chrome.runtime.lastError = null;
+        warnSpy.mockRestore();
+        errorSpy.mockRestore();
+      }
+    });
+
+    test('D19: a cache miss, a failed cache check and a send that throws are logged', async () => {
+      const infoSpy = jest.spyOn(Logger, 'info').mockImplementation(() => {});
+      const warnSpy = jest.spyOn(Logger, 'warn').mockImplementation(() => {});
+      const errorSpy = jest.spyOn(Logger, 'error').mockImplementation(() => {});
+      try {
+        chrome.storage.local.store = { yousub_translation_enabled: true, targetLang: 'vi' };
+
+        chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+          if (msg.type === 'YOUSUB_CHECK_CACHE') cb({ exists: false });
+          else if (cb) cb({});
+        });
+        onEnterCb('v-d19-miss');
+        await flushMicrotasks();
+        expect(infoSpy).toHaveBeenCalledWith(
+          'AutoStart',
+          'No cached translation; checking smart auto-enable',
+          { videoId: 'v-d19-miss' }
+        );
+
+        chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+          if (msg.type === 'YOUSUB_CHECK_CACHE') {
+            chrome.runtime.lastError = { message: 'Receiving end does not exist.' };
+            cb(undefined);
+            chrome.runtime.lastError = null;
+          } else if (cb) cb({});
+        });
+        onEnterCb('v-d19-lasterror');
+        await flushMicrotasks();
+        expect(warnSpy).toHaveBeenCalledWith(
+          'AutoStart',
+          'Cache check failed; auto-start skipped',
+          {
+            videoId: 'v-d19-lasterror',
+            error: 'Receiving end does not exist.',
+          }
+        );
+
+        chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+          if (msg.type === 'YOUSUB_CHECK_CACHE') throw new Error('Extension context invalidated.');
+          if (cb) cb({});
+        });
+        onEnterCb('v-d19-throw');
+        await flushMicrotasks();
+        expect(errorSpy).toHaveBeenCalledWith(
+          'AutoStart',
+          'Cache check could not be sent; auto-start skipped',
+          { videoId: 'v-d19-throw', error: 'Extension context invalidated.' }
+        );
+        expect(mockSubtitleExtractor.extract).not.toHaveBeenCalled();
+      } finally {
+        chrome.runtime.lastError = null;
+        infoSpy.mockRestore();
+        warnSpy.mockRestore();
+        errorSpy.mockRestore();
+      }
+    });
+
     test('onLeave, toggle off, dual mode, cache cleared, and YOUSUB_GET_STATE work as expected', () => {
       onLeaveCb();
       expect(mockSyncEngine.stop).toHaveBeenCalled();

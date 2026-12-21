@@ -1,10 +1,12 @@
 import { devLog } from '../shared/constants.js';
+import { Logger } from '../shared/logger.js';
 
 let videoElement = null;
 let observer = null;
 let timeoutId = null;
 let boundCallback = null;
 let callbackFired = false; // Phase 53.2: Prevent double invocation
+let bindStartedAt = 0;
 
 const TIMEOUT_MS = 10000; // 10 seconds max wait
 const VIDEO_SELECTORS = [
@@ -48,11 +50,32 @@ function findVideoElement() {
 }
 
 /**
+ * D19: what the page holds when no visible <video> was found (no text, sizes only).
+ */
+function describeVideos() {
+  const all = document.querySelectorAll('video');
+  const videos = [];
+  for (let i = 0; i < all.length && i < 5; i++) {
+    const v = all[i];
+    videos.push({
+      width: v.offsetWidth,
+      height: v.offsetHeight,
+      rects: v.getClientRects().length,
+      readyState: v.readyState,
+      paused: v.paused,
+      inPlayer: Boolean(v.closest && v.closest('#movie_player, #player, .html5-video-player')),
+    });
+  }
+  return { count: all.length, videos };
+}
+
+/**
  * Called when the video element is successfully found.
  * Cleans up observer and timeout, then calls the bound callback.
  * @param {HTMLVideoElement} video
+ * @param {string} via - 'immediate' or 'observer'
  */
-function onVideoFound(video) {
+function onVideoFound(video, via) {
   // Phase 53.2: Prevent double invocation from initial check + observer race
   if (callbackFired) return;
   callbackFired = true;
@@ -67,6 +90,11 @@ function onVideoFound(video) {
   }
 
   videoElement = video;
+  Logger.debug('VideoBinder', 'Video element found', {
+    via,
+    waitedMs: Date.now() - bindStartedAt,
+    readyState: video.readyState,
+  });
   devLog(
     '[YouSub] VideoBinder: Video element found. Duration:',
     video.duration,
@@ -91,7 +119,7 @@ function startObserver() {
     try {
       const video = findVideoElement();
       if (video) {
-        onVideoFound(video);
+        onVideoFound(video, 'observer');
       }
     } catch (e) {
       console.error('[YouSub] VideoBinder: Observer callback error:', e);
@@ -120,10 +148,11 @@ function startObserver() {
       observer = null;
     }
     timeoutId = null;
-    console.error(
-      '[YouSub] VideoBinder: Timed out waiting for video element after',
-      TIMEOUT_MS,
-      'ms.'
+    // D19: the page callback (auto-start included) will not run for this page.
+    Logger.warn(
+      'VideoBinder',
+      `No visible <video> within ${TIMEOUT_MS} ms; the bound callback will not run.`,
+      describeVideos()
     );
   }, TIMEOUT_MS);
 }
@@ -137,10 +166,11 @@ export const VideoBinder = {
   bind: function (onBound) {
     this.unbind();
     boundCallback = onBound || null;
+    bindStartedAt = Date.now();
 
     const video = findVideoElement();
     if (video) {
-      onVideoFound(video);
+      onVideoFound(video, 'immediate');
       return;
     }
 

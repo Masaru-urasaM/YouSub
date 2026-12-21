@@ -15,6 +15,46 @@ import {
 
 export const ADDON_ID = 'yousub@xinh.tools';
 export const PIPELINE_ERROR_TOASTS = ['no-subtitles', 'translation-failed', 'pipeline-error'];
+const PIPELINE_TERMINAL_STAGES = ['COMPLETE', 'ERROR'];
+
+/** The page shows that the pipeline ended: a "Synced N cues" pill or a new error toast. */
+export function pipelineEndedOnPage(state) {
+  if (!state) return false;
+  return (
+    /Synced \d+ cues/.test((state.pill && state.pill.text) || '') ||
+    (state.toasts || []).some((t) => PIPELINE_ERROR_TOASTS.includes(t.id) && !t.seen)
+  );
+}
+
+/**
+ * D19: the COMPLETE pill hides itself 2.5 s after it appears, and a translation loaded
+ * from cache completes about 0.6 s after the page starts, so a poll can miss the pill.
+ * The telemetry snapshot stays: a COMPLETE or ERROR snapshot written after `after` (the
+ * snapshot time read before the run started; device clock) also ends the wait.
+ */
+export function isNewTerminalSnapshot(snapshot, after) {
+  return Boolean(
+    snapshot &&
+    PIPELINE_TERMINAL_STAGES.includes(snapshot.stage) &&
+    Number(snapshot.updatedAt) > Number(after || 0)
+  );
+}
+
+/** The fields of a telemetry snapshot the harness uses, from the copy written last. */
+export function summarizeSnapshot(local, session) {
+  const pick = [local, session]
+    .filter((s) => s && typeof s === 'object')
+    .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0))[0];
+  if (!pick) return null;
+  return {
+    stage: pick.stage || null,
+    mode: pick.mode || null,
+    updatedAt: Number(pick.updatedAt) || 0,
+    cues:
+      (pick.sink && pick.sink.syncedCues) || (pick.coalescer && pick.coalescer.coalescedCount) || 0,
+    failureReason: (pick.error && pick.error.failureReason) || null,
+  };
+}
 const BACKGROUND_PAGE = /_generated_background_page\.html/;
 
 export const isFollowEntry = (e) =>
@@ -88,6 +128,55 @@ export function stripSubtitleText(entry) {
   if (!match) return entry;
   const removed = `sample=<subtitle text removed: ${match[1].length} chars>`;
   return { ...entry, msg: entry.msg.slice(0, match.index) + removed };
+}
+
+/**
+ * D19: the last load of a watch page in the session log: when YouSub entered it (device
+ * clock, ms) and whether its auto-start found the cache and started the pipeline.
+ * @param {Array<object>} entries session-log entries
+ * @param {string} videoId
+ */
+export function lastPageLoad(entries, videoId) {
+  const list = entries || [];
+  const ofVideo = (e) => e && e.videoId === videoId;
+  let start = list.length - 1;
+  while (start >= 0) {
+    const e = list[start];
+    if (ofVideo(e) && e.tag === 'AutoStart' && e.msg === 'Watch page entered') break;
+    start -= 1;
+  }
+  if (start < 0) return null;
+  const rest = list.slice(start);
+  const has = (tag, msg) => rest.some((e) => ofVideo(e) && e.tag === tag && e.msg === msg);
+  return {
+    enteredAt: Date.parse(list[start].ts) || 0,
+    cacheHit: has('AutoStart', 'Cached translation found; starting the pipeline'),
+    pipelineStarted: has('Pipeline', 'Subtitle pipeline started'),
+  };
+}
+
+/**
+ * D19: the auto-start steps of one page load from the extension session log, in order,
+ * with times relative to the first step. The steps carry flags and sizes, no text.
+ * @param {Array<object>} entries session-log entries of that page load
+ */
+export function autoStartTrail(entries) {
+  const steps = (entries || []).filter(
+    (e) =>
+      e &&
+      (e.tag === 'AutoStart' ||
+        e.tag === 'VideoBinder' ||
+        (e.tag === 'Pipeline' && e.msg === 'Subtitle pipeline started'))
+  );
+  if (!steps.length) return [];
+  const t0 = Date.parse(steps[0].ts);
+  return steps.map(({ ts, level, tag, msg, videoId: _videoId, ...data }) => ({
+    atMs: Number.isFinite(t0) ? Date.parse(ts) - t0 : null,
+    level,
+    tag,
+    msg,
+    ...data,
+  }));
 }
 
 /**
@@ -333,14 +422,36 @@ export class YouSubDriver {
     return waitFor(() => this.probe(), accept, { timeoutMs, intervalMs, description });
   }
 
-  /** Wait for the pipeline to end: COMPLETE ("Synced N cues") or a pipeline error toast. */
-  waitForPipelineEnd({ timeoutMs = 120000 } = {}) {
-    return this.waitForState(
-      (s) =>
-        /Synced \d+ cues/.test((s.pill && s.pill.text) || '') ||
-        s.toasts.some((t) => PIPELINE_ERROR_TOASTS.includes(t.id) && !t.seen),
-      { timeoutMs, description: 'the subtitle pipeline to finish' }
+  /**
+   * Wait for the pipeline to end: COMPLETE ("Synced N cues") or a pipeline error toast. With
+   * `videoId`, a COMPLETE or ERROR telemetry snapshot newer than `after` also counts (D19).
+   */
+  waitForPipelineEnd({ timeoutMs = 120000, videoId = null, after = 0 } = {}) {
+    return waitFor(
+      async () => {
+        const state = await this.probe();
+        if (!videoId || pipelineEndedOnPage(state)) return state;
+        // The pill may have hidden itself already (D19): ask the telemetry snapshot too.
+        // A short wake timeout: an idle event page must not stall the poll.
+        const pipeline = await this.pipelineSnapshot(videoId, { wakeTimeoutMs: 3000 }).catch(
+          () => null
+        );
+        return { ...state, pipeline };
+      },
+      (s) => pipelineEndedOnPage(s) || isNewTerminalSnapshot(s.pipeline, after),
+      { timeoutMs, intervalMs: 1000, description: 'the subtitle pipeline to finish' }
     );
+  }
+
+  /** The video's pipeline telemetry snapshot (storage.local or .session, whichever is newer). */
+  async pipelineSnapshot(videoId, options) {
+    const key = JSON.stringify(`yousub_pipeline_${videoId}`);
+    const [local, session] = await this.bgJson(
+      `await Promise.all([browser.storage.local.get(${key}).then((r) => r[${key}] || null), ` +
+        `browser.storage.session ? browser.storage.session.get(${key}).then((r) => r[${key}] || null) : null])`,
+      options
+    );
+    return summarizeSnapshot(local, session);
   }
 
   async hasYouTubeTab() {

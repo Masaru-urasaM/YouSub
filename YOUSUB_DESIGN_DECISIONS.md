@@ -762,3 +762,19 @@ For streaming: (a) read 401/403 from the error text only, or (b) return `statusC
 - Rejected: option 2 (loses working models) and option 3 (too slow to react, wrong signal).
 
 **References**: `src/background/translator-failover.js`, `src/background/translator.js`, `src/background/providers.js`, `tests/unit/translator-translate.test.js`, `tests/unit/translator-advanced.test.js`, `tests/unit/providers.test.js`, `tests/e2e/scenarios.js` (`invalid-key-retry-dismiss`), `DEFERRED.md` (D18).
+
+### Decision 39 — E2E harness: when a pipeline counts as finished
+
+**Date**: 2026-12-21
+**Status**: RESOLVED
+
+**Problem**: the E2E harness judged the end of a pipeline only by the stage pill ("Synced N cues") or a pipeline error toast. The COMPLETE pill hides itself after 2.5 s, and a translation loaded from cache completes about 0.6 s after the page starts, so the harness's first poll sometimes came after the pill had hidden. That made `autostart-from-cache` fail about 1 run in 5 and was recorded as a product defect (D19).
+
+**Options considered**:
+1. **Keep the COMPLETE pill on screen longer** — Pros: the harness stays as it is. Cons: changes what users see to suit a test; any fixed delay can still be missed by a slow poll.
+2. **Watch the pill from inside the page** (a MutationObserver that records it) — Pros: sees every pill. Cons: the observer can only be installed after the page loads, which can already be after the pill.
+3. **Also read the pipeline telemetry snapshot** (`yousub_pipeline_<videoId>`, which stays after the pill hides) — Pros: no product change; the snapshot is what the pill is drawn from. Cons: an older snapshot of the same video could end the wait, so it must be tied to this run.
+
+**Resolution**: option 3. `waitForPipelineEnd({ videoId, after })` accepts the pill, a new error toast, or a COMPLETE/ERROR snapshot newer than `after` (the snapshot time read before the run; if it cannot be read, `after` is infinite and only the pill counts). `autostart-from-cache` then checks in the session log that this page load found the cache and started the pipeline, and that a snapshot end was written after this page load was entered. A negative control (translation off, cache present) still fails. Options 1 and 2 were rejected for the reasons above.
+
+**References**: `tests/e2e/lib/yousub.js` (`pipelineEndedOnPage`, `isNewTerminalSnapshot`, `summarizeSnapshot`, `lastPageLoad`), `tests/e2e/scenarios.js`, D19 in `DEFERRED.md`, runs `20261221-032032-android`, `20261221-033128-android`, `20261221-034027-android`.
