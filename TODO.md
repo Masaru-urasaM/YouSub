@@ -24,14 +24,14 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 - [x] **H8** — Phone check on a Galaxy S24 FE; unit tests for the last untested hotfix paths; the E2E render check no longer passes on a line drawn over an ad. DONE 2026-12-21.
 - [x] **H9** — D12 (b): a run stopped between batches is reported as `ABORTED` and never cached; cached entries with missing lines are dropped on read (Decision 37). DONE 2026-12-21.
 - [x] **H10** — D18: a key rejected with HTTP 401 is skipped for the rest of the run (403: that model only); streaming errors carry the HTTP status (Decision 38). DONE 2026-12-21.
-- [x] **H11** — D19: every auto-start step is logged; measured on the emulator: auto-start ran every time, the failures were the harness missing the 2.5 s COMPLETE pill (harness fixed, Decision 39; no product change). DONE 2026-12-21 (phone re-run below).
+- [x] **H11** — D19: every auto-start step is logged; measured on the emulator: auto-start ran every time, the failures were the harness missing the 2.5 s COMPLETE pill (harness fixed, Decision 39; no product change). Confirmed on the phone (5/5). DONE 2026-12-21.
 
 #### Next — developer
 
 - [x] Decide on D11, D17 and D16: D11 fixed in `0.3.2` (H7); D16 kept as an exception (Decision 36); D17 dropped (reset by hand). DONE 2026-12-21.
 - [x] Review the `v0.3.2` release notes in `scripts/amo-metadata.json`. Approved as drafted, 2026-12-21.
 - [ ] Review the release notes again after H9–H10.
-- [ ] Phone check on the rebuilt package (approved 2026-12-21).
+- [x] Phone check on the final build: 8/8 on the Galaxy S24 FE in Firefox Beta 163, `autostart-from-cache` 5/5 (`20261221-040345-android`). DONE 2026-12-21.
 - [x] Check on the phone: E2E 4/4 on a Galaxy S24 FE in Firefox Beta 163 (`20261221-015537-android`); the last run was 3/4 because the harness missed the COMPLETE pill (D19). DONE 2026-12-21.
 - [ ] Merge `hotfix/v0.3.2-mobile-transcript` into `master`, push, publish.
 

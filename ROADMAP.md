@@ -35,7 +35,7 @@ The hotfix itself (H1–H8) is done and archived in [`ROADMAP_DONE.md`](ROADMAP_
 |------|------|--------|
 | H9 | D12 (b): a run stopped between batches is no longer reported as a success or cached; old cache entries with missing lines are dropped on read (Decision 37) | DONE (2026-12-21) |
 | H10 | D18: a key rejected with HTTP 401 is skipped for the rest of the run (403: that model only); streaming errors carry the HTTP status (Decision 38) | DONE (2026-12-21) |
-| H11 | D19: log every auto-start step to the JSONL log, repackage, measure on the emulator and the phone, then propose the fix | DONE on the emulator (2026-12-21): auto-start ran in every run; the failures were the harness missing the 2.5 s COMPLETE pill, fixed in the harness (Decision 39), no product change. The phone re-run is part of R3 |
+| H11 | D19: log every auto-start step to the JSONL log, repackage, measure on the emulator and the phone, then propose the fix | DONE (2026-12-21): auto-start ran in every run on the emulator and the phone; the failures were the harness missing the 2.5 s COMPLETE pill, fixed in the harness (Decision 39), no product change |
 
 Developer steps:
 
@@ -43,7 +43,7 @@ Developer steps:
 |------|------|--------|
 | R1 | Decide on the open items: D11 fixed in `0.3.2`; D16 kept as an exception (Decision 36); D17 dropped (reset by hand) — see [`DEFERRED.md`](DEFERRED.md) | DONE (2026-12-21) |
 | R2 | Review the `v0.3.2` release notes in `scripts/amo-metadata.json` | RE-OPENED (2026-12-21: approved as drafted, to be reviewed again after H9–H10) |
-| R3 | Check on the developer's phone (temporary install over USB, or after publishing) | DONE (2026-12-21: Galaxy S24 FE, Firefox Beta 163, E2E 4/4 in `20261221-015537-android`; the last run `20261221-023542-android` was 3/4: the harness missed the COMPLETE pill, see D19); a new run on the rebuilt package is PENDING (approved 2026-12-21) |
+| R3 | Check on the developer's phone (temporary install over USB, or after publishing) | DONE (2026-12-21: Galaxy S24 FE, Firefox Beta 163, E2E 4/4 in `20261221-015537-android`; the last run `20261221-023542-android` was 3/4: the harness missed the COMPLETE pill, see D19); new run on the final build DONE (2026-12-21, `20261221-040345-android`: 8/8, `autostart-from-cache` 5/5) |
 | R4 | Merge the branch into `master`, push, publish (`npm run publish:*`) | PENDING (developer) |
 
 All earlier milestones (`M1–M10`), post-release updates through `v0.3.1` and the `v0.3.2` hotfix (H1–H8) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
