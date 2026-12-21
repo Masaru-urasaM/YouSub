@@ -95,22 +95,43 @@ const AD_ALLOWANCE_MS = 120000;
 
 async function playAndExpectSubtitles(ctx, name) {
   const { driver, report } = ctx;
-  await driver.ensurePlaying();
-  let adSeen = null;
+  const started = await driver.ensurePlaying();
+  if (started.ad) await driver.screenshot(`${name}-ad`);
+  const ad = { probes: 0, firstTime: null, maxTranslatedChars: 0 };
+  let lastMainTime = null; // video time at the previous probe that showed the main video playing
   const state = await driver.waitForState(
     (s) => {
-      if (s.ad && !adSeen) {
-        adSeen = { translatedCharsOverAd: s.translatedChars, time: s.video && s.video.time };
+      const playing = Boolean(s.video) && !s.video.paused;
+      if (s.ad) {
+        ad.probes += 1;
+        if (ad.firstTime === null) ad.firstTime = s.video ? s.video.time : null;
+        ad.maxTranslatedChars = Math.max(ad.maxTranslatedChars, s.translatedChars);
+        lastMainTime = null;
+        return false;
       }
-      return !s.ad && s.translatedChars > 0 && Boolean(s.video) && !s.video.paused;
+      if (!playing) {
+        lastMainTime = null;
+        return false;
+      }
+      // Two probes in a row without the ad flag and with the time moving on: the main video
+      // really plays (the ad-showing class can flicker while the player switches).
+      const confirmed = lastMainTime !== null && s.video.time > lastMainTime;
+      lastMainTime = s.video.time;
+      return confirmed && s.translatedChars > 0;
     },
     {
       timeoutMs: 40000 + AD_ALLOWANCE_MS,
       description: 'a translated subtitle line while the main video (not an ad) plays',
     }
   );
-  if (adSeen) {
-    report.log('WARN', 'D10', 'An ad played first; YouSub showed subtitle lines over it', adSeen);
+  if (ad.probes > 0) {
+    const over =
+      ad.maxTranslatedChars > 0 ? 'YouSub drew subtitle lines over it' : 'no line over it';
+    report.log('WARN', 'D10', `The player showed an ad first; ${over}`, {
+      adProbes: ad.probes,
+      adFirstTime: ad.firstTime,
+      translatedCharsOverAd: ad.maxTranslatedChars,
+    });
   }
   report.check(
     'translated subtitle renders while the main video plays (no ad)',
@@ -123,7 +144,7 @@ async function playAndExpectSubtitles(ctx, name) {
   report.log('INFO', 'Playback', 'Playback state', {
     time: state.video.time,
     ad: state.ad,
-    adBefore: Boolean(adSeen),
+    adProbesBefore: ad.probes,
     videos: state.videos,
   });
   await driver.screenshot(`${name}-playing`);

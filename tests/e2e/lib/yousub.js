@@ -21,6 +21,76 @@ export const isFollowEntry = (e) =>
   e.tag === 'SyncEngine' && /Bound video element was replaced/.test(e.msg);
 
 /**
+ * Native prompts that Firefox for Android or Android can put over the page. A page-level
+ * hit test cannot see them, and a tap aimed at the page lands on them, so each one is
+ * declined with the answer that changes nothing.
+ */
+export const NATIVE_PROMPTS = [
+  {
+    id: 'firefox-notifications',
+    title: /Notifications help you stay safer/i,
+    decline: /^Not now$/i,
+  },
+  // Android's role dialog; "Cancel" keeps the current default browser.
+  { id: 'default-browser', title: /as your default browser/i, decline: /^Cancel$/i },
+  // Android's notification permission for Firefox.
+  {
+    id: 'android-notification-permission',
+    title: /send you notifications\?/i,
+    decline: /^Don.t allow$/i,
+  },
+  // Firefox Translations offers to translate the page (YouTube pages in another language).
+  { id: 'firefox-translations', title: /^Translate this page\?$/i, decline: /^Not now$/i },
+];
+
+/**
+ * Ids of the known native prompts in a uiautomator dump (nothing is tapped).
+ * @param {Array<object>} nodes
+ */
+export function findNativePrompts(nodes) {
+  return NATIVE_PROMPTS.filter((p) => findUiNode(nodes, p.title)).map((p) => p.id);
+}
+
+/**
+ * Decline every known native prompt on screen. Returns the ids of the declined prompts.
+ * @param {{uiNodes: () => Array<object>, tap: (x: number, y: number) => void}} adb
+ * @param {{log: (level: string, tag: string, msg: string, fields?: object) => void}} report
+ * @param {Array<object>} [nodes] - a uiautomator dump already taken
+ */
+export function declineNativePrompts(adb, report, nodes = adb.uiNodes()) {
+  const declined = [];
+  for (const prompt of NATIVE_PROMPTS) {
+    if (!findUiNode(nodes, prompt.title)) continue;
+    const button = findUiNode(nodes, prompt.decline);
+    if (!button || !button.center) {
+      report.log('WARN', 'Native', `Prompt "${prompt.id}" is on screen without a decline button`);
+      continue;
+    }
+    adb.tap(button.center.x, button.center.y);
+    report.log('INFO', 'Native', 'Declined a native prompt over the page', {
+      prompt: prompt.id,
+      button: button.text,
+    });
+    declined.push(prompt.id);
+  }
+  return declined;
+}
+
+/**
+ * The extension's developer log puts the first 50 characters of a translated line in
+ * `[BATCH_RESULT] ... sample=<text>`. Saved session logs keep only the length, so no
+ * subtitle text reaches disk. Returns a copy; other entries come back unchanged.
+ * @param {{msg?: unknown}} entry
+ */
+export function stripSubtitleText(entry) {
+  if (!entry || typeof entry.msg !== 'string') return entry;
+  const match = entry.msg.match(/\bsample=([\s\S]*)$/);
+  if (!match) return entry;
+  const removed = `sample=<subtitle text removed: ${match[1].length} chars>`;
+  return { ...entry, msg: entry.msg.slice(0, match.index) + removed };
+}
+
+/**
  * A temporary add-on shares its ID, and with it the storage, with a YouSub installed from
  * addons.mozilla.org: a run would overwrite that copy's settings and remove its API keys.
  * Returns why the run must stop, or null. Unknown install state counts as installed.
@@ -295,6 +365,9 @@ export class YouSubDriver {
       throw new Error('The YouTube tab is not the visible tab; taps would land elsewhere');
     }
     this.report.log('INFO', 'Page', 'Watch page loaded', { videoId, host: this.host });
+    if (this.platform === 'android' && declineNativePrompts(this.adb, this.report).length) {
+      await sleep(1000);
+    }
     return state;
   }
 
@@ -363,7 +436,8 @@ export class YouSubDriver {
         });
         return;
       } catch {
-        /* tap again */
+        // A native prompt that appeared after the page loaded can take the tap.
+        if (this.platform === 'android') declineNativePrompts(this.adb, this.report);
       }
     }
     throw new Error('The YouSub drawer did not open after 3 taps on the FAB');

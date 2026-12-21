@@ -16,8 +16,14 @@ import { launchDesktopFirefox, resolveFirefoxPath, firefoxVersion } from './lib/
 import { RunReport } from './lib/report.js';
 import { describeSecret, parseEnvText } from './lib/secrets.js';
 import { findUiNode } from './lib/ui-geometry.js';
-import { sleep } from './lib/wait.js';
-import { YouSubDriver, shouldRemoveTestKeys } from './lib/yousub.js';
+import { sleep, waitFor } from './lib/wait.js';
+import {
+  YouSubDriver,
+  declineNativePrompts,
+  findNativePrompts,
+  shouldRemoveTestKeys,
+  stripSubtitleText,
+} from './lib/yousub.js';
 import { SCENARIOS } from './scenarios.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -168,6 +174,14 @@ async function setupAndroid(args, build, report) {
       'Firefox shows its first-run Terms of Use screen: finish it once by hand (README: setup)'
     );
   }
+  // A prompt over Firefox (default browser, notifications) can keep its engine from starting.
+  if (declineNativePrompts(adb, report, nodes).length) {
+    await waitFor(
+      async () => adb.hasDebuggerSocket(),
+      (up) => up,
+      { timeoutMs: 10000, description: 'the Firefox debugger socket' }
+    ).catch(() => {});
+  }
   if (!adb.hasDebuggerSocket()) {
     throw new Error(
       'Firefox remote debugging is off: Settings > Remote debugging via USB (README: setup)'
@@ -254,10 +268,18 @@ async function main() {
         } catch {
           /* page not reachable */
         }
+        if (session.adb) {
+          // A native prompt is invisible to the page probe; name it (see the screenshot).
+          const prompts = findNativePrompts(session.adb.uiNodes());
+          report.log('ERROR', 'Native', 'Known native prompts on screen at failure', { prompts });
+        }
       }
       try {
         const logs = await driver.readSessionLogs({ wakeTimeoutMs: 20000 });
-        const file = report.writeJsonl(`${scenario.id}-yousub-logs.jsonl`, logs);
+        const file = report.writeJsonl(
+          `${scenario.id}-yousub-logs.jsonl`,
+          logs.map(stripSubtitleText)
+        );
         report.log('INFO', 'Artifact', 'Extension session log saved', {
           file,
           entries: logs.length,

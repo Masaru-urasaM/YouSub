@@ -76,6 +76,7 @@ A real phone over USB works the same way, with these differences:
 - Samsung phones: turn **Auto Blocker** off (Settings → Security and privacy) while you test, because it blocks USB debugging, and turn **Stay awake** on in the developer options so the screen does not lock mid-run. With Secure Folder, `adb shell pm list packages` also prints "Shell does not have permission to access user 150"; that line is harmless.
 - After testing: `adb -s <serial> shell rm -rf /data/local/tmp/yousub-e2e-build /data/local/tmp/<package>-geckoview-config.yaml`, `adb -s <serial> shell am clear-debug-app`, then turn off that Firefox's "Remote debugging via USB" and turn Auto Blocker back on. The temporary add-on goes away when that Firefox restarts.
 - Checked on 2026-12-21 with a Galaxy S24 FE (SCG30, Android 16) and Firefox Beta 163.0b6 (`--package org.mozilla.firefox_beta`).
+- Native prompts over the page (Firefox's notification invitation and Translations sheet, Android's notification permission, the default-browser question) take the taps aimed at the page and cannot be seen by the page hit test. The harness declines them with the answer that changes nothing ("Not now", "Don't allow", "Cancel") and logs each one under the `Native` tag; a failed scenario logs which known prompts were on screen.
 
 ## Safety rules built into the harness
 
@@ -89,7 +90,7 @@ A real phone over USB works the same way, with these differences:
   - The profile is created fresh under `tmp/e2e/` and deleted after the run.
   - Only processes whose command line contains that profile folder are stopped; your own Firefox is never touched.
   - The profile sets the usual automation prefs (the same kind web-ext and Selenium use): remote debugging without a prompt, telemetry and studies off, autoplay allowed, and the first-run pages and the Terms of Use notice suppressed (`termsofuse.bypassNotification`). Running it accepts Firefox's Terms of Use for that throwaway profile.
-- **Content**: subtitle text is never logged, only character counts. Screenshots stay in `logs/`.
+- **Content**: subtitle text is never logged by the harness, only character counts; in the saved extension session logs the `[BATCH_RESULT] ... sample=` text is replaced by its length. Screenshots (which show the page) stay in `logs/`, which git ignores.
 
 ## Known limits
 

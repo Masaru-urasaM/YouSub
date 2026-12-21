@@ -10,7 +10,14 @@ import { describeSecret, parseEnvText, redactSecrets } from '../e2e/lib/secrets.
 import { cssRectToScreen, findUiNode, parseUiNodes } from '../e2e/lib/ui-geometry.js';
 import { waitFor, WaitTimeoutError } from '../e2e/lib/wait.js';
 import { RunReport, makeLogEntry, makeRunId, summarizeScenarios } from '../e2e/lib/report.js';
-import { ADDON_ID, installedCopyProblem, shouldRemoveTestKeys } from '../e2e/lib/yousub.js';
+import {
+  ADDON_ID,
+  installedCopyProblem,
+  shouldRemoveTestKeys,
+  declineNativePrompts,
+  findNativePrompts,
+  stripSubtitleText,
+} from '../e2e/lib/yousub.js';
 
 /**
  * Hotfix v0.3.2 (H5): pure helpers of the Firefox E2E harness (tests/e2e). The harness
@@ -367,5 +374,131 @@ describe('installed-copy guard', () => {
     );
     expect(shouldRemoveTestKeys({ driver, addonInstalled: true, keepKeys: true })).toBe(false);
     expect(shouldRemoveTestKeys({ driver, addonInstalled: true, keepKeys: false })).toBe(true);
+  });
+});
+
+describe('session log content', () => {
+  test('keeps only the length of the subtitle sample in a BATCH_RESULT entry', () => {
+    const entry = {
+      ts: '2026-12-21T01:55:40.000Z',
+      level: 'TRACE',
+      tag: 'Translator',
+      msg: '[BATCH_RESULT] success=true, hadFallback=false, translatedCount=33, sample=Some line, with commas',
+    };
+    const stripped = stripSubtitleText(entry);
+    expect(stripped).toEqual({
+      ...entry,
+      msg: '[BATCH_RESULT] success=true, hadFallback=false, translatedCount=33, sample=<subtitle text removed: 22 chars>',
+    });
+    expect(entry.msg).toContain('Some line'); // the input is not changed
+  });
+
+  test('leaves entries without a sample unchanged', () => {
+    const plain = {
+      ts: 't',
+      level: 'INFO',
+      tag: 'Extractor',
+      msg: 'Transcript extracted',
+      entries: 34,
+    };
+    expect(stripSubtitleText(plain)).toBe(plain);
+    expect(stripSubtitleText({ ts: 't', msg: 'sample=' })).toEqual({
+      ts: 't',
+      msg: 'sample=<subtitle text removed: 0 chars>',
+    });
+    expect(stripSubtitleText(null)).toBeNull();
+    expect(stripSubtitleText({ msg: 42 })).toEqual({ msg: 42 });
+  });
+});
+
+describe('native prompts over the page', () => {
+  const node = (text, x1, y1, x2, y2) => ({
+    text,
+    desc: '',
+    clickable: true,
+    center: { x: Math.round((x1 + x2) / 2), y: Math.round((y1 + y2) / 2) },
+  });
+  const fakeAdb = (nodes) => ({ uiNodes: jest.fn(() => nodes), tap: jest.fn() });
+  const fakeReport = () => ({ log: jest.fn() });
+
+  test('declines the Firefox notification invitation with Not now', () => {
+    const adb = fakeAdb([
+      node('Notifications help you stay safer with Firefox', 120, 600, 960, 800),
+      node('Turn on notifications', 162, 1701, 918, 1807),
+      node('Not now', 162, 1828, 918, 1934),
+    ]);
+    const report = fakeReport();
+    expect(declineNativePrompts(adb, report)).toEqual(['firefox-notifications']);
+    expect(adb.tap).toHaveBeenCalledTimes(1);
+    expect(adb.tap).toHaveBeenCalledWith(540, 1881);
+    expect(report.log).toHaveBeenCalledWith(
+      'INFO',
+      'Native',
+      'Declined a native prompt over the page',
+      {
+        prompt: 'firefox-notifications',
+        button: 'Not now',
+      }
+    );
+  });
+
+  test('declines the default-browser question with Cancel, never Set as default', () => {
+    const adb = fakeAdb([
+      node('Set Firefox as your default browser app?', 133, 922, 947, 1055),
+      node('Cancel', 516, 1549, 690, 1691),
+      node('Set as default', 690, 1549, 978, 1691),
+    ]);
+    expect(declineNativePrompts(adb, fakeReport())).toEqual(['default-browser']);
+    expect(adb.tap).toHaveBeenCalledWith(603, 1620);
+  });
+
+  test('taps nothing when no known prompt is on screen, and warns when one has no decline button', () => {
+    const quiet = fakeAdb([node('m.youtube.com/watch?v=abc', 0, 0, 10, 10)]);
+    expect(declineNativePrompts(quiet, fakeReport())).toEqual([]);
+    expect(quiet.tap).not.toHaveBeenCalled();
+
+    const noButton = fakeAdb([node('Notifications help you stay safer', 0, 0, 10, 10)]);
+    const report = fakeReport();
+    expect(declineNativePrompts(noButton, report)).toEqual([]);
+    expect(noButton.tap).not.toHaveBeenCalled();
+    expect(report.log).toHaveBeenCalledWith(
+      'WARN',
+      'Native',
+      'Prompt "firefox-notifications" is on screen without a decline button'
+    );
+  });
+
+  test('declines the Android notification permission and the Firefox Translations sheet', () => {
+    const permission = fakeAdb([
+      node('Allow Firefox to send you notifications?', 70, 1040, 1010, 1170),
+      node('Allow', 133, 1243, 947, 1390),
+      node('Don’t allow', 133, 1400, 947, 1547),
+    ]);
+    expect(declineNativePrompts(permission, fakeReport())).toEqual([
+      'android-notification-permission',
+    ]);
+    expect(permission.tap).toHaveBeenCalledWith(540, 1474);
+
+    const translations = fakeAdb([
+      node('Translate this page?', 42, 1460, 600, 1510),
+      node('Translate', 42, 2011, 1038, 2117),
+      node('Not now', 42, 2180, 1038, 2286),
+    ]);
+    expect(declineNativePrompts(translations, fakeReport())).toEqual(['firefox-translations']);
+    expect(translations.tap).toHaveBeenCalledWith(540, 2233);
+  });
+
+  test('findNativePrompts names the prompts without tapping', () => {
+    expect(findNativePrompts([node('Translate this page?', 0, 0, 10, 10)])).toEqual([
+      'firefox-translations',
+    ]);
+    expect(findNativePrompts([node('Not now', 0, 0, 10, 10)])).toEqual([]);
+  });
+
+  test('uses a dump that was already taken', () => {
+    const adb = fakeAdb([]);
+    declineNativePrompts(adb, fakeReport(), [node('Not now', 0, 0, 10, 10)]);
+    expect(adb.uiNodes).not.toHaveBeenCalled();
+    expect(adb.tap).not.toHaveBeenCalled(); // a decline button alone is not a known prompt
   });
 });
