@@ -48,21 +48,13 @@
 - **Effort**: Medium.
 - **Revisit**: next mobile milestone.
 
-### D19 — "Auto-start never runs on `m.youtube.com`": a harness timing race, confirmed on the emulator and the phone
-- **What was reported**: in the E2E `autostart-from-cache` scenario (Translate already on, cached translation present) the harness sometimes saw no stage pill and no toast for 60 s: 1 of 3 runs on the Galaxy S24 FE (`20261221-023542-android`), 1 of 5 on the emulator (`20261221-022452-android`). It was recorded as a possible product defect.
-- **What the auto-start log showed (H11, 2026-12-21)**: every auto-start step now goes to the JSONL log (`AutoStart`, `VideoBinder` tags, `src/content/main.js` / `src/content/video-binder.js`). In `20261221-032032-android` (old harness, 10 runs) 2 runs failed, and in both the trail was the same as in the 8 passing runs: watch page entered, `<video>` found at once, settings read, cache hit, pipeline started 16 ms and 111 ms after the page started. Auto-start ran.
-- **Cause**: the COMPLETE stage pill ("Cache ✓ … Synced N cues") hides itself 2.5 s after it appears (`STAGE_PILL_COMPLETE_HIDE_MS`), and a translation loaded from cache completes about 0.6 s after the page starts. The harness only read the pill, and its first poll after the page loaded landed 2.8–2.95 s after the page started in the passing runs (device clock 0.46 s behind the host, corrected): 0.2–0.3 s before the pill hid. A slightly later poll missed it and the harness then waited 60 s for a pill that had already come and gone. The failure page state (pill hidden and empty, no toast) is the state after the pill hides; the phone failure shows the same state.
-- **Harness fix (no product change)**: `waitForPipelineEnd` also accepts a COMPLETE or ERROR telemetry snapshot (`yousub_pipeline_<videoId>`) newer than the one read before the run; the scenario then checks that this page load found the cache and started the pipeline, and that a telemetry end was written after this page load was entered. With it: 10/10 on the emulator (`20261221-033128-android`); in one run (`r10`) the pill had hidden before the first poll, the end was taken from the snapshot, and playback rendered the translated subtitle. Negative control: with translation off and the cache present the scenario fails as it must (`20261221-034027-android`).
-- **Phone (2026-12-21, `20261221-040345-android`, Galaxy S24 FE, Firefox Beta 163, final `0.3.2` build)**: 8/8, `autostart-from-cache` 5/5. In all 5 runs the pill had already hidden at the first poll (the old harness would have failed all 5); the end came from a snapshot written after this page load began, the log shows the cache hit and the pipeline start, and playback rendered the translated subtitle.
-- **Still open**: closing D19 without a product fix is the developer's decision.
-- **Effort**: none for the product.
-- **Revisit**: at the developer's decision.
-
 ---
 
 ## Resolved
 
 > Tombstones kept for traceability (Rule 8 — removed from the active list above).
+
+- **D19** — Auto-start reported as sometimes never running on `m.youtube.com`. **Resolved 2026-12-21** (developer decision, no product change): the auto-start log showed auto-start running in every failing run; the E2E harness missed the COMPLETE pill, which hides itself after 2.5 s. The harness now also accepts a new telemetry snapshot tied to the page load (Decision 39). Emulator 10/10 (`20261221-033128-android`, negative control `20261221-034027-android` fails as it must), phone 8/8 with `autostart-from-cache` 5/5 (`20261221-040345-android`).
 
 - **D18** — An invalid API key was sent 27 requests in one run. **Resolved 2026-12-21** (in `0.3.2`, developer decision): a per-run list of rejected keys in `src/background/translator-failover.js` (`createKeyRejections`): HTTP 401 skips every model of the key, HTTP 403 only that model, for the rest of the run, in the context summary, the batches and the sweep; `chatStream` errors carry `statusCode`. One invalid Groq key now costs 1 request. Gemini answers an invalid key with HTTP 400, which is not covered. Decision 38 in `YOUSUB_DESIGN_DECISIONS.md`.
 

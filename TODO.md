@@ -30,7 +30,7 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 
 - [x] Decide on D11, D17 and D16: D11 fixed in `0.3.2` (H7); D16 kept as an exception (Decision 36); D17 dropped (reset by hand). DONE 2026-12-21.
 - [x] Review the `v0.3.2` release notes in `scripts/amo-metadata.json`. Approved as drafted, 2026-12-21.
-- [ ] Review the release notes again after H9–H10.
+- [x] Review the release notes again after H9–H11: kept unchanged (developer decision). DONE 2026-12-21.
 - [x] Phone check on the final build: 8/8 on the Galaxy S24 FE in Firefox Beta 163, `autostart-from-cache` 5/5 (`20261221-040345-android`). DONE 2026-12-21.
 - [x] Check on the phone: E2E 4/4 on a Galaxy S24 FE in Firefox Beta 163 (`20261221-015537-android`); the last run was 3/4 because the harness missed the COMPLETE pill (D19). DONE 2026-12-21.
 - [ ] Merge `hotfix/v0.3.2-mobile-transcript` into `master`, push, publish.
@@ -45,4 +45,4 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 
 ## Deferred (Trigger-Gated)
 
-- `D10`, `D12–D15` and `D19` (found during the `v0.3.2` investigation and the phone check) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9`, `D11` and `D16` are resolved and archived there; `D17` was dropped.
+- `D10` and `D12–D15` (found during the `v0.3.2` investigation and the phone check) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9`, `D11`, `D12 (b)`, `D16`, `D18` and `D19` are resolved and archived there; `D17` was dropped.

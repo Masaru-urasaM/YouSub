@@ -12,7 +12,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### [Hotfix] Auto-start steps in the JSONL log; the D19 failures were the E2E harness missing a 2.5 s pill (2026-12-21)
 
-Approved by the developer on 2026-12-21: log every auto-start step in `0.3.2`, measure, then propose the fix.
+Approved by the developer on 2026-12-21: log every auto-start step in `0.3.2`, measure, then propose the fix. After the phone run the developer closed D19 (no product change) and kept the release notes unchanged.
 
 **Added**
 
