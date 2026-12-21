@@ -329,6 +329,8 @@ export const SCENARIOS = [
       const { driver, report, videos } = ctx;
       await prepare(ctx, { enabled: false, keys: 'invalid', clearCacheFor: [videos.captioned] });
       await driver.navigate(videos.captioned);
+      // The session log keeps the whole browser session; count only this run's entries.
+      const logOffset = (await driver.readSessionLogs()).length;
       await driver.startTranslation(videos.captioned);
       let state = await driver.waitForState((s) => Boolean(toastById(s, 'translation-failed')), {
         timeoutMs: 120000,
@@ -345,6 +347,22 @@ export const SCENARIOS = [
         actual: toast.buttons,
       });
       await driver.screenshot('invalid-key-toast');
+      // D18: the provider's 401 rejects the key for the rest of the run. Before the fix
+      // one invalid Groq key was sent 27 requests (3 models x summary, batches, sweep).
+      await sleep(6000); // the background flushes its log every 5 s
+      const runLogs = (await driver.readSessionLogs()).slice(logOffset);
+      const count = (re) => runLogs.filter((e) => e.tag === 'Translator' && re.test(e.msg)).length;
+      const keyRun = {
+        rejections: count(/for the rest of this run/),
+        providerErrors: count(/ returned error: /),
+        sweepRounds: count(/^\[SWEEP\] Round/),
+      };
+      report.log('INFO', 'D18', 'Requests for the invalid key in this run', keyRun);
+      report.check(
+        'the invalid key is rejected once and not retried (D18)',
+        keyRun.rejections === 1 && keyRun.providerErrors <= 1 && keyRun.sweepRounds === 0,
+        { expected: { rejections: 1, providerErrors: '<= 1', sweepRounds: 0 }, actual: keyRun }
+      );
       // The user fixes the key in Settings while the toast is still up.
       await driver.storageSet({ yousub_api_keys: driver.keys.valid });
       await sleep(Math.max(0, 25000 - (Date.now() - shownAt)));

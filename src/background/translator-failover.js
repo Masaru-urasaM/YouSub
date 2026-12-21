@@ -42,6 +42,41 @@ setInterval(() => {
 /**
  * Helper: Sleep for ms
  */
+/**
+ * D18: keys the provider rejected during ONE translation run (create one per run).
+ * HTTP 401 (invalid or revoked key) rejects every model of that physical key;
+ * HTTP 403 rejects only that key + model, because Groq and Anthropic also answer 403
+ * for a model the key may not use. Other statuses (429, 5xx, 413, Gemini's 400 for a
+ * bad key) are not rejections. The key itself is never logged.
+ */
+export function createKeyRejections() {
+  const byKey = new Map(); // apiKey -> { status, message }
+  const byModel = new Map(); // apiKey::model -> { status, message }
+  const find = (key) =>
+    byKey.get(key.apiKey) || byModel.get(getCooldownKey(key.apiKey, key.model)) || null;
+  return {
+    find,
+    /** Records a 401/403 answer; returns true when it rejected the key or model. */
+    record(key, statusCode, message) {
+      if (statusCode !== 401 && statusCode !== 403) return false;
+      if (find(key)) return false;
+      const scope = statusCode === 401 ? 'key' : 'model';
+      const entry = { status: statusCode, message: message || `HTTP ${statusCode}` };
+      if (scope === 'key') byKey.set(key.apiKey, entry);
+      else byModel.set(getCooldownKey(key.apiKey, key.model), entry);
+      Logger.warn(
+        'Translator',
+        `${key.provider} rejected the ${scope === 'key' ? 'key' : 'key for this model'} (HTTP ${statusCode}); not trying it again for the rest of this run.`,
+        { provider: key.provider, model: key.model, status: statusCode, scope }
+      );
+      return true;
+    },
+    allRejected(keys) {
+      return Array.isArray(keys) && keys.length > 0 && keys.every((k) => Boolean(find(k)));
+    },
+  };
+}
+
 export function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -167,6 +202,15 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
 
   if (signal && signal.aborted) {
     return { status: 'aborted' };
+  }
+
+  const rejection = options.rejections?.find(key);
+  if (rejection) {
+    Logger.debug(
+      'Translator',
+      `Skipping ${key.provider}/${key.model}: rejected earlier in this run (HTTP ${rejection.status})`
+    );
+    return { status: 'rejected', message: rejection.message };
   }
 
   const cooldownUntil = keyCooldowns.get(getCooldownKey(key.apiKey, key.model)) || 0;
@@ -399,6 +443,7 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
       }
       Logger.warn('Translator', `${key.provider} returned error: ${result.message}`);
       HealthManager.report(key.provider, key.apiKey, false, duration);
+      options.rejections?.record(key, result.statusCode, result.message);
       return { status: 'error', message: result.message };
     }
   } catch (err) {
@@ -451,6 +496,7 @@ async function processGroqWaterfall(chunks, groqKeys, src, tgt, tabId, context, 
         src,
         tgt,
         sourceAnchorLock: options.sourceAnchorLock,
+        rejections: options.rejections,
       });
 
       switch (result.status) {
@@ -482,6 +528,10 @@ async function processGroqWaterfall(chunks, groqKeys, src, tgt, tabId, context, 
           currentKeyIndex = groqKeys.length;
           break;
         case 'cooldown':
+          currentKeyIndex++;
+          break;
+        case 'rejected':
+          failures.push({ provider: key.provider, model: key.model, message: result.message });
           currentKeyIndex++;
           break;
         case 'aborted':
@@ -526,6 +576,7 @@ async function fallbackToNonGroq(segments, nonGroqKeys, src, tgt, tabId, context
       src,
       tgt,
       sourceAnchorLock: options.sourceAnchorLock,
+      rejections: options.rejections,
     });
     if (result.status === 'success') {
       return {
@@ -610,6 +661,7 @@ export async function translateBatchWithFailover(
       signal,
       onChunk: options.onChunk,
       sourceAnchorLock: options.sourceAnchorLock,
+      rejections: options.rejections,
     });
 
     let fallbackFailures = [];
@@ -636,7 +688,12 @@ export async function translateBatchWithFailover(
         tgt,
         tabId,
         context,
-        { signal, onChunk: options.onChunk, sourceAnchorLock: options.sourceAnchorLock }
+        {
+          signal,
+          onChunk: options.onChunk,
+          sourceAnchorLock: options.sourceAnchorLock,
+          rejections: options.rejections,
+        }
       );
       fallbackFailures = fallback.failures || [];
 
@@ -727,6 +784,9 @@ export async function translateBatchWithFailover(
           message: 'Key on cooldown (rate limited)',
         });
         return { done: false };
+      case 'rejected':
+        failures.push({ provider: key.provider, model: key.model, message: result.message });
+        return { done: false };
       case 'aborted':
         return {
           done: true,
@@ -773,6 +833,7 @@ export async function translateBatchWithFailover(
           src,
           tgt,
           sourceAnchorLock: options.sourceAnchorLock,
+          rejections: options.rejections,
         });
 
         const outcome = recordSlotResult(key, result);
@@ -795,6 +856,7 @@ export async function translateBatchWithFailover(
         src,
         tgt,
         sourceAnchorLock: options.sourceAnchorLock,
+        rejections: options.rejections,
       });
 
       const outcome = recordSlotResult(key, result);
@@ -818,7 +880,13 @@ export async function translateBatchWithFailover(
       apiKeys,
       tabId,
       subContext,
-      { startKeyIndex: 0, depth: depth + 1, signal, sourceAnchorLock: options.sourceAnchorLock }
+      {
+        startKeyIndex: 0,
+        depth: depth + 1,
+        signal,
+        sourceAnchorLock: options.sourceAnchorLock,
+        rejections: options.rejections,
+      }
     );
     const res2 = await translateBatchWithFailover(
       segments.slice(mid),
@@ -827,7 +895,13 @@ export async function translateBatchWithFailover(
       apiKeys,
       tabId,
       subContext,
-      { startKeyIndex: 0, depth: depth + 1, signal, sourceAnchorLock: options.sourceAnchorLock }
+      {
+        startKeyIndex: 0,
+        depth: depth + 1,
+        signal,
+        sourceAnchorLock: options.sourceAnchorLock,
+        rejections: options.rejections,
+      }
     );
 
     return {
@@ -859,6 +933,7 @@ export async function translateBatchWithFailover(
       startKeyIndex: 0,
       depth: depth + 1,
       signal,
+      rejections: options.rejections,
     });
   }
 

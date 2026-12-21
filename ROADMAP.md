@@ -2,7 +2,7 @@
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
 > **Last updated**: 2026-12-21
-> **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and store publishing** (**954/954 tests** across **62 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`, E2E 4/4 on the Firefox for Android emulator, on a real Galaxy S24 FE (Firefox Beta) and on headless desktop Firefox). All completed phases (`0–99` through the `v0.3.2` hotfix) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and store publishing** (**963/963 tests** across **62 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`, E2E 4/4 on the Firefox for Android emulator, on a real Galaxy S24 FE (Firefox Beta) and on headless desktop Firefox). All completed phases (`0–99` through the `v0.3.2` hotfix) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -34,7 +34,7 @@ The hotfix itself (H1–H8) is done and archived in [`ROADMAP_DONE.md`](ROADMAP_
 | Step | Work | Status |
 |------|------|--------|
 | H9 | D12 (b): a run stopped between batches is no longer reported as a success or cached; old cache entries with missing lines are dropped on read (Decision 37) | DONE (2026-12-21) |
-| H10 | D18: a key rejected with HTTP 401 is skipped for the rest of the run (403: that model only); streaming errors carry the HTTP status | PENDING |
+| H10 | D18: a key rejected with HTTP 401 is skipped for the rest of the run (403: that model only); streaming errors carry the HTTP status (Decision 38) | DONE (2026-12-21) |
 | H11 | D19: log every auto-start step to the JSONL log, repackage, measure on the emulator and the phone, then propose the fix | PENDING |
 
 Developer steps:
@@ -48,5 +48,5 @@ Developer steps:
 
 All earlier milestones (`M1–M10`), post-release updates through `v0.3.1` and the `v0.3.2` hotfix (H1–H8) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
-- **Deferred (Trigger-Gated)**: `D10`, `D12–D15`, `D18` and `D19` (found during the `v0.3.2` investigation and the phone check) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9`, `D11` and `D16` are resolved; `D17` was dropped.
+- **Deferred (Trigger-Gated)**: `D10`, `D12–D15` and `D19` (found during the `v0.3.2` investigation and the phone check) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9`, `D11`, `D12 (b)`, `D16` and `D18` are resolved; `D17` was dropped.
 - **Optional Post-Release Tasks**: See [`TODO.md`](TODO.md).

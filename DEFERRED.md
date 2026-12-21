@@ -48,13 +48,6 @@
 - **Effort**: Medium.
 - **Revisit**: next mobile milestone.
 
-### D18 — An invalid API key is retried 27 times in one run
-- **What**: with one Groq key that answers HTTP 401 "Invalid API key", a 34-line translation sent 27 requests in 4.4 s, all answered 401, on both the Galaxy S24 FE and desktop (E2E `invalid-key-retry-dismiss`, runs `20261221-015537-android` and `20261221-015816-desktop`). Traced in the session log: the key is loaded as 3 key/model entries (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`), and every step tries all 3: the context summary (3 requests), the 2 batches (6) and 3 sweep rounds over both failed batches (18), so 3 + 6 + 18 = 27; the 24 "returned error" warnings are the batch and sweep requests. A 401 is not retried inside one request (`translator-failover.js` stops on non-transient errors); the count comes from the model fallback and the sweep. The circuit breaker opens after 10 consecutive failures (`src/background/health.js`), but `getValidKeys()` in `src/background/api-manager.js` filters keys only once when the run starts (read from the code), so it does not stop the rest of the run. Another model of the same key cannot fix a 401.
-- **Impact**: no cost for a key the provider rejects, and the failure toast still appears within a few seconds; it adds load on the provider and noise in the log, and the same loop applies to a key that was revoked while other keys are configured.
-- **Why deferred**: pre-existing (not changed by `0.3.2`); needs a design choice: (a) treat HTTP 401/403 as fatal for that key for the rest of the run (no model fallback, no sweep), (b) re-check the circuit breaker before each batch and sweep round, or both.
-- **Effort**: Small–Medium.
-- **Revisit**: next translator change (together with D12).
-
 ### D19 — Auto-start sometimes never runs on `m.youtube.com`, and nothing is logged
 - **What**: with Translate already on and a cached translation, opening the video sometimes starts nothing: no stage pill and no toast for 60 s. The event page was stopped when the harness looked, 63 s after the page loaded; it idles out after about 30 s, so this does not show whether the content script sent anything (an earlier version of this entry said it sent nothing, which the evidence does not support). Seen in the E2E `autostart-from-cache` scenario on 2026-12-21 in 1 of 3 runs on the Galaxy S24 FE (`20261221-023542-android`) and in 1 of 5 runs on the emulator (`20261221-022452-android`; one more emulator failure had an Android permission dialog on screen). Both failures show the same page state: the `<video>` paused at `currentTime` 255 with `readyState` 0. The other runs, with the same build, auto-started from cache in a few seconds.
 - **Where**: `PageDetector` `onEnter` in `src/content/main.js` → `VideoBinder.bind` (waits up to 10 s for a visible `<video>`, re-checking only on DOM child changes) → storage read → `YOUSUB_CHECK_CACHE` (10 s timeout). None of these paths changed in `0.3.2`. Every exit on that path writes only `console` / `devLog`, which store builds do not keep, so the step that stopped is unknown (a VideoBinder timeout is the main suspect, but this is not proven).
@@ -67,6 +60,8 @@
 ## Resolved
 
 > Tombstones kept for traceability (Rule 8 — removed from the active list above).
+
+- **D18** — An invalid API key was sent 27 requests in one run. **Resolved 2026-12-21** (in `0.3.2`, developer decision): a per-run list of rejected keys in `src/background/translator-failover.js` (`createKeyRejections`): HTTP 401 skips every model of the key, HTTP 403 only that model, for the rest of the run, in the context summary, the batches and the sweep; `chatStream` errors carry `statusCode`. One invalid Groq key now costs 1 request. Gemini answers an invalid key with HTTP 400, which is not covered. Decision 38 in `YOUSUB_DESIGN_DECISIONS.md`.
 
 - **D12 (b)** — A run stopped between two batches was returned as a success with `null` lines and cached. **Resolved 2026-12-21** (in `0.3.2`, developer decision): `_translateInternal` in `src/background/translator.js` succeeds only when every batch is `DONE`; a stopped run returns `failureReason: 'ABORTED'` and writes no terminal telemetry stage. `Cache.set` refuses lines that are `null`/`undefined`, and `Cache.get` drops entries with such lines written before the fix. Decision 37 in `YOUSUB_DESIGN_DECISIONS.md`. D12 (a) and (c) stay open.
 

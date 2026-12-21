@@ -1,6 +1,6 @@
 # YouSub — Active TODO
 
-> **Updated**: 2026-12-21 · **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and publishing** (**954/954** tests green across **62** suites, E2E 4/4 on the Android emulator, a real Galaxy S24 FE and desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`)
+> **Updated**: 2026-12-21 · **Status**: **`v0.3.1` Shipped**; **`v0.3.2` packaged, awaiting developer review and publishing** (**963/963** tests green across **62** suites, E2E 4/4 on the Android emulator, a real Galaxy S24 FE and desktop, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`)
 > **Canonical Docs**: [`CLAUDE.md`](CLAUDE.md) · [`ROADMAP.md`](ROADMAP.md) · [`ROADMAP_DONE.md`](ROADMAP_DONE.md) · [`YOUSUB_PROJECT_SPEC.md`](YOUSUB_PROJECT_SPEC.md) · [`YOUSUB_DESIGN_DECISIONS.md`](YOUSUB_DESIGN_DECISIONS.md)
 
 ---
@@ -23,7 +23,7 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 - [x] **H7** — D11: clear the translator force timeout when a run settles (no false `TRANSLATOR_FORCE_TIMEOUT` after a finished run). DONE 2026-12-21.
 - [x] **H8** — Phone check on a Galaxy S24 FE; unit tests for the last untested hotfix paths; the E2E render check no longer passes on a line drawn over an ad. DONE 2026-12-21.
 - [x] **H9** — D12 (b): a run stopped between batches is reported as `ABORTED` and never cached; cached entries with missing lines are dropped on read (Decision 37). DONE 2026-12-21.
-- [ ] **H10** — D18: skip a key rejected with HTTP 401 for the rest of the run (403: that model only); streaming errors carry the HTTP status.
+- [x] **H10** — D18: a key rejected with HTTP 401 is skipped for the rest of the run (403: that model only); streaming errors carry the HTTP status (Decision 38). DONE 2026-12-21.
 - [ ] **H11** — D19: log every auto-start step, repackage, measure on the emulator and the phone, then propose the fix.
 
 #### Next — developer
@@ -45,4 +45,4 @@ Developer bug report, 2026-12-18 (translated from the developer's TODO note):
 
 ## Deferred (Trigger-Gated)
 
-- `D10`, `D12–D15`, `D18` and `D19` (found during the `v0.3.2` investigation and the phone check) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9`, `D11` and `D16` are resolved and archived there; `D17` was dropped.
+- `D10`, `D12–D15` and `D19` (found during the `v0.3.2` investigation and the phone check) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9`, `D11` and `D16` are resolved and archived there; `D17` was dropped.

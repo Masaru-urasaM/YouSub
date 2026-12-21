@@ -241,7 +241,18 @@ export const Providers = {
 
       if (!response.ok) {
         const errBody = await response.text();
-        return { success: false, message: `HTTP ${response.status}: ${errBody}` };
+        // D18: report the status like chat() does, so the failover handles 401/403,
+        // 413, 429 and 5xx in streaming mode too.
+        const retryAfterSec =
+          response.status === 429
+            ? parseInt(response.headers?.get?.('retry-after') ?? '', 10)
+            : NaN;
+        return {
+          success: false,
+          message: `HTTP ${response.status}: ${errBody}`,
+          statusCode: response.status,
+          retryAfterMs: Number.isFinite(retryAfterSec) ? retryAfterSec * 1000 : 0,
+        };
       }
 
       return await this.handleStreamResponse(response, style, onChunk);

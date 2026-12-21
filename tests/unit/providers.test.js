@@ -653,6 +653,27 @@ describe('chatStream()', () => {
 
     expect(res.success).toBe(false);
     expect(res.message).toBe('HTTP 401: unauthorized');
+    // D18: the failover needs the status in streaming mode too.
+    expect(res.statusCode).toBe(401);
+    expect(res.retryAfterMs).toBe(0);
+  });
+
+  test('a streaming 429 reports the status and the Retry-After delay', async () => {
+    globalThis.fetch = jest.fn(async () => ({
+      ok: false,
+      status: 429,
+      headers: { get: (k) => (k === 'retry-after' ? '7' : null) },
+      text: async () => 'slow down',
+    }));
+
+    const res = await Providers.chatStream('openai', 'gpt-4o-mini', 'sk-abc', 'Q', {}, jest.fn());
+
+    expect(res).toEqual({
+      success: false,
+      message: 'HTTP 429: slow down',
+      statusCode: 429,
+      retryAfterMs: 7000,
+    });
   });
 
   test('maps an AbortError to a Timeout message', async () => {

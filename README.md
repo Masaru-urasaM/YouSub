@@ -2,7 +2,7 @@
 
 Real-time AI subtitle translator & Audio/Long-Video Auto-Resume for YouTube. YouSub intercepts YouTube's native transcript tracks (or falls back to Gemini / local `.srt`/`.vtt`), translates them with your own LLM API keys (BYOK, multi-provider), renders a synced, customizable dual-subtitle overlay, and automatically preserves & syncs exact playback positions across Chrome, Firefox Desktop, and Firefox for Android (`m.youtube.com`).
 
-> **Status**: **Milestone 10 + `v0.3.1` SHIPPED** ([Firefox Add-ons (Desktop + Android)](https://addons.mozilla.org/addon/yousub/) and [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk); **954/954 tests**, 62 suites; `v0.3.2` with Firefox for Android fixes is packaged and awaiting store publishing). Manifest V3, vanilla JavaScript ES modules, **no build step**. Open source under GNU AGPL-3.0-only.
+> **Status**: **Milestone 10 + `v0.3.1` SHIPPED** ([Firefox Add-ons (Desktop + Android)](https://addons.mozilla.org/addon/yousub/) and [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk); **963/963 tests**, 62 suites; `v0.3.2` with Firefox for Android fixes is packaged and awaiting store publishing). Manifest V3, vanilla JavaScript ES modules, **no build step**. Open source under GNU AGPL-3.0-only.
 
 ---
 

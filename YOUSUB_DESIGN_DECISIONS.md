@@ -740,4 +740,25 @@ For old entries: (a) treat an entry with missing lines as a miss on read, or (b)
 - Rejected: option 2 (wrong label) and option 3 alone (wrong result and telemetry).
 
 **References**: `src/background/translator.js`, `src/background/cache.js`, `tests/unit/translator-translate.test.js`, `tests/unit/cache.test.js`, `DEFERRED.md` (D12).
+---
 
+### Decision 38 — A Key the Provider Rejects Is Skipped for the Rest of the Run; Streaming Errors Carry the HTTP Status (Hotfix v0.3.2, D18)
+
+**Date**: 2026-12-21
+**Status**: RESOLVED (developer decision)
+
+**Problem**: One invalid Groq key was sent 27 requests in 4.4 s per run (E2E on the Galaxy S24 FE and desktop): model rotation lists the key as 3 key/model entries, and every step tried all of them: the context summary (3), the 2 batches (6) and 3 sweep rounds over both failed batches (18). A 401 is not transient, so `callProviderWithRetry` did not retry inside one request; the count came from the model fallback and the sweep. The circuit breaker could not help, because `getValidKeys()` filters keys once per run. Separately, `chatStream` errors had no `statusCode`, so in streaming mode no status-based rule (429 cooldown, 413 split, 5xx retry) ever applied.
+
+**Options considered**:
+1. **Per-run list of rejected keys; 401 = whole key, 403 = that model** — Pros: a bad key costs one request; a key blocked for one model keeps its other models. Cons: one more option threaded through the failover.
+2. **401 and 403 both reject the whole key** — Pros: simpler. Cons: Groq and Anthropic also answer 403 for a single model the key may not use, so working models would be lost for the run.
+3. **Re-check the circuit breaker before each batch** — Pros: reuses `HealthManager`. Cons: needs 10 failures first, and mixes a temporarily unhealthy key with an invalid one.
+For streaming: (a) read 401/403 from the error text only, or (b) return `statusCode` from `chatStream` like `chat`.
+
+**Resolution**: Option 1 with (b), both chosen by the developer.
+- `createKeyRejections()` in `translator-failover.js`, created per run in `_translateInternal` (run scope: a Retry after fixing the key starts clean). Consumers: the context summary, the top of `tryKeyForBatch` (returns `rejected` without a request), the batch loop (stops sending when every key is rejected; the unsent batches keep their original text and count as failed) and the sweep (skipped). The failure reason and the toast lines stay as before: rejected slots carry the provider's message.
+- `chatStream` returns `statusCode` and `retryAfterMs`; in streaming mode (OpenRouter, Ollama) 429, 413 and 5xx are now handled as in non-streaming mode.
+- Limits: Gemini answers an invalid key with HTTP 400, which this rule does not treat as a rejection (documented rather than widening the rule to 400). `HealthManager` now records an invalid key once per run instead of up to 27 times, so its circuit breaker opens only after several runs; each such run costs one request and shows the provider's 401.
+- Rejected: option 2 (loses working models) and option 3 (too slow to react, wrong signal).
+
+**References**: `src/background/translator-failover.js`, `src/background/translator.js`, `src/background/providers.js`, `tests/unit/translator-translate.test.js`, `tests/unit/translator-advanced.test.js`, `tests/unit/providers.test.js`, `tests/e2e/scenarios.js` (`invalid-key-retry-dismiss`), `DEFERRED.md` (D18).

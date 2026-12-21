@@ -30,6 +30,7 @@ jest.unstable_mockModule('../../src/background/merge-fixer.js', () => ({
 }));
 
 const { translate, _internals } = await import('../../src/background/translator.js');
+const { Logger } = await import('../../src/shared/logger.js');
 
 const seg = (text, startMs) => ({ text, startMs });
 
@@ -92,6 +93,39 @@ describe('translator.js advanced & streaming paths (T8)', () => {
     expect(result.success).toBe(true);
     expect(result.translated).toEqual(['Xin chao', 'The gioi']);
     expect(result.stats.totalTokens).toBe(12);
+  });
+
+  test('streaming mode: an HTTP 5xx from chatStream is retried like chat() (D18)', async () => {
+    seedKeys([{ provider: 'ollama', apiKey: 'oll-5xx', model: 'llama3' }], {
+      yousub_streaming_mode: true,
+    });
+    const warnSpy = jest.spyOn(Logger, 'warn');
+    const infoSpy = jest.spyOn(Logger, 'info');
+    chat.mockResolvedValue({ success: true, text: 'Video context' });
+    chatStream
+      .mockResolvedValueOnce({ success: false, statusCode: 503, message: 'HTTP 503: busy' })
+      .mockResolvedValueOnce({
+        success: true,
+        text: '[00:00:00] こんにちは\n[00:00:01] 世界',
+        usage: { totalTokens: 12, promptTokens: 5, completionTokens: 7 },
+        model: 'llama3',
+      });
+
+    const pending = translate([seg('Hello', 0), seg('World', 1000)], 'en', 'ja');
+    await jest.advanceTimersByTimeAsync(5000);
+    const result = await pending;
+
+    try {
+      expect(result.success).toBe(true);
+      expect(chatStream).toHaveBeenCalledTimes(2);
+      // Retried inside the same attempt (the status now reaches callProviderWithRetry),
+      // not left to a sweep round as before.
+      expect(warnSpy).toHaveBeenCalledWith('Translator', 'Retry 1/2 for ollama after 1000ms...');
+      expect(infoSpy.mock.calls.some((c) => String(c[1]).startsWith('[SWEEP] Round'))).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+      infoSpy.mockRestore();
+    }
   });
 
   test('MergeFixer pendingIndices triggers retranslateShiftedLines and recovers', async () => {
@@ -384,6 +418,50 @@ describe('translator.js advanced & streaming paths (T8)', () => {
 
     expect(result.success).toBe(true);
     expect(result.translated).toEqual(['G1:S0', 'G1:S1', 'OL:S2', 'OL:S3']);
+  });
+
+  test('Groq waterfall: a key rejected with HTTP 401 is skipped in later batches (D18)', async () => {
+    // Three lines per batch (set on the keys; the waterfall needs more than two); each line
+    // is large enough that every batch goes through the Groq payload split and waterfall.
+    seedKeys([
+      { provider: 'groq', apiKey: 'gq-bad', model: 'llama-3.3-70b-versatile', maxLinesPerBatch: 3 },
+      {
+        provider: 'groq',
+        apiKey: 'gq-good',
+        model: 'llama-3.3-70b-versatile',
+        maxLinesPerBatch: 3,
+      },
+    ]);
+    const bigText = 'word '.repeat(5000); // ~25k chars per line
+    const segments = [0, 1, 2, 3, 4, 5].map((i) => seg(`S${i} ${bigText}`, i * 1000));
+
+    chat.mockImplementation(async (_provider, _m, apiKey, userPrompt, opts) => {
+      if (opts?.systemPrompt?.includes('FULL transcript')) {
+        return { success: true, text: 'Context ok' };
+      }
+      if (apiKey === 'gq-bad') {
+        return { success: false, statusCode: 401, message: 'HTTP 401: Invalid API Key' };
+      }
+      const parsed = JSON.parse(userPrompt);
+      return {
+        success: true,
+        text: JSON.stringify({
+          lines: parsed.lines.map((l) => ({ n: l.n, t: `OK:${String(l.s ?? l.t).slice(0, 2)}` })),
+        }),
+      };
+    });
+
+    const pending = translate(segments, 'en', 'ja');
+    await jest.advanceTimersByTimeAsync(5000);
+    const result = await pending;
+
+    const badBatchCalls = chat.mock.calls.filter(
+      (c) => c[2] === 'gq-bad' && !c[4]?.systemPrompt?.includes('FULL transcript')
+    ).length;
+    expect(result.success).toBe(true);
+    expect(result.translated).toEqual(['OK:S0', 'OK:S1', 'OK:S2', 'OK:S3', 'OK:S4', 'OK:S5']);
+    // Batch 1 learns the key is invalid; batch 2 skips it without a request.
+    expect(badBatchCalls).toBe(1);
   });
 
   test('413 on <=2 segments with context strips context and retries via _internals', async () => {

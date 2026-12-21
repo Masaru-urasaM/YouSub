@@ -52,6 +52,7 @@ import {
   sortGroupsByHealth,
   selectGroupForBatch,
   translateBatchWithFailover,
+  createKeyRejections,
 } from './translator-failover.js';
 
 /**
@@ -326,6 +327,8 @@ async function _translateInternal(
           return { success: false, failureReason: 'NO_API_KEYS' };
         }
         Logger.trace('Translator', `[CHECKPOINT 2.S] ${activeKeys.length} keys loaded.`);
+        // D18: keys answered with HTTP 401/403 are not tried again in this run.
+        const keyRejections = createKeyRejections();
 
         const finalResults = new Array(segments.length).fill(null);
         let globalHadFallback = false;
@@ -383,6 +386,7 @@ async function _translateInternal(
                 styleId: resolvedStyleId,
                 videoTitle: options.videoTitle || '',
                 channelName: options.channelName || '',
+                rejections: keyRejections,
               }
             ),
             new Promise((_, reject) =>
@@ -526,6 +530,33 @@ async function _translateInternal(
         while (true) {
           if (globalAbort.signal.aborted) break;
 
+          if (keyRejections.allRejected(activeKeys)) {
+            // D18: nothing left to send them with. They count as failed batches, with
+            // their original text, like a batch every key failed.
+            const unsent = batches.filter((b) => b.status === 'PENDING');
+            for (const b of unsent) {
+              b.status = 'FAILED';
+              failedRanges.push({ start: b.start, batchIndex: b.batchIndex, segments: b.segments });
+              b.segments.forEach((s, j) => {
+                if (b.start + j < finalResults.length) finalResults[b.start + j] = s.text;
+              });
+            }
+            // Keep the provider's answer for the failure toast, once per key/model.
+            for (const k of activeKeys) {
+              const rejection = keyRejections.find(k);
+              allFailures.push({
+                provider: k.provider,
+                model: k.model,
+                message: rejection.message,
+              });
+            }
+            Logger.warn(
+              'Translator',
+              `[KEYS_REJECTED] Every API key was rejected (HTTP 401/403); ${unsent.length} batch(es) not sent.`
+            );
+            break;
+          }
+
           const currentPlayheadMs = getPlayheadMs();
           const nextIdx = selectNextPendingBatchIndex(batches, currentPlayheadMs);
           if (nextIdx === -1) break;
@@ -570,7 +601,12 @@ async function _translateInternal(
             tabId,
             context,
             globalAbort,
-            { startGroupIndex: selected?.groupIndex || 0, keyGroups, sourceAnchorLock }
+            {
+              startGroupIndex: selected?.groupIndex || 0,
+              keyGroups,
+              sourceAnchorLock,
+              rejections: keyRejections,
+            }
           );
           if (timedOut) {
             Logger.warn(
@@ -706,6 +742,13 @@ async function _translateInternal(
           sweepRound < MAX_SWEEP_ROUNDS &&
           !globalAbort.signal.aborted
         ) {
+          if (keyRejections.allRejected(activeKeys)) {
+            Logger.warn(
+              'Translator',
+              '[SWEEP] Skipped: every API key was rejected (HTTP 401/403).'
+            );
+            break;
+          }
           sweepRound++;
           if (typeof onProgress === 'function') onProgress();
           Logger.info(
@@ -747,7 +790,7 @@ async function _translateInternal(
               tabId,
               context,
               globalAbort,
-              { startGroupIndex: 0, keyGroups, sourceAnchorLock }
+              { startGroupIndex: 0, keyGroups, sourceAnchorLock, rejections: keyRejections }
             );
 
             if (r.success) {
@@ -898,6 +941,7 @@ Return ONLY the analysis & summary.`;
   sendDebugLog(tabId, 'Analyzing FULL transcript for video context...', '#3b82f6');
 
   for (const key of apiKeys) {
+    if (meta.rejections?.find(key)) continue;
     try {
       let transcript = fullTranscript;
       if (key.provider === 'groq') {
@@ -933,6 +977,7 @@ Return ONLY the analysis & summary.`;
       if (result.statusCode === 429) {
         Logger.trace('Translator', `Context summary: 429 from ${key.provider}, trying next...`);
       }
+      meta.rejections?.record(key, result.statusCode, result.message);
     } catch {
       Logger.warn('Translator', `Failed to generate summary with ${key.provider}`);
     }

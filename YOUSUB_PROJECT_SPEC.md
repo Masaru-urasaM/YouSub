@@ -4,7 +4,7 @@
 >
 > **Document version**: 2.14
 > **Last updated**: 2026-12-03
-> **Status**: **Milestone 10 + `v0.3.1` COMPLETE (`v0.3.1`)** — [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android) & [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **954/954 tests**, 62 suites; `v0.3.2` Firefox for Android hotfix packaged, not yet published)
+> **Status**: **Milestone 10 + `v0.3.1` COMPLETE (`v0.3.1`)** — [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android) & [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **963/963 tests**, 62 suites; `v0.3.2` Firefox for Android hotfix packaged, not yet published)
 >
 > **Structure**: This file is the navigation hub and architecture reference. For active/pending development phases, see [ROADMAP.md](ROADMAP.md). For completed phases, see [ROADMAP_DONE.md](ROADMAP_DONE.md).
 

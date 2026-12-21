@@ -696,3 +696,141 @@ describe('translate() stopped between batches (D12 b)', () => {
     expect(stagesWritten()).toContain('COMPLETE');
   });
 });
+
+// ─── D18: a key the provider rejects is not tried again in the same run ──────
+
+describe('translate() keys rejected with HTTP 401/403 (D18)', () => {
+  let warnSpy;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    chat.mockImplementation(defaultChatImpl());
+    warnSpy = jest.spyOn(Logger, 'warn');
+  });
+
+  afterEach(() => {
+    warnSpy.mockRestore();
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  // Batch size set on the key (not the batch-size constant): 2 lines per batch.
+  const entry = (apiKey, model, provider = 'openai') => ({
+    provider,
+    apiKey,
+    model,
+    maxLinesPerBatch: 2,
+  });
+  const lines = (n) => Array.from({ length: n }, (_, i) => seg(`Line ${i + 1}`, i * 1000));
+  const callsFor = (fn, apiKey, model) =>
+    fn.mock.calls.filter((c) => c[2] === apiKey && (model === undefined || c[1] === model)).length;
+  const unauthorized = { success: false, statusCode: 401, message: 'HTTP 401: Invalid API Key' };
+  const rejectionLogs = () =>
+    warnSpy.mock.calls.filter((c) => String(c[1]).includes('for the rest of this run'));
+
+  async function run(segments, options = {}) {
+    const pending = translate(segments, 'en', TGT, 7, null, null, null, {
+      videoId: 'd18-video',
+      ...options,
+    });
+    await jest.advanceTimersByTimeAsync(5000);
+    return pending;
+  }
+
+  test('an invalid key (HTTP 401) is sent one request for the whole run', async () => {
+    // One physical key with two models, as model rotation lists it; 4 lines -> 2 batches.
+    // Before the fix: 2 summary + 2x2 batch + 3 sweep rounds x 2 batches x 2 models = 18.
+    seedKeys([entry('d18-bad-key', 'gpt-4o-mini'), entry('d18-bad-key', 'gpt-4o')]);
+    chat.mockImplementation(async () => unauthorized);
+
+    const result = await run(lines(4));
+
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ success: false, failureReason: 'INCOMPLETE_AFTER_SWEEP' });
+    // Lines that were never sent keep their original text, like failed batches.
+    expect(result.translated).toEqual(['Line 1', 'Line 2', 'Line 3', 'Line 4']);
+    // The failure toast still names every model with the provider's message.
+    expect(result.failures).toEqual(
+      expect.arrayContaining([
+        { provider: 'openai', model: 'gpt-4o-mini', message: 'HTTP 401: Invalid API Key' },
+        { provider: 'openai', model: 'gpt-4o', message: 'HTTP 401: Invalid API Key' },
+      ])
+    );
+    expect(rejectionLogs()).toHaveLength(1);
+    expect(rejectionLogs()[0][2]).toEqual({
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+      status: 401,
+      scope: 'key',
+    });
+    // The key itself never reaches the log.
+    expect(JSON.stringify(warnSpy.mock.calls)).not.toContain('d18-bad-key');
+  });
+
+  test('a mixed key set: the invalid key is tried once and the valid key translates everything', async () => {
+    seedKeys([entry('d18-mixed-bad', 'gpt-4o-mini'), entry('d18-mixed-good', 'gpt-4o-mini')]);
+    const valid = defaultChatImpl();
+    chat.mockImplementation(async (provider, model, apiKey, prompt) =>
+      apiKey === 'd18-mixed-bad' ? unauthorized : valid(provider, model, apiKey, prompt)
+    );
+
+    const result = await run(lines(6));
+
+    expect(result.success).toBe(true);
+    expect(result.translated).toEqual(lines(6).map((s) => 'JA:' + s.text));
+    expect(callsFor(chat, 'd18-mixed-bad')).toBe(1);
+  });
+
+  test('HTTP 403 skips only that model; the same key still translates with its other model', async () => {
+    seedKeys([entry('d18-403-key', 'gpt-4o'), entry('d18-403-key', 'gpt-4o-mini')]);
+    const valid = defaultChatImpl();
+    chat.mockImplementation(async (provider, model, apiKey, prompt) =>
+      model === 'gpt-4o'
+        ? { success: false, statusCode: 403, message: 'HTTP 403: model not allowed' }
+        : valid(provider, model, apiKey, prompt)
+    );
+
+    const result = await run(lines(4));
+
+    expect(result.success).toBe(true);
+    expect(callsFor(chat, 'd18-403-key', 'gpt-4o')).toBe(1);
+    expect(callsFor(chat, 'd18-403-key', 'gpt-4o-mini')).toBeGreaterThanOrEqual(2);
+    expect(rejectionLogs().map((c) => c[2])).toEqual([
+      { provider: 'openai', model: 'gpt-4o', status: 403, scope: 'model' },
+    ]);
+  });
+
+  test.each([429, 500])('HTTP %i is not a rejected key', async (statusCode) => {
+    seedKeys([entry(`d18-${statusCode}-key`, 'gpt-4o-mini')]);
+    const valid = defaultChatImpl();
+    let failedOnce = false;
+    chat.mockImplementation(async (provider, model, apiKey, prompt) => {
+      if (!failedOnce && !isBatchPrompt(prompt)) {
+        failedOnce = true;
+        return { success: false, statusCode, message: `HTTP ${statusCode}` };
+      }
+      return valid(provider, model, apiKey, prompt);
+    });
+
+    const result = await run(lines(4));
+
+    expect(result.success).toBe(true);
+    expect(batchCallCount()).toBe(2);
+    expect(rejectionLogs()).toEqual([]);
+  });
+
+  test('streaming mode: a 401 from chatStream also rejects the key for the run', async () => {
+    // OpenRouter has no JSON mode, so streaming mode sends batches through chatStream.
+    seedKeys([entry('d18-stream-key', 'openrouter/auto', 'openrouter')]);
+    chrome.storage.local.store.yousub_streaming_mode = true;
+    chatStream.mockImplementation(async () => unauthorized);
+
+    const result = await run(lines(4));
+
+    // Before the fix: 2 batches + 3 sweep rounds x 2 batches = 8 streaming requests.
+    expect(chatStream).toHaveBeenCalledTimes(1);
+    expect(result.success).toBe(false);
+    expect(rejectionLogs()).toHaveLength(1);
+  });
+});
