@@ -733,6 +733,41 @@ describe('main-world-extractor MAIN-world listener (T11)', () => {
     expect(res[0].diagnostics.domFallback).toBe('clicked');
   });
 
+  test('DOM fallback reports clicked-no-segments when the transcript panel never fills', async () => {
+    jest.useFakeTimers();
+    window.history.pushState({}, '', '/watch?v=vidNoSegs1');
+    window.ytInitialPlayerResponse = {
+      captions: {
+        playerCaptionsTracklistRenderer: {
+          captionTracks: [{ languageCode: 'en', baseUrl: 'https://yt/en' }],
+        },
+      },
+    };
+    const realBtn = document.createElement('button');
+    realBtn.setAttribute('aria-label', 'Show transcript');
+    const clickSpy = jest.fn(); // the panel never renders any segment
+    realBtn.addEventListener('click', clickSpy);
+    document.body.appendChild(realBtn);
+
+    const handler = await loadExtractor();
+    triggerExtract(handler, 'req-no-segments');
+    await flushMicrotasks();
+    await answerEmptyPanelAndNext();
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(results()).toHaveLength(0); // still waiting for segments
+
+    await jest.advanceTimersByTimeAsync(10500); // waitForSegments(10000) gives up
+    await flushMicrotasks();
+
+    const res = results();
+    expect(res).toHaveLength(1);
+    expect(res[0].parsedEntries).toBeNull();
+    expect(res[0].tracks).toEqual([expect.objectContaining({ languageCode: 'en' })]);
+    expect(res[0].error).toContain('segments empty');
+    expect(res[0].diagnostics.domFallback).toBe('clicked-no-segments');
+    expect(res[0].diagnostics.strategy).not.toBe('transcript-dom');
+  });
+
   test.each(['yousub-mobile-fab-root', 'yousub-overlay', 'yousub-status-portal'])(
     'reports button-not-found instead of clicking a transcript-labelled control inside #%s',
     async (rootId) => {

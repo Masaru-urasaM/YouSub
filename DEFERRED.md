@@ -8,10 +8,10 @@
 
 ## Active
 
-> Found during the hotfix `v0.3.2` investigation (2026-12-18) and left out of its approved scope (H1–H4). "Read-only review" items were reported by code reading and were not reproduced; re-check each location before fixing.
+> Found during the hotfix `v0.3.2` investigation (2026-12-18) and the phone check (2026-12-21), and left out of its approved scope (H1–H4). "Read-only review" items were reported by code reading and were not reproduced; re-check each location before fixing.
 
 ### D10 — Subtitles shown over ads
-- **What**: YouSub has no ad detection (nothing in `src/` reads the player's `ad-showing` state). During a pre-roll ad on `m.youtube.com` the overlay showed the main video's translated lines, timed by the ad's `currentTime` (seen on the Firefox for Android emulator; desktop not measured).
+- **What**: YouSub has no ad detection (nothing in `src/` reads the player's `ad-showing` state). During a pre-roll ad on `m.youtube.com` the overlay showed the main video's translated lines, timed by the ad's `currentTime` (seen on the Firefox for Android emulator, and on a real Galaxy S24 FE on 2026-12-21: runs `20261221-015537-android` and `20261221-020624-android`, where the line covered the ad's "Sponsored" label; desktop not measured). The E2E render check waits for the ad to end and logs a `D10` warning.
 - **Why deferred**: not part of the reported bugs; needs a design choice (hide the overlay while the player shows an ad, or pause `SyncEngine` during ads) and measurement on desktop and mobile.
 - **Dependencies**: none; the E2E harness can cover it with a scenario that waits for an ad.
 - **Effort**: Small–Medium.
@@ -44,9 +44,16 @@
 
 ### D15 — Not verified on a device yet (candidate E2E scenarios)
 - **What**: the Firefox event page and port while the app is in the background (25 s ping against the 30 s idle timeout); the overlay on `m.youtube.com/shorts`; overlay drag and resize by touch; `VideoBinder` failing silently; fullscreen, font size and control avoidance on mobile; the first tap on a dimmed FAB only un-dims it (seen by the harness, confirm it is intended).
-- **Dependencies**: the E2E harness (H5).
+- **Dependencies**: the E2E harness (H5), which now also runs on a real phone (Galaxy S24 FE, Firefox Beta, 2026-12-21).
 - **Effort**: Medium.
 - **Revisit**: next mobile milestone.
+
+### D18 — An invalid API key is retried 27 times in one run
+- **What**: with one Groq key that answers HTTP 401 "Invalid API key", a 34-line translation sent 27 requests in 4.4 s (24 logged 401 errors) on both the Galaxy S24 FE and desktop (E2E `invalid-key-retry-dismiss`, runs `20261221-015537-android` and `20261221-015816-desktop`). Each failed batch is retried, the request also falls back to another model of the same key (`openai/gpt-oss-20b`), and three sweep rounds retry both failed batches. The circuit breaker opens after 10 consecutive failures (`src/background/health.js`), but `getValidKeys()` in `src/background/api-manager.js` filters keys only once when the run starts, so the open circuit does not stop the rest of the run. A 401 cannot succeed on a retry or on another model of the same key.
+- **Impact**: no cost for a key the provider rejects, and the failure toast still appears within a few seconds; it adds load on the provider and noise in the log, and the same loop applies to a key that was revoked while other keys are configured.
+- **Why deferred**: pre-existing (not changed by `0.3.2`); needs a design choice: (a) treat HTTP 401/403 as fatal for that key for the rest of the run (no retry, no model fallback, no sweep), (b) re-check the circuit breaker before each batch and sweep round, or both.
+- **Effort**: Small–Medium.
+- **Revisit**: next translator change (together with D12).
 
 ---
 

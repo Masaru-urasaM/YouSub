@@ -8,7 +8,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.3.2] — 2026-12-21
 
-**Release Summary**: Firefox for Android hotfix (packaged, not yet published to the stores). On `m.youtube.com` every translation failed: YouTube rejects the mobile (`MWEB`) InnerTube client for transcript requests (HTTP 400 `FAILED_PRECONDITION`), so transcript calls now use the `WEB` client there, and the DOM fallback no longer clicks YouSub's own "Transcript" chip (which switched the Source to Transcript-only). Error toasts carry working `Retry` and ✕ buttons on touch devices, and the stage pill has no dead "Retry" chip and hides itself after an error. Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play, so a translation started before playback now renders. A translation that finished no longer turns into a false `TRANSLATOR_FORCE_TIMEOUT` error minutes later. A real-browser E2E harness (Firefox for Android emulator and headless desktop Firefox) with JSONL logs covers these paths. 870 -> **939/939 tests** across **62 suites**; Chrome & Firefox `v0.3.2` ZIPs (`78` files, `0.79 MB`) `[VERIFY OK]`.
+**Release Summary**: Firefox for Android hotfix (packaged, not yet published to the stores). On `m.youtube.com` every translation failed: YouTube rejects the mobile (`MWEB`) InnerTube client for transcript requests (HTTP 400 `FAILED_PRECONDITION`), so transcript calls now use the `WEB` client there, and the DOM fallback no longer clicks YouSub's own "Transcript" chip (which switched the Source to Transcript-only). Error toasts carry working `Retry` and ✕ buttons on touch devices, and the stage pill has no dead "Retry" chip and hides itself after an error. Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play, so a translation started before playback now renders. A translation that finished no longer turns into a false `TRANSLATOR_FORCE_TIMEOUT` error minutes later. A real-browser E2E harness (Firefox for Android emulator and headless desktop Firefox) with JSONL logs covers these paths; it also passed on a real Galaxy S24 FE in Firefox Beta. 870 -> **941/941 tests** across **62 suites**; Chrome & Firefox `v0.3.2` ZIPs (`78` files, `0.79 MB`) `[VERIFY OK]`.
+
+### [Hotfix] Check on the developer's phone (R3) and close the last test gaps (2026-12-21)
+
+**Verified**
+
+- E2E on the developer's Galaxy S24 FE (SCG30, Android 16) over USB, in Firefox Beta 163.0b6 with the `v0.3.2` store build as a temporary add-on: 4/4 scenarios, 46 assertions (run `20261221-015537-android`). On the phone the transcript request used the `WEB` client and `get_panel` answered HTTP 200 (34 cues), the player replaced its `<video>` on the first play and `SyncEngine` followed it, and the toast `Retry` and ✕ buttons were hit-testable and worked by real taps. The main Firefox, which has YouSub from addons.mozilla.org, was not touched; the test keys were removed after each run.
+- Desktop E2E on the build with the D11 fix: 4/4, 33 assertions (run `20261221-015816-desktop`).
+- A secret scan (count only) found none of the `.env` values in `logs/`, the tracked files, the git history or `tmp/e2e`.
+
+**Added**
+
+- `tests/unit/main.test.js`: a synchronous throw from `SubtitleExtractor.extract` (the outer `catch` of `startSubtitlePipeline`) shows the `pipeline-error` toast with `Retry` and ✕, clears the "Checking video subtitles..." toast, logs it, and `Retry` starts a fresh extraction.
+- `tests/unit/main-world-extractor.test.js`: the desktop DOM fallback reports `clicked-no-segments` when the transcript panel never fills (the only DOM fallback outcome without a test).
+
+**Changed**
+
+- `tests/e2e/scenarios.js`: the render check passed on the phone while a pre-roll ad played, because YouSub draws the main video's lines over ads (D10). It now waits up to 120 s for the ad to end, checks the line while the main video plays (`ad: false`), and logs a `D10` warning when an ad came first. Re-run on the phone (`20261221-020624-android`, an ad played first) and on desktop (`20261221-020819-desktop`): both pass.
+- `tests/e2e/README.md`: notes for a real phone (Samsung Auto Blocker, Stay awake, cleanup).
+- `DEFERRED.md`: D10 seen on the phone; D15 notes that the harness runs on a phone; new D18 (an invalid key is retried 27 times in one run).
+
+**Tests**: 939 -> 941 (+2). Both new tests fail when the code they cover is removed. Diff coverage of the hotfix's new source lines: 96.9 %. Coverage 88.54 / 73.26 / 86.61 / 91.52. ESLint 0, Prettier clean, both `v0.3.2` ZIPs `[VERIFY OK]` (no source change).
 
 ### [Hotfix] Clear the translator force timeout when a run settles (D11) and close the developer decisions (2026-12-21)
 

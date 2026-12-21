@@ -89,20 +89,41 @@ async function checkVideoFollow({ driver, report, platform }, state) {
   });
 }
 
+// A pre-roll ad can play first. YouSub shows the main video's lines over an ad (DEFERRED
+// D10), so a line seen during an ad proves nothing: the check waits for the main video.
+const AD_ALLOWANCE_MS = 120000;
+
 async function playAndExpectSubtitles(ctx, name) {
   const { driver, report } = ctx;
   await driver.ensurePlaying();
-  const state = await driver.waitForState((s) => s.translatedChars > 0 && !s.video.paused, {
-    timeoutMs: 40000,
-    description: 'a translated subtitle line while playing',
-  });
-  report.check('translated subtitle renders during playback', state.translatedChars > 0, {
-    expected: '> 0 characters',
-    actual: state.translatedChars,
-  });
+  let adSeen = null;
+  const state = await driver.waitForState(
+    (s) => {
+      if (s.ad && !adSeen) {
+        adSeen = { translatedCharsOverAd: s.translatedChars, time: s.video && s.video.time };
+      }
+      return !s.ad && s.translatedChars > 0 && Boolean(s.video) && !s.video.paused;
+    },
+    {
+      timeoutMs: 40000 + AD_ALLOWANCE_MS,
+      description: 'a translated subtitle line while the main video (not an ad) plays',
+    }
+  );
+  if (adSeen) {
+    report.log('WARN', 'D10', 'An ad played first; YouSub showed subtitle lines over it', adSeen);
+  }
+  report.check(
+    'translated subtitle renders while the main video plays (no ad)',
+    state.translatedChars > 0 && !state.ad,
+    {
+      expected: '> 0 characters, ad: false',
+      actual: { chars: state.translatedChars, ad: state.ad },
+    }
+  );
   report.log('INFO', 'Playback', 'Playback state', {
     time: state.video.time,
     ad: state.ad,
+    adBefore: Boolean(adSeen),
     videos: state.videos,
   });
   await driver.screenshot(`${name}-playing`);

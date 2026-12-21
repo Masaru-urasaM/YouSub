@@ -73,6 +73,9 @@ A real phone over USB works the same way, with these differences:
 - In step 7 use that package name: `/data/local/tmp/<package>-geckoview-config.yaml` and `am set-debug-app --persistent <package>`.
 - Use the phone's serial from `adb devices`, skip steps 1–5, and enable USB debugging in Android's developer options. Leave the YouTube app installed, but in that Firefox set Settings → "Open links in apps" to "Never" so YouTube pages stay in the browser. Keep the phone unlocked with the screen on during the run: taps cannot pass a lock screen.
 - `set-debug-app` is a developer setting on that phone; undo it with `adb shell am clear-debug-app`.
+- Samsung phones: turn **Auto Blocker** off (Settings → Security and privacy) while you test, because it blocks USB debugging, and turn **Stay awake** on in the developer options so the screen does not lock mid-run. With Secure Folder, `adb shell pm list packages` also prints "Shell does not have permission to access user 150"; that line is harmless.
+- After testing: `adb -s <serial> shell rm -rf /data/local/tmp/yousub-e2e-build /data/local/tmp/<package>-geckoview-config.yaml`, `adb -s <serial> shell am clear-debug-app`, then turn off that Firefox's "Remote debugging via USB" and turn Auto Blocker back on. The temporary add-on goes away when that Firefox restarts.
+- Checked on 2026-12-21 with a Galaxy S24 FE (SCG30, Android 16) and Firefox Beta 163.0b6 (`--package org.mozilla.firefox_beta`).
 
 ## Safety rules built into the harness
 
@@ -90,6 +93,6 @@ A real phone over USB works the same way, with these differences:
 
 ## Known limits
 
-- The run depends on live YouTube and the live provider: a video can lose or gain captions, and an ad can play before the video. YouSub currently draws subtitles over ads; this is pre-existing and tracked in `DEFERRED.md`.
+- The run depends on live YouTube and the live provider: a video can lose or gain captions, and an ad can play before the video. YouSub currently draws subtitles over ads (pre-existing, `D10` in `DEFERRED.md`), so the render check waits up to 120 s for an ad to end, checks a line while the main video plays and logs a `D10` warning when an ad came first.
 - The MV3 event page stops after about 30 s idle. Each scenario therefore starts by reloading the add-on, which starts the event page and empties the session log. Mid-scenario reads wait until the content script wakes the event page again.
 - Desktop runs do not take screenshots.

@@ -1700,6 +1700,56 @@ describe('main.js content entry', () => {
       errorSpy.mockRestore();
       consoleSpy.mockRestore();
     });
+
+    test('a synchronous throw from the extractor shows the same error toast, and Retry re-runs it', async () => {
+      currentVideoId = 'v-h3-crash-sync';
+      const errorSpy = jest.spyOn(Logger, 'error').mockImplementation(() => {});
+      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      answerNoCacheNoGemini();
+      mockSubtitleExtractor.extract.mockImplementation(() => {
+        throw new Error('extractor exploded');
+      });
+
+      start('v-h3-crash-sync');
+      await flushMicrotasks();
+
+      const opts = lastToastOptions('pipeline-error');
+      expect(opts).toEqual(
+        expect.objectContaining({
+          dismissible: true,
+          onDismiss: expect.any(Function),
+          actions: [expect.objectContaining({ label: 'Retry' })],
+        })
+      );
+      expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+        expect.stringContaining('extractor exploded'),
+        'error',
+        0,
+        opts
+      );
+      // The "Checking video subtitles..." toast does not stay behind the error toast.
+      expect(mockOverlay.clearStatus).toHaveBeenCalledWith('extracting-status');
+      expect(mockOverlay.setLoading).toHaveBeenLastCalledWith(false);
+      expect(errorSpy.mock.calls.filter((c) => c[0] === 'Pipeline')).toEqual([
+        [
+          'Pipeline',
+          'Subtitle pipeline crashed',
+          { videoId: 'v-h3-crash-sync', error: 'extractor exploded' },
+        ],
+      ]);
+
+      // The run is no longer active, so Retry starts a fresh extraction for the same video.
+      mockSubtitleExtractor.extract.mockImplementation(() => {}); // the retried run stays pending
+      const closeToast = jest.fn();
+      opts.actions[0].onClick(closeToast);
+      await flushMicrotasks();
+
+      expect(closeToast).toHaveBeenCalledTimes(1);
+      expect(mockSubtitleExtractor.extract).toHaveBeenCalledTimes(2);
+      stopSession();
+      errorSpy.mockRestore();
+      consoleSpy.mockRestore();
+    });
   });
 
   // Hotfix v0.3.2 H4: m.youtube.com replaces the placeholder <video> on the first play;
