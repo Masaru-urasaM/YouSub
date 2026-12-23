@@ -4,7 +4,7 @@
 >
 > **Document version**: 2.14
 > **Last updated**: 2026-12-03
-> **Status**: **Milestone 10 + `v0.3.1` COMPLETE (`v0.3.1`)** — [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android) & [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **977/977 tests**, 62 suites; `v0.3.2` Firefox for Android hotfix submitted for store review (2026-12-21))
+> **Status**: **`v0.3.2` live, `v0.3.3` in progress** — [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android) & [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **1035/1035 tests**, 66 suites)
 >
 > **Structure**: This file is the navigation hub and architecture reference. For active/pending development phases, see [ROADMAP.md](ROADMAP.md). For completed phases, see [ROADMAP_DONE.md](ROADMAP_DONE.md).
 
@@ -147,8 +147,10 @@ YouSub/
 |   |   +-- subtitle-coalescer.js       # Semantic sentence coalescing for fragmented ASR cues (Phase 79b)
 |   |   +-- rough-translate-bridge.js   # Content bridge to MAIN-world on-device Translator
 |   |   +-- gemini-fallback-scheduler.js # Playback-driven 1-batch lookahead & seek scheduler (Phase 78)
-|   |   +-- overlay.js                  # Overlay UI, drag/resize layout, status/SRT toast, stage pill
+|   |   +-- overlay.js                  # Overlay UI, drag/resize layout, status/SRT toast
+|   |   +-- translation-progress.js     # Translated ranges and model name at YouTube's progress bar (Decision 43)
 |   |   +-- sync-engine.js              # Synchronization: timeupdate -> subtitle lookup & dynamic batch merge
+|   |   +-- ad-state.js                 # Is a video ad playing? Asked by every reader of the playhead (Decision 41)
 |   |   +-- overlay.css                 # Overlay styles
 |   |   +-- main-world-extractor.js     # MAIN world extractor (manifest world: "MAIN", silent Innertube first)
 |   |   +-- main-world-fetcher.js       # MAIN world XHR fetch helper (manifest world: "MAIN")
@@ -325,7 +327,7 @@ manifest.json
   |       +-- src/options/tab-translation.js   (API keys, failover, cache management)
   |       |     +-- import src/options/translation-row.js (row UI, quota/health, Ollama)
   |       |     +-- import src/options/options-modal.js   (shared accessible dialog)
-  |       +-- src/options/tab-appearance.js    (font, color, position, stage pill toggle, live preview)
+  |       +-- src/options/tab-appearance.js    (font, color, position, translation progress toggle, live preview)
   |       +-- src/options/tab-resume.js        (playback resume toggles, rewind/min-duration, clear history)
   |       (About tab markup is inline in options.html — no separate module)
   |
@@ -351,7 +353,7 @@ manifest.json
 **Summary**: Detects line merges and cascade shifts via multi-signal weighted offline scoring (token anchors, terminal punctuation alignment, length ratio) plus foreign-script contamination and untranslated-line LLM verification (`translator-quality.js`). In JSON indexed mode (`_isIndexedJson`), skips `buildRealignment()` slot-shifting and fail-open `proportionalSplit()` on non-empty lines while guarding natural short source-matched cues and identical consecutive cues in `detectTailAnomalies`. Back-translation verification runs opportunistically on-device via Chrome's declarative MAIN-world `Translator` global (`main-world-translator.js` ← `rough-translate-bridge.js` ← SW delegate) with **zero third-party network egress** (Privacy P0 / Decisions 15–16, 22).
 
 ### 3.4 Dynamic Overlay Controller & Sync Engine
-**Summary**: Injected `#yousub-overlay` inside `#movie_player` (and Shorts active reel), styled with glassmorphism, CSS auto-fit width (`width: fit-content`), bottom-anchored custom positioning `(centerXPct, bottomPct, maxWidthPct)` for upward-only vertical growth, live `.ytp-chrome-bottom` bar-clearance dodge across normal/Theater/Fullscreen modes, and a compact auto-hiding `#yousub-stage-pill` (togglable via `yousub_appearance.showStagePill`). `SyncEngine` synchronizes translated + optional dual original text with `timeupdate`, preserving partial batches on incomplete runs and rendering Trusted Types–sanitized status toasts.
+**Summary**: Injected `#yousub-overlay` inside `#movie_player` (and Shorts active reel), styled with glassmorphism, CSS auto-fit width (`width: fit-content`), bottom-anchored custom positioning `(centerXPct, bottomPct, maxWidthPct)` for upward-only vertical growth, live `.ytp-chrome-bottom` bar-clearance dodge across normal/Theater/Fullscreen modes, and an auto-hiding `#yousub-progress` (translated ranges above YouTube's progress bar plus the model name, Decision 43; togglable via `yousub_appearance.showStagePill`). `SyncEngine` synchronizes translated + optional dual original text with `timeupdate`, preserving partial batches on incomplete runs and rendering Trusted Types–sanitized status toasts.
 
 ### 3.5 Cache, Diagnostics & Localization
 **Summary**: Versioned LRU/TTL translation cache (`cache.js`, `CACHE_SCHEMA_VERSION = 2`, 30-day TTL, source-language-agnostic auto-start existence probe, plus `sl='gen'` incremental Gemini cache) stored in `chrome.storage.local`. Unified cross-context `PipelineTelemetry` (`storage.session` + `storage.local` with monotonic stage guards), Sparrow-style SVG DAG visualizer (`pipeline-flow-view.js`), structured JSONL session logging (`logger.js` + `YOUSUB_LOG_BATCH` content-to-SW relay when `storage.session` is unavailable), popup-launched Batch Debugger (`src/debug/`), full EN/JA UI localization (`_locales/`, `i18n.js`), and cross-browser Chrome/Firefox/Edge/Firefox-Android compatibility via `webextension-polyfill`.

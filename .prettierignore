@@ -4,7 +4,7 @@ dist/
 build/
 *.zip
 package-lock.json
-# Scratch/junk scheduled for removal in Phase 73.
+# Local-only files (Chrome Web Store service-account key, E2E build dir).
 tmp/
 # Hand-crafted governance docs — keep their tables/wording out of the format pass.
 *.md

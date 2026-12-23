@@ -14,12 +14,17 @@ import {
   formatCountdown,
 } from '../shared/playback-resume-store.js';
 import { Overlay } from './overlay.js';
+import { isAdPlaying } from './ad-state.js';
 
 const SAVE_THROTTLE_MS = 3000;
 const WATCHTIME_PUSH_INTERVAL_MS = 30000;
 const USER_INTERACTION_WINDOW_MS = 5000;
 const GUARD_DURATION_MS = 15000;
 const PROBE_TIMEOUT_MS = 4000;
+// D10: how often a wait for the end of an ad looks, and how long the 0:00 watchtime guard
+// covers such a wait (it is armed again with GUARD_DURATION_MS when the ad is over).
+const AD_POLL_MS = 200;
+const AD_GUARD_DURATION_MS = 10 * 60 * 1000;
 const VIDEO_WAIT_TIMEOUT_MS = 2500;
 const SLEEP_FADE_DURATION_MS = 5000;
 const SLEEP_FADE_STEPS = 10;
@@ -56,6 +61,11 @@ let lastWatchtimePushAt = 0;
 let lastInteractionEventAt = 0;
 let isAutoSeeking = false;
 let isApplyingSavedSpeed = false;
+// D10: last playhead of the page's own video, for reads that happen while an ad plays.
+let lastContentTimeSec = null;
+let speedPendingAfterAd = null;
+let seekPendingAfterAd = null;
+let userJumpCount = 0; // positions the user picked on this video
 
 let loopPointA = null;
 let loopPointB = null;
@@ -208,6 +218,43 @@ function handleContextInvalidation(err) {
   return true;
 }
 
+/** Duration of the page's own video; 0 while an ad plays or before metadata is loaded. */
+function readContentDurationSec(videoEl) {
+  if (!videoEl || isAdPlaying(videoEl)) return 0;
+  const measured = Number(videoEl.duration);
+  return Number.isFinite(measured) && measured > 0 ? measured : 0;
+}
+
+/** Playhead of the page's own video; null while an ad plays before it was ever seen. */
+function readContentTimeSec() {
+  if (!activeVideoEl) return null;
+  if (isAdPlaying(activeVideoEl)) return lastContentTimeSec;
+  return Number(activeVideoEl.currentTime) || 0;
+}
+
+/**
+ * Wait until the ad is over and the page's own video has its metadata back.
+ * @returns {Promise<boolean>} false when the user left the video in the meantime
+ */
+function waitForAdEnd(myGen) {
+  return new Promise((resolve) => {
+    let clearChecks = 0;
+    const timer = setInterval(() => {
+      if (myGen !== sessionGen) {
+        clearInterval(timer);
+        resolve(false);
+        return;
+      }
+      ensureLiveVideoRef();
+      // Two checks in a row: the ad class can drop for a moment between two ads.
+      clearChecks = readContentDurationSec(activeVideoEl) > 0 ? clearChecks + 1 : 0;
+      if (clearChecks < 2) return;
+      clearInterval(timer);
+      resolve(true);
+    }, AD_POLL_MS);
+  });
+}
+
 function persistCurrentProgressSnapshot({
   myGen = sessionGen,
   forceSyncFlush = false,
@@ -224,13 +271,13 @@ function persistCurrentProgressSnapshot({
   ensureLiveVideoRef();
   if (!activeVideoEl) return;
 
-  const currentSec = Number(activeVideoEl.currentTime);
+  // During an ad only the last playhead of the page's own video may be saved, if there is one.
+  const currentSec = isAdPlaying(activeVideoEl)
+    ? (lastContentTimeSec ?? NaN)
+    : Number(activeVideoEl.currentTime);
   if (!Number.isFinite(currentSec) || currentSec < 0) return;
 
-  const measuredDur = Number(activeVideoEl.duration);
-  if (Number.isFinite(measuredDur) && measuredDur > 0) {
-    activeDurationSec = measuredDur;
-  }
+  activeDurationSec = readContentDurationSec(activeVideoEl) || activeDurationSec;
 
   const minDur = currentSettings?.minDurationSec ?? 60;
   if (activeDurationSec > 0 && activeDurationSec < minDur) return;
@@ -274,7 +321,8 @@ async function completeSleepTimer(myGen) {
     return;
   }
 
-  const pauseTimeSec = Math.max(0, Math.floor(Number(activeVideoEl.currentTime) || 0));
+  const contentTimeSec = readContentTimeSec();
+  const pauseTimeSec = Math.max(0, Math.floor(contentTimeSec || 0));
   try {
     if (typeof activeVideoEl.pause === 'function') {
       activeVideoEl.pause();
@@ -291,15 +339,18 @@ async function completeSleepTimer(myGen) {
     state: 'paused',
   });
 
-  try {
-    await PlaybackResumeStore.addBookmark(activeVideoId, {
-      timeSec: pauseTimeSec,
-      label: 'Sleep stop',
-      title: activeTitle,
-      durationSec: Math.max(activeDurationSec, Number(activeVideoEl?.duration) || 0),
-    });
-  } catch {
-    /* ignore */
+  // An ad before the video ever played: there is no position to bookmark.
+  if (contentTimeSec !== null) {
+    try {
+      await PlaybackResumeStore.addBookmark(activeVideoId, {
+        timeSec: pauseTimeSec,
+        label: 'Sleep stop',
+        title: activeTitle,
+        durationSec: Math.max(activeDurationSec, readContentDurationSec(activeVideoEl)),
+      });
+    } catch {
+      /* ignore */
+    }
   }
 
   Logger.info(
@@ -312,7 +363,9 @@ async function completeSleepTimer(myGen) {
   );
 
   Overlay.showStatus(
-    `🌙 Sleep timer paused at ${esc(formatTimestamp(pauseTimeSec))} ("Sleep stop" saved)`,
+    contentTimeSec !== null
+      ? `🌙 Sleep timer paused at ${esc(formatTimestamp(pauseTimeSec))} ("Sleep stop" saved)`
+      : '🌙 Sleep timer paused',
     'info',
     7000,
     { id: 'sleep-timer-stop', dismissible: true }
@@ -633,6 +686,7 @@ function performAutoSeek(videoEl, targetSec, myGen) {
 
   try {
     videoEl.currentTime = targetSec;
+    lastContentTimeSec = targetSec;
   } catch (e) {
     Logger.warn('PlaybackResume', 'Failed setting video.currentTime on auto-seek', {
       error: e?.message,
@@ -641,8 +695,21 @@ function performAutoSeek(videoEl, targetSec, myGen) {
 
   // Re-assert once if YouTube resets currentTime back to 0 during metadata/buffer settle
   let reasserted = false;
+  const jumpsBefore = userJumpCount;
   const onEarlyResetCheck = () => {
     if (reasserted || myGen !== sessionGen) return;
+    if (isAdPlaying(videoEl)) {
+      // D10: an ad started right after the seek. Look again when the video is back.
+      reasserted = true;
+      detachEarlyCheck();
+      waitForAdEnd(myGen).then((ended) => {
+        if (!ended || userJumpCount !== jumpsBefore || !activeVideoEl) return;
+        if ((activeVideoEl.currentTime || 0) < 3 && targetSec >= 10) {
+          performAutoSeek(activeVideoEl, targetSec, myGen);
+        }
+      });
+      return;
+    }
     if ((videoEl.currentTime || 0) < 3 && targetSec >= 10) {
       reasserted = true;
       try {
@@ -759,7 +826,13 @@ function attachSessionListeners(videoEl, myGen, preferredSpeed = null) {
   const persistSnapshot = (opts) => persistCurrentProgressSnapshot({ myGen, ...opts });
 
   const onTimeUpdate = () => {
-    if (myGen !== sessionGen || isAutoSeeking) return;
+    if (myGen !== sessionGen || isAutoSeeking || isAdPlaying(activeVideoEl)) return;
+    lastContentTimeSec = Number(activeVideoEl?.currentTime) || 0;
+    if (speedPendingAfterAd) {
+      const speed = speedPendingAfterAd;
+      speedPendingAfterAd = null;
+      applyPlaybackSpeedSafely(activeVideoEl, speed, activeVideoId);
+    }
     if (
       loopEnabled &&
       loopPointA !== null &&
@@ -774,6 +847,7 @@ function attachSessionListeners(videoEl, myGen, preferredSpeed = null) {
       }, 250);
       try {
         activeVideoEl.currentTime = loopPointA;
+        lastContentTimeSec = loopPointA;
       } catch {
         /* ignore */
       }
@@ -792,7 +866,7 @@ function attachSessionListeners(videoEl, myGen, preferredSpeed = null) {
   };
 
   const onPause = () => {
-    if (myGen !== sessionGen || isAutoSeeking) return;
+    if (myGen !== sessionGen || isAutoSeeking || isAdPlaying(activeVideoEl)) return;
     const isVisible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
     if (isVisible) markUserInteraction();
     persistSnapshot({
@@ -804,7 +878,7 @@ function attachSessionListeners(videoEl, myGen, preferredSpeed = null) {
   };
 
   const onSeeked = () => {
-    if (myGen !== sessionGen || isAutoSeeking) return;
+    if (myGen !== sessionGen || isAutoSeeking || isAdPlaying(activeVideoEl)) return;
     markUserInteraction();
     persistSnapshot({
       forceSyncFlush: true,
@@ -819,10 +893,7 @@ function attachSessionListeners(videoEl, myGen, preferredSpeed = null) {
 
   const onMetadataOrDuration = () => {
     if (myGen !== sessionGen || !activeVideoEl) return;
-    const measured = Number(activeVideoEl.duration);
-    if (Number.isFinite(measured) && measured > 0) {
-      activeDurationSec = measured;
-    }
+    activeDurationSec = readContentDurationSec(activeVideoEl) || activeDurationSec;
   };
 
   const onKeyDown = (event) => {
@@ -831,6 +902,7 @@ function attachSessionListeners(videoEl, myGen, preferredSpeed = null) {
 
   const onRateChange = () => {
     if (isApplyingSavedSpeed || myGen !== sessionGen || !activeVideoId || !activeVideoEl) return;
+    if (isAdPlaying(activeVideoEl)) return; // the speed of the ad, not a choice of the user
     if (isContextInvalidated()) {
       PlaybackResume.onLeave();
       return;
@@ -908,12 +980,10 @@ function attachSessionListeners(videoEl, myGen, preferredSpeed = null) {
         preferredSpeed ||
         (Number.isFinite(prevRate) && Math.abs(prevRate - 1) >= 0.01 ? prevRate : null);
       bindToVideoElement(nextVideo);
-      const measured = Number(nextVideo.duration);
-      if (Number.isFinite(measured) && measured > 0) {
-        activeDurationSec = measured;
-      }
+      activeDurationSec = readContentDurationSec(nextVideo) || activeDurationSec;
       if (currentSettings?.rememberPlaybackSpeed !== false && speedToCarry) {
-        applyPlaybackSpeedSafely(nextVideo, speedToCarry, activeVideoId);
+        if (isAdPlaying(nextVideo)) speedPendingAfterAd = speedToCarry;
+        else applyPlaybackSpeedSafely(nextVideo, speedToCarry, activeVideoId);
       }
       Logger.info(
         'PlaybackResume',
@@ -993,13 +1063,27 @@ function attachSessionListeners(videoEl, myGen, preferredSpeed = null) {
   };
 }
 
+/** Protect the saved position from YouTube's first watchtime ping at 0:00. */
+function armInitialGuard(videoId, stored, settings, guardDurationMs = GUARD_DURATION_MS) {
+  const record = stored?.mergedRecord;
+  const protectedSec = record ? Math.max(record.lastTimeSec || 0, record.furthestTimeSec || 0) : 0;
+  if (protectedSec < 15) return;
+  postGuardConfig({
+    videoId,
+    protectedMinTimeSec: protectedSec,
+    guardDurationMs,
+    preventCompletionReset: settings.preventCompletionReset,
+    durationSec: record.durationSec,
+  });
+}
+
 async function activateVideoSession(videoEl, myGen, { videoId, settings, stored, playerData }) {
   if (myGen !== sessionGen || !videoEl) return;
 
   activeVideoEl = videoEl;
   const authoritativeDur = Number(playerData?.durationSec) || 0;
   const storedDur = Number(stored?.mergedRecord?.durationSec) || 0;
-  const measuredDur = Number(videoEl.duration) || 0;
+  const measuredDur = readContentDurationSec(videoEl);
   activeDurationSec =
     authoritativeDur > 0
       ? Math.max(authoritativeDur, measuredDur)
@@ -1015,12 +1099,30 @@ async function activateVideoSession(videoEl, myGen, { videoId, settings, stored,
       activeChannelName
     ).catch(() => null);
     if (myGen !== sessionGen) return;
-    applyPlaybackSpeedSafely(videoEl, preferredSpeed, videoId);
+    if (isAdPlaying(videoEl)) speedPendingAfterAd = preferredSpeed;
+    else applyPlaybackSpeedSafely(videoEl, preferredSpeed, videoId);
   }
 
   // Attach listeners BEFORE auto-seek / toast UI so toast or storage errors
   // can never abort progress tracking, and so MWEB playlist transitions stay tracked.
   attachSessionListeners(videoEl, myGen, preferredSpeed);
+
+  // D10: a seek during an ad lands on the ad (it can even end it) and never reaches the
+  // video, so the resume waits until the ad is over.
+  if (isAdPlaying(activeVideoEl)) {
+    Logger.info('PlaybackResume', '[AD_WAIT] Ad playing; resume waits for its end', { videoId });
+    armInitialGuard(videoId, stored, settings, AD_GUARD_DURATION_MS);
+    if (!(await waitForAdEnd(myGen))) return;
+    armInitialGuard(videoId, stored, settings);
+    activeDurationSec = readContentDurationSec(activeVideoEl) || activeDurationSec;
+    Logger.info('PlaybackResume', '[AD_WAIT] Ad over', {
+      videoId,
+      userJumpCount,
+    });
+    // The user picked a position, or turned Auto-Resume off, while the ad played.
+    if (userJumpCount > 0 || currentSettings?.enabled === false) return;
+    settings = currentSettings || settings;
+  }
 
   if (activeDurationSec > 0 && activeDurationSec < settings.minDurationSec) {
     Logger.debug('PlaybackResume', 'Deferring resume until duration meets minDurationSec', {
@@ -1209,18 +1311,7 @@ export const PlaybackResume = {
       if (myGen !== sessionGen) return;
 
       // Arm premature 0:00 watchtime guard immediately before player sends initial ping
-      const initialGuardSec = stored.mergedRecord
-        ? Math.max(stored.mergedRecord.lastTimeSec || 0, stored.mergedRecord.furthestTimeSec || 0)
-        : 0;
-      if (initialGuardSec >= 15) {
-        postGuardConfig({
-          videoId,
-          protectedMinTimeSec: initialGuardSec,
-          guardDurationMs: GUARD_DURATION_MS,
-          preventCompletionReset: settings.preventCompletionReset,
-          durationSec: stored.mergedRecord.durationSec,
-        });
-      }
+      armInitialGuard(videoId, stored, settings);
 
       const immediateVideo = ensureLiveVideoRef();
       const [playerData, videoEl] = await Promise.all([
@@ -1253,7 +1344,7 @@ export const PlaybackResume = {
         .trim()
         .slice(0, 100);
       const storedDur = Number(stored?.mergedRecord?.durationSec) || 0;
-      activeDurationSec = Math.max(authoritativeDur, storedDur, Number(videoEl?.duration) || 0);
+      activeDurationSec = Math.max(authoritativeDur, storedDur, readContentDurationSec(videoEl));
 
       if (!videoEl) {
         // Firefox Mobile autoplay-blocked poster or background tab: keep watching without timeout!
@@ -1339,6 +1430,10 @@ export const PlaybackResume = {
     lastInteractionEventAt = 0;
     isAutoSeeking = false;
     isApplyingSavedSpeed = false;
+    lastContentTimeSec = null;
+    speedPendingAfterAd = null;
+    seekPendingAfterAd = null;
+    userJumpCount = 0;
     clearAbLoopState();
   },
 
@@ -1350,17 +1445,41 @@ export const PlaybackResume = {
     ensureLiveVideoRef();
     if (!activeVideoId || !activeVideoEl) return false;
     const safeSec = Math.max(0, Number(timeSec) || 0);
-    isAutoSeeking = true;
-    if (autoSeekTimer) clearTimeout(autoSeekTimer);
-    autoSeekTimer = setTimeout(() => {
-      autoSeekTimer = null;
-      isAutoSeeking = false;
-    }, 800);
-
-    try {
+    // The latest choice wins over a waiting resume and over an older jump.
+    userJumpCount += 1;
+    seekPendingAfterAd = null;
+    const jump = () => {
+      isAutoSeeking = true;
+      if (autoSeekTimer) clearTimeout(autoSeekTimer);
+      autoSeekTimer = setTimeout(() => {
+        autoSeekTimer = null;
+        isAutoSeeking = false;
+      }, 800);
       activeVideoEl.currentTime = safeSec;
-    } catch {
-      return false;
+      lastContentTimeSec = safeSec;
+    };
+
+    if (isAdPlaying(activeVideoEl)) {
+      // D10: jump when the ad is over.
+      const myGen = sessionGen;
+      const request = { sec: safeSec };
+      seekPendingAfterAd = request;
+      lastContentTimeSec = safeSec;
+      waitForAdEnd(myGen).then((ended) => {
+        if (!ended || seekPendingAfterAd !== request) return;
+        seekPendingAfterAd = null;
+        try {
+          jump();
+        } catch {
+          /* the position is saved; the next visit resumes there */
+        }
+      });
+    } else {
+      try {
+        jump();
+      } catch {
+        return false;
+      }
     }
 
     lastInteractionEventAt = Date.now();
@@ -1389,8 +1508,9 @@ export const PlaybackResume = {
   addCurrentBookmark: async function (label = '') {
     ensureLiveVideoRef();
     if (!activeVideoId) return null;
-    const timeSec = activeVideoEl ? Number(activeVideoEl.currentTime) || 0 : 0;
-    const dur = Math.max(activeDurationSec, Number(activeVideoEl?.duration) || 0);
+    const timeSec = activeVideoEl ? readContentTimeSec() : 0;
+    if (timeSec === null) return null; // an ad plays and the video has not started yet
+    const dur = Math.max(activeDurationSec, readContentDurationSec(activeVideoEl));
     return PlaybackResumeStore.addBookmark(activeVideoId, {
       timeSec,
       label,
@@ -1403,7 +1523,7 @@ export const PlaybackResume = {
   setLoopPointA: function (timeSec) {
     ensureLiveVideoRef();
     if (!activeVideoId || !activeVideoEl || isShortsPath()) return buildAbLoopState();
-    const raw = timeSec !== undefined ? Number(timeSec) : Number(activeVideoEl.currentTime) || 0;
+    const raw = timeSec !== undefined ? Number(timeSec) : (readContentTimeSec() ?? 0);
     loopPointA = Math.max(0, Math.floor(Number.isFinite(raw) ? raw : 0));
     if (loopPointB !== null && loopPointB <= loopPointA + 0.5) {
       loopPointB = null;
@@ -1417,7 +1537,7 @@ export const PlaybackResume = {
   setLoopPointB: function (timeSec) {
     ensureLiveVideoRef();
     if (!activeVideoId || !activeVideoEl || isShortsPath()) return buildAbLoopState();
-    const raw = timeSec !== undefined ? Number(timeSec) : Number(activeVideoEl.currentTime) || 0;
+    const raw = timeSec !== undefined ? Number(timeSec) : (readContentTimeSec() ?? 0);
     let b = Math.max(0, Math.floor(Number.isFinite(raw) ? raw : 0));
     if (loopPointA === null) {
       loopPointA = 0;
@@ -1449,16 +1569,17 @@ export const PlaybackResume = {
     const stored = activeVideoId ? await PlaybackResumeStore.getVideoRecord(activeVideoId) : null;
     let record = stored ? stored.mergedRecord : null;
 
-    const rawCurrent = activeVideoEl ? Number(activeVideoEl.currentTime) : 0;
+    const rawCurrent = readContentTimeSec() ?? 0;
     const currentTimeSec =
       Number.isFinite(rawCurrent) && rawCurrent > 0 ? Math.floor(rawCurrent) : 0;
-    const durationSec = Math.max(activeDurationSec, Number(activeVideoEl?.duration) || 0);
+    const durationSec = Math.max(activeDurationSec, readContentDurationSec(activeVideoEl));
 
     if (
       activeVideoId &&
       activeVideoEl &&
       settings.enabled !== false &&
       !isAutoSeeking &&
+      !isAdPlaying(activeVideoEl) &&
       !isContextInvalidated() &&
       currentTimeSec >= 5 &&
       (durationSec === 0 || durationSec >= (settings.minDurationSec ?? 60))

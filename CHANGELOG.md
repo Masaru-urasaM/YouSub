@@ -6,6 +6,94 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Docs — roadmap cleanup (2026-12-23)
+
+**Changed**
+- `ROADMAP_DONE.md`: the finished part of `v0.3.3` is archived; `ROADMAP.md` and `TODO.md` keep only D24, the store submission and the deferred items.
+- Status lines in `CLAUDE.md`, `README.md`, `YOUSUB_PROJECT_SPEC.md`, `ROADMAP.md`, `TODO.md` and `MEMORY.md`: `v0.3.2` is live on both stores (checked 2026-12-23), `v0.3.3` is in progress.
+
+**Tests**: no code change; 1035/1035.
+
+### `v0.3.3` — Translation progress on the player instead of the stage pill (Decision 43) (2026-12-23)
+
+Design B1 chosen by the developer from the design workbook, plus one line with the model name. Not submitted to the stores.
+
+**Added**
+- `src/content/translation-progress.js` (in `web_accessible_resources`): a 6 px track just above YouTube's progress bar has one block per batch, at its real position in the video: solid blue when translated, grey with a moving light while it is being translated, plain grey while it waits. One line of small text at its right end names the model (`Translating with claude-haiku-5-5 · 48%`). With the player controls hidden both rest on the bottom edge; on Shorts they sit on the top edge. It follows the desktop and the `m.youtube.com` progress bar, hides during ads, takes no taps, and leaves 2.5 s after the end and 8 s after an error.
+- Six locale keys `playerProgress*` in EN and JA.
+- `tests/unit/translation-progress.test.js` and new cases in the overlay, `main.js` and sync-engine suites.
+
+**Changed**
+- `Overlay.updateStagePill` / `clearStagePill` are now `updateTranslationProgress` / `clearTranslationProgress`; the pill, its chips and its styles are gone. The setting keeps its stored name `showStagePill`; its label and description are new.
+- The toasts "Translation complete!" and "Loaded from cache" over the subtitles appear only when the progress line is turned off.
+- A subtitle wide enough to reach the text is raised above it.
+- The E2E harness reads the data attributes of `#yousub-progress`.
+
+**Fixed**
+- The model name is the one that really works on the batch: `translator-failover.js` reports each request (`onAttempt`), so it is right with keys of several providers and after a failover. It used to name the model of the batch before.
+- A restarted translation stops the old run before the subtitles are read again (`main.js`), so the old blocks and percentage do not show up in the new run.
+- Gemini mode: a cancelled part of the video goes back to waiting (`service-worker.js`); nothing is shown until a part is requested; a partial cache without a Gemini key leaves no status behind.
+- D22: the status no longer stays after a lost background connection.
+- D23: a line whose translation equals the original counts as translated at once.
+
+**Fixed during implementation**
+- On `m.youtube.com` YouTube rebuilds its controls when the video starts, so an observer on them missed the change; the position is now checked every 300 ms while the status is shown.
+- The text was hard to read on a white picture; it got a stronger outline.
+- The first version (3 px, one colour family, no gaps) was easy to miss: the blocks, the thicker track and the clearly different states are the developer's second request. The gap shrinks when a long video has many narrow blocks, a long model name no longer hides the percentage, and a subtitle moves away when the text moves.
+- On Shorts the bottom edge holds the title and YouTube's own bar, which hid the track; both moved to the top edge there.
+- Two more places still showed "Loaded from cache" over the subtitles; all now use `announceTranslationReady` in `main.js`.
+
+**Measured, no change**: "everything appears at the end" with Claude (`claude-haiku-5-5`, 103 lines in 3 batches). Batches do appear one by one, but the first line comes after about 17 s (4 s for the context summary, 12 s for the first batch) and the last after about 31 s; a video of up to 50 lines is one batch. The proposal is D24.
+
+**Tests**: 1009 -> 1035 (65 -> 66 suites). Coverage 89.13 / 74.23 / 87.5 / 92.07. ESLint 0, Prettier clean, both ZIPs `[VERIFY OK]` (80 files, 0.80 MB). E2E desktop 4/4 (`20261223-045609-desktop`, `20261223-045612-desktop`, `20261223-045616-desktop`). E2E 4/4 on the Firefox for Android emulator (`20261223-050117-android`). Looked at by screenshot in desktop Firefox: 3 and 13 batches, normal and theater view, white and dark picture, during an ad, Shorts. The packaged Chrome build ran in a separate Chromium and showed the first version of the track. Six of the new tests were run against the code without the fixes and failed there. Not checked: real full screen, the developer's own Chrome, a real phone, Shorts on `m.youtube.com`.
+
+### `v0.3.3` — Ads are recognized (D10) and stopped translation runs stay out of the way (D12 a, c) (2026-12-23)
+
+Approved by the developer on 2026-12-23. Not submitted to the stores.
+
+**Added**
+- `src/content/ad-state.js` (`isAdPlaying`, in `web_accessible_resources`): the player shows a video ad while `ad-showing` or `ad-interrupting` is set. It still counts as an ad until the `<video>` has loaded another clip (3 s at most), because the classes go before the clip does. Decision 41.
+- Tests: `ad-state.test.js`, `sync-engine-ad.test.js`, `playback-resume-ad.test.js`, and new cases in the translator, Gemini scheduler and `main.js` suites.
+
+**Fixed**
+- Subtitles are no longer drawn over ads (`sync-engine.js`); they return with the video.
+- An ad no longer changes the saved position. Measured on `v0.3.2`: a 64.7 s ad left `furthestTimeSec` 62.7 on a video played for 25 s. During an ad `playback-resume.js` saves and pushes nothing of the ad; bookmarks, A-B points, the sleep timer and the popup use the last position of the video; the speed of an ad is not saved.
+- Auto-resume waits for the end of the ad. It used to seek the ad: a 6 s ad ended at once, and the video itself was not sought. The 0:00 watchtime guard covers the wait. A position picked during or right after the ad wins over the waiting resume.
+- An ad's playhead no longer sets the translation priority (`main.js`), and starts or cancels no Gemini segment (`gemini-fallback-scheduler.js`).
+- D12 (a): turning Translate off and on quickly starts a new run (`translator.js`). The new request used to get the stopped run's `ABORTED` result.
+- D12 (c): a stopped or timed-out run writes no more progress, stats or terminal stage over `TRANSLATOR_FORCE_TIMEOUT` or over the run that replaced it. Decision 42.
+
+**Changed**
+- Version `0.3.2` -> `0.3.3`; `scripts/amo-metadata.json` holds a release-notes draft for the developer to review.
+- E2E: the `D10` warning is now an assertion (no subtitle characters while an ad shows) whenever an ad is seen long enough.
+
+**Fixed during implementation** (independent review, reproduced before fixing)
+- A position picked just after an ad could be overridden by the waiting resume; an ad starting right after the resume seek was still sought; the last frame of an ad could still be saved; Auto-Resume turned off during an ad had no effect until the next video.
+
+**Checked, no change**: batch-by-batch display works. Desktop Firefox, 103 lines in 4 batches: batch 1 done at 4.0 s and its line on screen at 4.0 s, the whole video at 9.0 s; the same after a start at 400 s. Lines whose translation equals the original stay dimmed until the run ends (D23).
+
+**Tests**: 977 -> 1009 (62 -> 65 suites). Coverage 88.96 / 73.94 / 87.15 / 91.89. ESLint 0, Prettier clean, both ZIPs `[VERIFY OK]` (79 files, 0.80 MB). E2E desktop 4/4 (`20261223-023535-desktop`, `20261223-023540-desktop`). Not run on Android or in a real Chrome. One earlier run (`20261223-022414-desktop`) failed two extraction checks because YouTube answered `get_panel` with HTTP 400; the DOM fallback delivered the transcript, and the next runs got HTTP 200.
+
+### Docs — post-release cleanup (2026-12-21)
+
+**Added**
+- `DEFERRED.md` **D20**: the GitHub Actions in `test.yml` and `release.yml` still target Node.js 20 (CI warning on `1604d2d`). **D15** now also lists the Chrome build, which was never run in a real Chrome.
+- `YOUSUB_DESIGN_DECISIONS.md` **Decision 40**: store releases are submitted from the developer machine with `scripts/publish.js`; no `v*` tag is pushed, because a tag push runs `release.yml` and publishes again.
+
+**Changed**
+- `TODO.md`: the finished `v0.3.2` checklist (H1–H11, R1–R4) is removed (archived in `ROADMAP_DONE.md`); new post-release task: confirm the store reviews and the phone update.
+- `ROADMAP.md`: the minimum test count in the gate is `>= 977` (was `>= 860`); the deferred list names D20.
+- `MEMORY.md` condensed from 42 KB to 8 KB: one line per milestone pointing to `ROADMAP_DONE.md` / `CHANGELOG.md`, plus a "Lessons & Gotchas" section for the facts that were recorded only there (CWS "Yellow Argon", the `chrome.i18n` `$INDEX$` blank, mocking `providers.js`, the D4 history rewrite, `tmp/cws-key.json`, E2E devices, releases).
+- Stale text fixed: `CONTEXT.md` no longer states old store versions (points to `README.md` / `ROADMAP.md`); the `.github/workflows/test.yml` header no longer says the repo is local-only; the `.prettierignore` comment for `tmp/` (it holds the CWS key and the E2E build dir); five test comments no longer point to old `TODO.md` IDs.
+- `.env.example` lists the E2E key names (`API_GROQ_1`, `API_GROQ_2`, `API_CLAUDE_1`).
+
+**Removed**
+- `ISSUE.md`: its only issue (foreign-script contamination, resolved 2026-05-07) is long closed and nothing referenced the file.
+- `claude-start.bat` is no longer tracked (a personal launcher; kept on the developer machine and listed in `.gitignore`).
+- Local only (gitignored, never in git): 25 `logs/phase*-*` gate logs from 2026-12-18 and three 2026-04-21 screenshots in `dist/`.
+
+**Tests**: no code change; 977/977.
+
 ## [0.3.2] — 2026-12-21
 
 **Release Summary**: Firefox for Android hotfix (submitted to the stores for review on 2026-12-21: Firefox AMO Version ID `6897260`, Chrome Web Store `PENDING_REVIEW`). On `m.youtube.com` every translation failed: YouTube rejects the mobile (`MWEB`) InnerTube client for transcript requests (HTTP 400 `FAILED_PRECONDITION`), so transcript calls now use the `WEB` client there, and the DOM fallback no longer clicks YouSub's own "Transcript" chip (which switched the Source to Transcript-only). Error toasts carry working `Retry` and ✕ buttons on touch devices, and the stage pill has no dead "Retry" chip and hides itself after an error. Subtitles follow the `<video>` element that `m.youtube.com` swaps in on the first play, so a translation started before playback now renders. A translation that finished no longer turns into a false `TRANSLATOR_FORCE_TIMEOUT` error minutes later. A translation stopped between batches (for example by leaving the video) is no longer saved with untranslated lines, and such saved translations are translated again. An API key the provider rejects (HTTP 401) is tried once per translation instead of up to 27 times, and streaming mode now handles rate limits, oversized requests and server errors like the normal mode. Every auto-start step is written to the JSONL log. A real-browser E2E harness (Firefox for Android emulator and headless desktop Firefox) with JSONL logs covers these paths; it also passed on a real Galaxy S24 FE in Firefox Beta. 870 -> **977/977 tests** across **62 suites**; Chrome & Firefox `v0.3.2` ZIPs (`78` files, `0.79 MB`) `[VERIFY OK]`.

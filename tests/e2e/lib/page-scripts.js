@@ -18,7 +18,16 @@ export function pageReadyProbe(videoId) {
 
 /** Snapshot of everything the scenarios assert on. */
 export function pageStateProbe() {
-  const pill = document.getElementById('yousub-stage-pill');
+  // The translation progress (Decision 43). Its words are localized, so the scenarios read
+  // its data attributes, spelled out here as the fixed terms they look for.
+  const progress = document.getElementById('yousub-progress');
+  const { state, cues, cached } = progress ? progress.dataset : {};
+  const progressText =
+    state === 'done'
+      ? `${cached === 'true' ? 'Cache ✓ ' : ''}Synced ${cues} cues`
+      : state === 'error'
+        ? `${cues === '0' ? 'Extract ✗ ' : ''}Stopped`
+        : state || '';
   const videos = [...document.querySelectorAll('video')];
   const active =
     videos.find((v) => !v.paused) || videos.find((v) => v.offsetWidth > 0) || videos[0] || null;
@@ -28,11 +37,12 @@ export function pageStateProbe() {
   const translateBtn = document.getElementById('ys-drawer-translate-btn');
   return JSON.stringify({
     href: location.href,
-    pill: pill
+    pill: progress
       ? {
-          hidden: pill.classList.contains('hidden'),
-          text: pill.textContent,
-          error: Boolean(pill.querySelector('.yousub-pill-error')),
+          hidden: progress.classList.contains('yousub-progress-hidden'),
+          text: progressText,
+          label: progress.textContent,
+          error: state === 'error',
         }
       : null,
     toasts: [...document.querySelectorAll('.yousub-status-msg')].map((toast) => ({

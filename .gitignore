@@ -17,3 +17,6 @@ Thumbs.db
 # Store publishing credentials (belt-and-suspenders alongside tmp/ and .env)
 cws-key.json
 *-key.json
+
+# Personal local launcher (kept on the developer machine only)
+claude-start.bat

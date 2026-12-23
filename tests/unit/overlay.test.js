@@ -722,143 +722,64 @@ describe('Overlay Module', () => {
       expect(container.classList.contains('yousub-visible')).toBe(false);
     });
 
-    test('updateStagePill renders Past/Present/Future chips and auto-hides after COMPLETE', () => {
-      jest.useFakeTimers();
-
-      Overlay.updateStagePill({
+    test('translation progress lives on the player, not in the subtitle box, and can be turned off', () => {
+      const snapshot = {
         mode: 'transcript',
         stage: 'ROUTE',
-        coalescer: { rawCount: 310, coalescedCount: 142 },
-        router: { activeProvider: 'google', activeModel: 'gemini-2.5-flash' },
-        batches: [
-          { batchIndex: 0, status: 'IN_FLIGHT', isSeekTarget: true },
-          { batchIndex: 1, status: 'PREFETCH' },
-        ],
-      });
+        router: { activeModel: 'gemini-2.5-flash' },
+        batches: [{ batchIndex: 0, startMs: 0, endMs: 1000, status: 'IN_FLIGHT' }],
+      };
+      Overlay.updateTranslationProgress(snapshot);
+      const progress = document.getElementById('yousub-progress');
+      expect(progress.closest('#yousub-overlay')).toBeNull();
+      expect(progress.parentElement).toBe(document.getElementById('movie_player'));
+      expect(progress.dataset.state).toBe('translating');
+      expect(document.getElementById('yousub-stage-pill')).toBeNull();
+      expect(Overlay.isTranslationProgressEnabled()).toBe(true);
 
-      const pill = document.getElementById('yousub-stage-pill');
-      expect(pill.classList.contains('hidden')).toBe(false);
-      expect(pill.textContent).toContain('310→142');
-      expect(pill.textContent).toContain('gemini-2.5-flash');
-      expect(pill.textContent).toContain('⚡Seek');
-      expect(pill.textContent).toContain('Next #2');
-
-      Overlay.updateStagePill({
-        mode: 'transcript',
-        stage: 'COMPLETE',
-        coalescer: { rawCount: 310, coalescedCount: 142 },
-        sink: { syncedCues: 142, totalCues: 142, cached: true },
-        batches: [{ batchIndex: 0, status: 'DONE' }],
-      });
-      expect(pill.textContent).toContain('Synced 142');
-      expect(pill.textContent).toContain('Cached ✓');
-
-      jest.advanceTimersByTime(2500);
-      expect(pill.classList.contains('hidden')).toBe(true);
-      jest.useRealTimers();
-    });
-
-    test('updateStagePill uses friendly cues/stage labels, omits empty Next chip, and respects showStagePill setting', () => {
-      Overlay.updateStagePill({
-        mode: 'transcript',
-        stage: 'COALESCE',
-        coalescer: { rawCount: 229, coalescedCount: 229 },
-        batches: [],
-      });
-
-      const pill = document.getElementById('yousub-stage-pill');
-      expect(pill.classList.contains('hidden')).toBe(false);
-      expect(pill.textContent).toContain('Extract ✓ 229 cues');
-      expect(pill.textContent).toContain('Merging cues...');
-      expect(pill.textContent).not.toContain('COALESCE');
-      expect(pill.textContent).not.toContain('229c');
-      expect(pill.textContent).not.toContain('Next');
-      expect(pill.querySelectorAll('.yousub-pill-chip')).toHaveLength(2);
-      expect(pill.querySelectorAll('.yousub-pill-arrow')).toHaveLength(1);
-
-      // Disabling showStagePill hides active pill immediately and suppresses future updates
       Overlay.applyStyles({ showStagePill: false });
-      expect(pill.classList.contains('hidden')).toBe(true);
+      expect(progress.classList.contains('yousub-progress-hidden')).toBe(true);
+      Overlay.updateTranslationProgress(snapshot);
+      expect(progress.classList.contains('yousub-progress-hidden')).toBe(true);
+      expect(Overlay.isTranslationProgressEnabled()).toBe(false);
 
-      Overlay.updateStagePill({
-        mode: 'transcript',
-        stage: 'ROUTE',
-        coalescer: { rawCount: 229, coalescedCount: 229 },
-        batches: [{ batchIndex: 0, status: 'IN_FLIGHT' }],
-      });
-      expect(pill.classList.contains('hidden')).toBe(true);
-
-      // Re-enabling restores pill rendering
       Overlay.applyStyles({ showStagePill: true });
-      Overlay.updateStagePill({
+      Overlay.updateTranslationProgress(snapshot);
+      expect(progress.classList.contains('yousub-progress-hidden')).toBe(false);
+
+      Overlay.destroy();
+      expect(document.getElementById('yousub-progress')).toBeNull();
+    });
+
+    test('a subtitle wide enough to reach the progress label is raised above it, a short one is not', () => {
+      Overlay.updateTranslationProgress({
         mode: 'transcript',
         stage: 'ROUTE',
-        router: { activeProvider: 'google', activeModel: 'gemini-2.5-flash' },
-        batches: [{ batchIndex: 0, status: 'IN_FLIGHT' }],
+        router: { activeModel: 'm' },
+        batches: [{ batchIndex: 0, startMs: 0, endMs: 1000, status: 'IN_FLIGHT' }],
       });
-      expect(pill.classList.contains('hidden')).toBe(false);
-    });
-
-    // Hotfix v0.3.2 (TODO bug 2): the pill is not tappable, so an ERROR pill must not
-    // advertise "Retry" and must not stay on screen forever.
-    test('ERROR pill has no Retry chip, marks a failed extraction, and auto-hides after 8 s', () => {
-      jest.useFakeTimers();
-      Overlay.updateStagePill({
-        mode: 'transcript',
-        stage: 'ERROR',
-        coalescer: { rawCount: 0, coalescedCount: 0 },
-        error: { failureReason: 'NO_SUBTITLES', message: 'Could not find subtitles' },
-        batches: [],
+      const player = document.getElementById('movie_player');
+      const box = document.getElementById('yousub-overlay');
+      const label = document.querySelector('.yousub-progress-label');
+      const rect = (left, top, right, bottom) => () => ({
+        left,
+        top,
+        right,
+        bottom,
+        width: right - left,
+        height: bottom - top,
       });
+      player.getBoundingClientRect = rect(0, 0, 800, 450);
+      label.getBoundingClientRect = rect(640, 426, 788, 442);
+      const clearance = () => box.style.getPropertyValue('--yousub-bar-clearance');
 
-      const pill = document.getElementById('yousub-stage-pill');
-      expect(pill.classList.contains('hidden')).toBe(false);
-      expect(pill.textContent).toBe('Extract ✗→NO_SUBTITLES');
-      expect(pill.textContent).not.toContain('Retry');
-      expect(pill.querySelector('.yousub-pill-future')).toBeNull();
-      expect(pill.querySelector('.yousub-pill-error').textContent).toBe('NO_SUBTITLES');
+      box.getBoundingClientRect = rect(60, 390, 740, 430);
+      Overlay.renderSubtitles('A very wide line', '', false, true);
+      expect(clearance()).toBe('28px'); // 450 - 426 + 4
 
-      jest.advanceTimersByTime(7999);
-      expect(pill.classList.contains('hidden')).toBe(false);
-      jest.advanceTimersByTime(1);
-      expect(pill.classList.contains('hidden')).toBe(true);
-      jest.useRealTimers();
-    });
-
-    test('ERROR after extraction keeps the extracted cue count and shows no Next chip', () => {
-      Overlay.updateStagePill({
-        mode: 'transcript',
-        stage: 'ERROR',
-        coalescer: { rawCount: 40, coalescedCount: 34 },
-        error: { failureReason: 'TRANSLATION_FAILED' },
-        batches: [
-          { batchIndex: 0, status: 'FAILED' },
-          { batchIndex: 1, status: 'PENDING' },
-        ],
-      });
-
-      const pill = document.getElementById('yousub-stage-pill');
-      expect(pill.textContent).toContain('Extract ✓ 40→34 cues');
-      expect(pill.textContent).toContain('TRANSLATION_FAILED');
-      expect(pill.textContent).not.toContain('Next');
-      expect(pill.textContent).not.toContain('Retry');
-    });
-
-    test('a newer stage cancels the pending ERROR auto-hide', () => {
-      jest.useFakeTimers();
-      Overlay.updateStagePill({
-        mode: 'transcript',
-        stage: 'ERROR',
-        error: { failureReason: 'NO_SUBTITLES' },
-        batches: [],
-      });
-      Overlay.updateStagePill({ mode: 'transcript', stage: 'EXTRACT', batches: [] });
-
-      jest.advanceTimersByTime(9000);
-      const pill = document.getElementById('yousub-stage-pill');
-      expect(pill.classList.contains('hidden')).toBe(false);
-      expect(pill.textContent).toContain('Scanning subtitles...');
-      jest.useRealTimers();
+      box.getBoundingClientRect = rect(300, 390, 500, 430);
+      Overlay.renderSubtitles('Short', '', false, true);
+      expect(clearance()).toBe('0px');
     });
 
     test('showStatus onDismiss runs once on ✕, never on the auto timeout, and cannot break dismissal', () => {

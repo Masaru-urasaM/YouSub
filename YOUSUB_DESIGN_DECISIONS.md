@@ -708,7 +708,7 @@ Alternatives measured and rejected on mobile web: `/next` with `MWEB` (no transc
 **Date**: 2026-12-21
 **Status**: RESOLVED (developer decision)
 
-**Problem**: The working rules say code, comments, tests and docs are written in English or Japanese only. The repository already holds Vietnamese-language literals written before that rule (listed under D16): YouTube UI label matching in `src/content/main-world-extractor.js` and a category name in `src/shared/video-context.js`, example placeholders in `src/options/options.html` and `_locales/en/messages.json`, Vietnamese translation fixtures in 8 files under `tests/unit/`, the store showcase `assets/store/showcase.html`, and quotes in `CHANGELOG.md`, `YOUSUB_DESIGN_DECISIONS.md` and `ISSUE.md`. Several are functional: the extractor recognizes YouTube's Vietnamese interface labels, and Vietnamese is a supported target language.
+**Problem**: The working rules say code, comments, tests and docs are written in English or Japanese only. The repository already holds Vietnamese-language literals written before that rule (listed under D16): YouTube UI label matching in `src/content/main-world-extractor.js` and a category name in `src/shared/video-context.js`, example placeholders in `src/options/options.html` and `_locales/en/messages.json`, Vietnamese translation fixtures in 8 files under `tests/unit/`, the store showcase `assets/store/showcase.html`, and quotes in `CHANGELOG.md`, `YOUSUB_DESIGN_DECISIONS.md` and `ISSUE.md` (`ISSUE.md` was removed on 2026-12-21). Several are functional: the extractor recognizes YouTube's Vietnamese interface labels, and Vietnamese is a supported target language.
 
 **Options considered**:
 1. **A — Keep them as a documented exception** — Pros: no behavior change; label matching for users with a Vietnamese YouTube interface keeps working; tests keep covering Vietnamese as a target. Cons: the files still contain Vietnamese text.
@@ -778,3 +778,68 @@ For streaming: (a) read 401/403 from the error text only, or (b) return `statusC
 **Resolution**: option 3. `waitForPipelineEnd({ videoId, after })` accepts the pill, a new error toast, or a COMPLETE/ERROR snapshot newer than `after` (the snapshot time read before the run; if it cannot be read, `after` is infinite and only the pill counts). `autostart-from-cache` then checks in the session log that this page load found the cache and started the pipeline, and that a snapshot end was written after this page load was entered. A negative control (translation off, cache present) still fails. Options 1 and 2 were rejected for the reasons above.
 
 **References**: `tests/e2e/lib/yousub.js` (`pipelineEndedOnPage`, `isNewTerminalSnapshot`, `summarizeSnapshot`, `lastPageLoad`), `tests/e2e/scenarios.js`, D19 in `DEFERRED.md`, runs `20261221-032032-android`, `20261221-033128-android`, `20261221-034027-android`.
+
+### Decision 40 — Store releases are submitted from the developer machine; no `v*` tag is pushed
+
+**Date**: 2026-12-21
+**Status**: RESOLVED
+
+**Problem**: `.github/workflows/release.yml` runs on `workflow_dispatch` and on every pushed `v*` tag. On a tag push the `dry_run` input is empty, so the job calls `scripts/publish.js` without `--dry-run` and publishes for real. A tag pushed after a local publish would submit the same version a second time. No release has been tagged so far.
+
+**Options considered**:
+1. **Publish locally, no tag** (`npm run publish:firefox`, then `npm run publish:chrome`) — Pros: a deliberate step with the `.env` credentials; one store at a time, so a Chrome failure does not skip Firefox; the uploaded ZIPs are the ones built and checked on `master` right before. Cons: git history has no release tags.
+2. **Push a `v*` tag and let CI publish** — Pros: a clean CI build; tags mark releases. Cons: the store credentials must be stored as GitHub secrets (not checked); publishing starts from a push instead of a deliberate command.
+3. **Publish locally, then tag** — Pros: release tags in history. Cons: the tag push runs `release.yml` and publishes again, unless the tag trigger is removed or made a dry run first.
+
+**Resolution**: option 1, the practice since the first store release, confirmed by the developer at the `v0.3.2` release (2026-12-21). The release commit is recorded in `CHANGELOG.md` and `ROADMAP_DONE.md` instead of a tag. If tags are wanted later, first make a tag push a dry run in `release.yml` (or drop the tag trigger); that is option 3.
+
+**References**: `.github/workflows/release.yml`, `scripts/publish.js`, `package.json` (`publish:*` scripts), `CHANGELOG.md` `[0.3.2]` "Release — merged, pushed and submitted to the stores".
+
+### Decision 41 — While an ad plays, the player's time is not the video's time (D10)
+
+**Date**: 2026-12-23
+**Status**: RESOLVED (the developer approved doing D10; the option was Claude's choice and can be revisited)
+
+**Problem**: YouTube plays video ads in the same `<video>` element as the video. YouSub drew subtitles over ads, saved ad times as the watch position, and its auto-resume sought the ad. Measured on www.youtube.com (Firefox 162): the player has `ad-showing` and `ad-interrupting` during an ad and between two ads; `ad-created` stays afterwards; the element is reused; the classes go just before the element loads the video.
+
+**Options considered**:
+1. **One shared check (`isAdPlaying`), asked by every reader of the playhead** — Pros: one rule, no new listeners; `timeupdate` (about 4 per second) is enough. Cons: depends on YouTube's class names; a new reader must remember to ask.
+2. **Pause `SyncEngine` and `PlaybackResume` from an observer on the player** — Pros: reacts at once. Cons: the player element is replaced on `m.youtube.com`; two states to keep in step.
+3. **Compare the element's duration with the video's duration** — Pros: no class names. Cons: the duration is not known in time on in-page navigation.
+
+**Resolution**: option 1, plus the clip check from option 3 only for the moment after the classes go. Subtitles hide during an ad; the status and messages stay. Jumps (auto-resume, or chosen by the user) wait for the end of the ad. If YouTube renames the classes, YouSub behaves as before `0.3.3`.
+
+**References**: `src/content/ad-state.js`, `src/content/sync-engine.js`, `src/content/playback-resume.js`, `src/content/gemini-fallback-scheduler.js`, `src/content/main.js`, D10 in `DEFERRED.md`.
+
+### Decision 42 — A stopped translation run gives up its video (D12 a, c)
+
+**Date**: 2026-12-23
+**Status**: RESOLVED (developer approval to fix D12)
+
+**Problem**: a stopped run needs a moment to end. In that time a new request for the same video joined it and got `ABORTED`, and its late writes replaced the snapshot of the new run or `TRANSLATOR_FORCE_TIMEOUT`.
+
+**Options considered**:
+1. **Do not join a stopped run, and let only the current run write** — Pros: small, uses the abort signal that already exists. Cons: a run stopped in its very last step is translated again.
+2. **Make the new request wait for the old run, then start** — Pros: never two runs. Cons: the user waits for work nobody needs.
+
+**Resolution**: option 1. A joined request whose owner is stopped starts its own run. A finished result of a replaced run is still cached.
+
+**References**: `src/background/translator.js` (`translate`, `emitTelemetry`), `src/background/service-worker.js`, D12 in `DEFERRED.md`.
+
+### Decision 43 — Translation progress is a track above the progress bar plus one line of text (replaces the stage pill)
+
+**Date**: 2026-12-23
+**Status**: RESOLVED (developer's choice from 14 mock-ups)
+
+**Problem**: the stage pill drew several rounded chips above the subtitles. It covered the picture, was hard to read, and showed internal terms.
+
+**Options considered** (the main ones from the design workbook):
+1. **B1: translated ranges on a thin track at YouTube's progress bar** — Pros: shows where the translation is ready, uses a place people already look at, covers almost nothing. Cons: depends on YouTube's layout.
+2. **D1: a thin line on the top edge of the subtitle box, text only at the start and on errors** — Pros: no new element, independent of YouTube's layout. Cons: no information about positions.
+3. **Keep the pill with a new style** — Pros: small change. Cons: still a box over the picture.
+
+**Resolution**: option 1, with the model name in small text above the right end of the bar, as the developer asked. The element is a child of the player, not of `#yousub-overlay`, and stays passive (Decision 33). If the progress bar is not found or not on screen, it rests on the bottom edge of the player. On Shorts it sits on the top edge, because the title and YouTube's own bar take the bottom.
+
+Second round on the same day, after the developer had tried it: 6 px, one block per batch with a gap, solid blue only for translated blocks, a moving light for the one at work. Keeping the track after the end was offered and declined: everything hides 2.5 s after the end.
+
+**References**: `src/content/translation-progress.js`, `src/content/overlay.js`, `src/content/overlay.css`, `tests/unit/translation-progress.test.js`.

@@ -8,6 +8,7 @@ import {
 } from '../shared/constants.js';
 import { evaluateSmartAutoEnable } from '../shared/video-context.js';
 import { PageDetector } from './page-detector.js';
+import { isAdPlaying } from './ad-state.js';
 import { VideoBinder } from './video-binder.js';
 import { SubtitleExtractor } from './subtitle-extractor.js';
 import { SubtitleParser } from './subtitle-parser.js';
@@ -272,9 +273,19 @@ function stopPipelineTelemetryListener() {
     }
   }
   pipelineStorageListener = null;
-  if (typeof Overlay.clearStagePill === 'function') {
-    Overlay.clearStagePill();
+  if (typeof Overlay.clearTranslationProgress === 'function') {
+    Overlay.clearTranslationProgress();
   }
+}
+
+/**
+ * The progress line on the player says that the translation is ready (Decision 43). A toast
+ * over the subtitles is only needed when the user turned that line off.
+ */
+function announceTranslationReady(fromCache) {
+  if (Overlay.isTranslationProgressEnabled?.() !== false) return;
+  if (fromCache) Overlay.showStatus('Loaded from cache', 'info', 2000);
+  else Overlay.showStatus('Translation complete!', 'success', 2000);
 }
 
 function subscribePipelineTelemetry(videoId) {
@@ -284,8 +295,8 @@ function subscribePipelineTelemetry(videoId) {
 
   pipelineStorageListener = (changes, area) => {
     if ((area === 'local' || area === 'session') && changes[targetKey]?.newValue) {
-      if (typeof Overlay.updateStagePill === 'function') {
-        Overlay.updateStagePill(changes[targetKey].newValue);
+      if (typeof Overlay.updateTranslationProgress === 'function') {
+        Overlay.updateTranslationProgress(changes[targetKey].newValue);
       }
     }
   };
@@ -378,6 +389,7 @@ function requestTranslationStreaming(
 
     const handleVideoSeek = () => {
       if (hasResolved || !port || !attachedVideo) return;
+      if (isAdPlaying(attachedVideo)) return; // D10: the ad's playhead, not the video's
       const ms = Math.max(0, Math.round((attachedVideo.currentTime || 0) * 1000));
       if (lastSentSeekMs >= 0 && Math.abs(ms - lastSentSeekMs) < 1000) return;
       lastSentSeekMs = ms;
@@ -484,7 +496,9 @@ function requestTranslationStreaming(
         startMs: e.startMs,
       }));
       const initialPlayheadMs =
-        streamOptions.videoElement && typeof streamOptions.videoElement.currentTime === 'number'
+        streamOptions.videoElement &&
+        typeof streamOptions.videoElement.currentTime === 'number' &&
+        !isAdPlaying(streamOptions.videoElement)
           ? Math.max(0, Math.round(streamOptions.videoElement.currentTime * 1000))
           : 0;
       lastSentSeekMs = initialPlayheadMs;
@@ -526,6 +540,8 @@ function requestTranslationStreaming(
               endMs: entry.endMs,
               original: entry.text,
               text: text || entry.text,
+              // A name or a number can stay the same: it still has its translation (D23).
+              isTranslated: Boolean(text),
             };
           });
           if (onUpdate) onUpdate(translatedBatch, startIndex);
@@ -615,7 +631,7 @@ async function processEntries(entries, videoId, targetLang, sourceLang = 'auto',
       subscribePipelineTelemetry(videoId);
       // Await so this content-script write is persisted BEFORE the streaming port opens;
       // otherwise a fast service-worker COMPLETE (e.g. cache hit) can land first and get
-      // overwritten by this COALESCE snapshot, leaving the stage pill stuck forever.
+      // overwritten by this COALESCE snapshot, leaving the progress status stuck forever.
       try {
         await PipelineTelemetry.reset(videoId, {
           runId: options.runId || createPipelineRunId(videoId),
@@ -704,6 +720,10 @@ async function processEntries(entries, videoId, targetLang, sourceLang = 'auto',
       if (partialCount > 0) {
         devWarn('[YouSub] Main: Preserving', partialCount, 'partial translations despite error');
         Overlay.setLoading(false);
+        // D22: a lost background writes no final stage, so nothing else would hide this.
+        if (['PORT_DISCONNECTED', 'TIMEOUT_BACKGROUND'].includes(response.failureReason)) {
+          Overlay.clearTranslationProgress();
+        }
         syncMobileDrawerState();
         const reason = response.failureReason || 'Error';
         const notice = `<strong>Translation incomplete:</strong> ${partialCount}/${effectiveEntries.length} lines translated. (${reason})`;
@@ -755,7 +775,7 @@ async function processEntries(entries, videoId, targetLang, sourceLang = 'auto',
         msg += `<br><small>${response.error}</small>`;
       }
 
-      // Sticky until the user acts: Retry restarts the run, ✕ clears the toast and pill.
+      // Sticky until the user acts: Retry restarts the run, ✕ clears the toast and the progress status.
       Overlay.showStatus(TrustedTypes.toSafeHTML(msg), 'error', 0, {
         id: 'translation-failed',
         dismissible: true,
@@ -769,15 +789,7 @@ async function processEntries(entries, videoId, targetLang, sourceLang = 'auto',
 
     if (response.translated && response.translated.length > 0) {
       devLog('[YouSub] Main: Final translated results merging...');
-      const statusTitle = response.fromCache ? 'Loaded from cache' : 'Translation complete!';
-      const statusType = response.fromCache ? 'info' : 'success';
-
-      // Phase 36: Use TrustedTypes for security compliance on YouTube
-      if (typeof window !== 'undefined' && window.YouSub && window.YouSub.TrustedTypes) {
-        Overlay.showStatus(window.YouSub.TrustedTypes.toSafeHTML(statusTitle), statusType, 2000);
-      } else {
-        Overlay.showStatus(statusTitle, statusType, 2000);
-      }
+      announceTranslationReady(response.fromCache);
 
       SyncEngine.updateSubtitles(response.translated);
 
@@ -800,8 +812,8 @@ async function processEntries(entries, videoId, targetLang, sourceLang = 'auto',
     // A superseded run must not touch the state or UI of the run that replaced it.
     if (options.pipelineGen !== undefined && options.pipelineGen !== pipelineSessionGen) return;
     isPipelineActive = false;
-    if (typeof Overlay.clearStagePill === 'function') {
-      Overlay.clearStagePill();
+    if (typeof Overlay.clearTranslationProgress === 'function') {
+      Overlay.clearTranslationProgress();
     }
     console.error('[YouSub] Main: processEntries CRITICAL ERROR:', err);
     Overlay.setLoading(false);
@@ -898,17 +910,17 @@ function logExtractionResult(videoId, result) {
 // Status ids of the sticky error toasts owned by the subtitle pipeline.
 const PIPELINE_ERROR_TOAST_IDS = ['no-subtitles', 'translation-failed', 'pipeline-error'];
 
-/** Remove error toasts and the stage pill left over from an earlier run. */
+/** Remove error toasts and the progress status left over from an earlier run. */
 function clearPipelineErrorUi() {
   if (typeof Overlay.clearStatus === 'function') {
     for (const id of PIPELINE_ERROR_TOAST_IDS) Overlay.clearStatus(id);
   }
-  if (typeof Overlay.clearStagePill === 'function') Overlay.clearStagePill();
+  if (typeof Overlay.clearTranslationProgress === 'function') Overlay.clearTranslationProgress();
 }
 
-/** ✕ on an error toast also removes the (non-interactive) stage pill of the same error. */
+/** ✕ on an error toast also removes the (non-interactive) progress status of the same error. */
 function dismissPipelineError() {
-  if (typeof Overlay.clearStagePill === 'function') Overlay.clearStagePill();
+  if (typeof Overlay.clearTranslationProgress === 'function') Overlay.clearTranslationProgress();
 }
 
 /**
@@ -1180,6 +1192,8 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
     isPipelineActive = true;
     syncMobileDrawerState();
     stopActiveGeminiFallback();
+    // The old run must not write its progress into the status of this one.
+    stopActiveStreamPort();
     clearPipelineErrorUi();
     Overlay.setLoading(true);
     Overlay.show();
@@ -1202,6 +1216,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
       ) {
         isPipelineActive = false;
         if (videoId) {
+          subscribePipelineTelemetry(videoId);
           PipelineTelemetry.update(videoId, {
             mode: 'cache',
             stage: 'COMPLETE',
@@ -1215,7 +1230,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
         }
         VideoBinder.bind((videoElement) => {
           SyncEngine.start(cachedGen.entries, videoElement);
-          Overlay.showStatus('Loaded from cache', 'info', 2000);
+          announceTranslationReady(true);
           Overlay.setLoading(false);
           syncMobileDrawerState();
         });
@@ -1383,7 +1398,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
             }
             VideoBinder.bind((videoElement) => {
               SyncEngine.start(cachedGen.entries, videoElement);
-              Overlay.showStatus('Loaded from cache', 'info', 2000);
+              announceTranslationReady(true);
               Overlay.setLoading(false);
             });
             return;
@@ -1412,6 +1427,7 @@ async function startSubtitlePipeline(videoId, targetLang, opts = {}) {
 
           if (cachedGen && Array.isArray(cachedGen.entries) && cachedGen.entries.length > 0) {
             isPipelineActive = false;
+            stopPipelineTelemetryListener(); // nothing more is translated
             VideoBinder.bind((videoElement) => {
               SyncEngine.start(cachedGen.entries, videoElement);
               Overlay.showStatus('Loaded partial subtitles from cache', 'info', 2500);

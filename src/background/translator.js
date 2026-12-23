@@ -80,7 +80,8 @@ const MAX_FORCE_TIMEOUT_MS = 600000;
 const MAX_SWEEP_ROUNDS = 3;
 const MAX_CONTEXT_CHARS = 500; // Cap context summary to prevent permanent 413
 
-// Phase 54.2: Request deduplication — track in-flight translations by videoId+lang
+// Phase 54.2: Request deduplication — track in-flight translations by videoId+lang.
+// Each entry is { promise, signal }: the signal tells whether its owner stopped the run.
 const inFlightRequests = new Map();
 
 function computeForceTimeoutMs(segmentCount) {
@@ -204,12 +205,29 @@ export async function translate(
 
   // Phase 54.2: Dedup — return existing Promise if same tab+video+lang is already translating
   const dedupKey = `${tabId}_${options?.videoId || ''}_${src}_${tgt}`;
-  if (inFlightRequests.has(dedupKey)) {
+  const running = inFlightRequests.get(dedupKey);
+  // D12 (a): a run its owner has stopped (Translate turned off, navigation) is still winding
+  // down here. It ends as ABORTED, so a new request must not wait for it.
+  if (running && !running.signal?.aborted) {
     Logger.info('Translator', `[DEDUP] Returning existing in-flight request for ${dedupKey}`);
-    return inFlightRequests.get(dedupKey);
+    const shared = await running.promise;
+    // The owner stopped it while this request was waiting: this request still wants a result.
+    if (shared?.failureReason !== 'ABORTED' || externalSignal?.aborted) return shared;
+    return translate(
+      segments,
+      sourceLang,
+      targetLang,
+      tabId,
+      onBatchComplete,
+      externalSignal,
+      onProgress,
+      options
+    );
   }
 
-  const translatePromise = _translateInternal(
+  const entry = { promise: null, signal: externalSignal };
+  inFlightRequests.set(dedupKey, entry);
+  entry.promise = _translateInternal(
     segments,
     src,
     tgt,
@@ -217,13 +235,13 @@ export async function translate(
     onBatchComplete,
     externalSignal,
     onProgress,
-    options
+    { ...options, isSuperseded: () => inFlightRequests.get(dedupKey) !== entry }
   );
-  inFlightRequests.set(dedupKey, translatePromise);
   try {
-    return await translatePromise;
+    return await entry.promise;
   } finally {
-    inFlightRequests.delete(dedupKey);
+    // A newer run may have taken this key over.
+    if (inFlightRequests.get(dedupKey) === entry) inFlightRequests.delete(dedupKey);
   }
 }
 
@@ -284,6 +302,8 @@ async function _translateInternal(
   options = {}
 ) {
   const videoId = options.videoId || '';
+  // True once a newer run for the same video has started (only after this one was stopped).
+  const isSuperseded = options.isSuperseded || (() => false);
   const getPlayheadMs =
     typeof options.getPlayheadMs === 'function'
       ? options.getPlayheadMs
@@ -310,6 +330,7 @@ async function _translateInternal(
   // Cleared when the race settles: a timer left running after the work wins would still
   // fire later and report a false TRANSLATOR_FORCE_TIMEOUT for the finished run (D11).
   let forceTimer = null;
+  let forceTimedOut = false;
   return await Promise.race([
     (async () => {
       try {
@@ -481,6 +502,10 @@ async function _translateInternal(
 
         const emitTelemetry = (stage, extra = {}) => {
           if (!videoId) return;
+          // D12 (c): a stopped run writes no more progress. The snapshot already says
+          // TRANSLATOR_FORCE_TIMEOUT, or belongs to the run that replaced this one.
+          if (forceTimedOut || isSuperseded()) return;
+          if (globalAbort.signal.aborted && stage !== 'COMPLETE') return;
           const phMs = getPlayheadMs();
           PipelineTelemetry.update(videoId, (snap) => ({
             ...snap,
@@ -523,6 +548,16 @@ async function _translateInternal(
             },
             ...(extra.error ? { error: extra.error } : {}),
           }));
+        };
+
+        // The model that works on a batch is known only when the request goes out: keys take
+        // turns, and a failed request moves on to another model.
+        const reportAttempt = (batchDesc) => (key) => {
+          const model = YOUSUB_PROVIDERS.resolveModel(key.provider, key.model);
+          if (!batchDesc || batchDesc.model === model) return;
+          batchDesc.provider = key.provider;
+          batchDesc.model = model;
+          emitTelemetry('ROUTE');
         };
 
         emitTelemetry('ROUTE');
@@ -606,6 +641,7 @@ async function _translateInternal(
               keyGroups,
               sourceAnchorLock,
               rejections: keyRejections,
+              onAttempt: reportAttempt(batchDesc),
             }
           );
           if (timedOut) {
@@ -709,7 +745,7 @@ async function _translateInternal(
           stats.batchCount++;
           if (result.hadFallback) globalHadFallback = true;
 
-          if (typeof options.onStatsUpdate === 'function') {
+          if (typeof options.onStatsUpdate === 'function' && !globalAbort.signal.aborted) {
             options.onStatsUpdate({
               ...stats,
               durationMs: performance.now() - startTimeFull,
@@ -790,7 +826,13 @@ async function _translateInternal(
               tabId,
               context,
               globalAbort,
-              { startGroupIndex: 0, keyGroups, sourceAnchorLock, rejections: keyRejections }
+              {
+                startGroupIndex: 0,
+                keyGroups,
+                sourceAnchorLock,
+                rejections: keyRejections,
+                onAttempt: reportAttempt(batches[range.batchIndex]),
+              }
             );
 
             if (r.success) {
@@ -885,13 +927,14 @@ async function _translateInternal(
           stats,
           failures: allFailures,
           ...(failureReason ? { failureReason } : {}),
+          ...(isSuperseded() ? { superseded: true } : {}),
         };
       } catch (err) {
         Logger.error('Translator', 'Fatal translation error', {
           error: err.message,
           stack: err.stack?.split('\n').slice(0, 3).join(' | '),
         });
-        if (videoId) {
+        if (videoId && !globalAbort.signal.aborted) {
           PipelineTelemetry.update(videoId, {
             stage: 'ERROR',
             error: { failureReason: 'TRANSLATOR_CRASH', message: err.message },
@@ -902,9 +945,11 @@ async function _translateInternal(
     })(),
     new Promise((resolve) => {
       forceTimer = setTimeout(() => {
+        const alreadyStopped = globalAbort.signal.aborted;
+        forceTimedOut = true;
         Logger.error('Translator', `Force timeout after ${forceTimeoutMs / 1000}s`);
         globalAbort.abort();
-        if (videoId) {
+        if (videoId && !alreadyStopped) {
           PipelineTelemetry.update(videoId, {
             stage: 'ERROR',
             error: { failureReason: 'TRANSLATOR_FORCE_TIMEOUT' },

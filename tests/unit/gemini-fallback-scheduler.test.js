@@ -22,7 +22,7 @@ function makeVideoElement(duration = 3600, initialTime = 0) {
       listeners.get(evt)?.delete(fn);
     }),
     emit: (evt) => {
-      for (const fn of listeners.get(evt) || []) fn();
+      for (const fn of listeners.get(evt) || []) fn({ type: evt });
     },
     listenerCount: (evt) => listeners.get(evt)?.size || 0,
   };
@@ -56,6 +56,50 @@ function makeDeferredFetch() {
 describe('gemini-fallback-scheduler.js (Phase 78)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  test('waits for an ad to end: its time and duration start or cancel no batch (D10)', () => {
+    const player = document.createElement('div');
+    player.id = 'movie_player';
+    player.className = 'html5-video-player ad-showing';
+    document.body.appendChild(player);
+    try {
+      const video = makeVideoElement(15, 3); // a 15 s ad
+      const { fetchBatch, calls } = makeDeferredFetch();
+      const scheduler = createGeminiFallbackScheduler({
+        videoId: 'vid-ad',
+        videoElement: video,
+        windowSec: 240,
+        fetchBatch,
+      });
+      scheduler.start();
+      video.emit('timeupdate');
+      expect(calls).toEqual([]);
+
+      // The ad is over: the video loads at 0:00, then the player seeks back to 500 s.
+      const backToVideo = () => {
+        player.classList.remove('ad-showing');
+        video.duration = 3600;
+        video.currentTime = 0;
+        video.emit('loadedmetadata');
+        video.currentTime = 500;
+        video.emit('seeked');
+      };
+      backToVideo();
+      expect(calls.map((c) => [c.batchIndex, c.startSec, c.endSec])).toEqual([[2, 480, 720]]);
+
+      // A mid-roll ad starts: the running batch must not be cancelled for "batch 1 of the ad".
+      player.classList.add('ad-showing');
+      video.duration = 15;
+      video.currentTime = 1;
+      video.emit('timeupdate');
+      backToVideo();
+      expect(calls).toHaveLength(1);
+      expect(calls[0].aborted).toBe(false);
+      scheduler.stop();
+    } finally {
+      player.remove();
+    }
   });
 
   test('runs batch 0, immediately prefetches batch 1, and STOPS until playback enters batch 1', async () => {

@@ -46,7 +46,7 @@ const mockOverlay = {
   hide: jest.fn(),
   showStatus: jest.fn(),
   clearStatus: jest.fn(),
-  clearStagePill: jest.fn(),
+  clearTranslationProgress: jest.fn(),
 };
 
 const mockSyncEngine = {
@@ -305,7 +305,32 @@ describe('main.js content entry', () => {
 
       activePort.emitMessage({ type: 'COMPLETE', translated: ['J1', 'J2'], fromCache: true });
       await flushMicrotasks();
-      expect(mockOverlay.showStatus).toHaveBeenCalledWith('Loaded from cache', 'info', 2000);
+      // The progress line on the player says it (Decision 43): no toast over the subtitles.
+      expect(mockOverlay.showStatus).not.toHaveBeenCalledWith(
+        'Loaded from cache',
+        expect.anything(),
+        expect.anything()
+      );
+    });
+
+    test('with the progress line turned off, a toast still tells that the translation is ready', async () => {
+      mockOverlay.isTranslationProgressEnabled = jest.fn(() => false);
+      try {
+        mockSubtitleExtractor.extract.mockImplementation((cb) =>
+          cb([{ languageCode: 'en' }], [{ startMs: 0, endMs: 1000, text: 'Line.' }], null, 'en')
+        );
+        messageListener({ type: 'YOUSUB_START_TRANSLATION', videoId: 'v-off' }, {}, jest.fn());
+        await flushMicrotasks();
+        activePort.emitMessage({ type: 'COMPLETE', translated: ['J1'] });
+        await flushMicrotasks();
+        expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+          'Translation complete!',
+          'success',
+          2000
+        );
+      } finally {
+        delete mockOverlay.isTranslationProgressEnabled;
+      }
     });
 
     test('fallback-fetch path prefers manual English track and threads its languageCode', async () => {
@@ -636,8 +661,8 @@ describe('main.js content entry', () => {
       });
       expect(mockSyncEngine.updatePartial).toHaveBeenCalledWith(
         [
-          { startMs: 0, endMs: 1000, original: 'Hello.', text: 'Xin chao' },
-          { startMs: 1000, endMs: 2000, original: 'World.', text: 'World.' },
+          { startMs: 0, endMs: 1000, original: 'Hello.', text: 'Xin chao', isTranslated: true },
+          { startMs: 1000, endMs: 2000, original: 'World.', text: 'World.', isTranslated: false },
         ],
         0
       );
@@ -701,6 +726,32 @@ describe('main.js content entry', () => {
       activePort.emitMessage({ type: 'COMPLETE', translated: ['D1', 'D2'] });
       await flushMicrotasks();
       expect(seekVideo.removeEventListener).toHaveBeenCalledWith('seeking', expect.any(Function));
+    });
+
+    // D22: the lost background writes no final stage, so the status would stay forever.
+    test.each([
+      ['PORT_DISCONNECTED', 1],
+      ['INCOMPLETE_AFTER_SWEEP', 0], // the background reported it and the status shows it
+    ])('partial result after %s clears the progress status %i time(s)', async (reason, times) => {
+      mockSubtitleExtractor.extract.mockImplementation((cb) =>
+        cb([{ languageCode: 'en' }], entries, null, 'en')
+      );
+      mockSyncEngine.getTranslatedCount.mockReturnValue(1);
+      messageListener({ type: 'YOUSUB_START_TRANSLATION', videoId: 's-lost' }, {}, jest.fn());
+      await flushMicrotasks();
+      mockOverlay.clearTranslationProgress.mockClear();
+
+      if (reason === 'PORT_DISCONNECTED') activePort.emitDisconnect();
+      else activePort.emitMessage({ type: 'ERROR', failureReason: reason });
+      await flushMicrotasks();
+
+      expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+        expect.stringContaining(`1/2 lines translated. (${reason})`),
+        'warning',
+        8000,
+        expect.anything()
+      );
+      expect(mockOverlay.clearTranslationProgress).toHaveBeenCalledTimes(times);
     });
 
     test('ERROR preserves partials when SyncEngine.getTranslatedCount() > 0', async () => {
@@ -1577,7 +1628,7 @@ describe('main.js content entry', () => {
     });
   });
 
-  // Hotfix v0.3.2 H3 (TODO bug 2): every pipeline error toast can be dismissed and retried
+  // Hotfix v0.3.2 H3 (Bug 2): every pipeline error toast can be dismissed and retried
   // on touch devices; a superseded run never surfaces its late errors.
   describe('error toast Retry & dismiss (hotfix v0.3.2 H3)', () => {
     const ENTRIES = [{ startMs: 0, endMs: 1000, text: 'Hello.' }];
@@ -1623,9 +1674,9 @@ describe('main.js content entry', () => {
       expect(opts.actions.map((a) => a.label)).toEqual(['Retry']);
       expect(mockSubtitleExtractor.extract).toHaveBeenCalledTimes(1);
 
-      mockOverlay.clearStagePill.mockClear();
+      mockOverlay.clearTranslationProgress.mockClear();
       opts.onDismiss();
-      expect(mockOverlay.clearStagePill).toHaveBeenCalledTimes(1);
+      expect(mockOverlay.clearTranslationProgress).toHaveBeenCalledTimes(1);
 
       const closeToast = jest.fn();
       opts.actions[0].onClick(closeToast);
@@ -1687,7 +1738,7 @@ describe('main.js content entry', () => {
       expect(mockOverlay.clearStatus).toHaveBeenCalledWith('no-subtitles');
       expect(mockOverlay.clearStatus).toHaveBeenCalledWith('translation-failed');
       expect(mockOverlay.clearStatus).toHaveBeenCalledWith('pipeline-error');
-      expect(mockOverlay.clearStagePill).toHaveBeenCalled();
+      expect(mockOverlay.clearTranslationProgress).toHaveBeenCalled();
       stopSession();
     });
 
@@ -1792,6 +1843,62 @@ describe('main.js content entry', () => {
       ]);
       errorSpy.mockRestore();
       consoleSpy.mockRestore();
+    });
+
+    test('a restart stops the old run before the subtitles are read again', async () => {
+      const entries = [{ startMs: 0, endMs: 1000, text: 'Line.' }];
+      mockSubtitleExtractor.extract.mockImplementation((cb) =>
+        cb([{ languageCode: 'en' }], entries, null, 'en')
+      );
+      start('v-restart');
+      await flushMicrotasks();
+      const oldPort = activePort;
+      expect(oldPort.disconnect).not.toHaveBeenCalled();
+
+      mockSubtitleExtractor.extract.mockImplementation(() => {}); // still reading
+      start('v-restart');
+      await flushMicrotasks();
+      expect(oldPort.disconnect).toHaveBeenCalledTimes(1);
+    });
+
+    test('AI Video mode with a complete generated cache shows the progress status', async () => {
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (msg.type === 'YOUSUB_GET_GENERATED_CACHE') {
+          const entries = [{ startMs: 0, endMs: 1000, original: 'Hi', text: 'Yo' }];
+          cb({ cached: { entries, completedBatches: ['all'] } });
+        } else if (cb) cb({});
+      });
+      chrome.storage.onChanged.addListener.mockClear();
+      messageListener(
+        { type: 'YOUSUB_START_TRANSLATION', videoId: 'v-ai-cached', sourceMode: 'ai_video' },
+        {},
+        jest.fn()
+      );
+      await flushMicrotasks();
+      expect(chrome.storage.onChanged.addListener).toHaveBeenCalledTimes(1);
+    });
+
+    test('a partial generated cache without Gemini leaves no progress status behind', async () => {
+      mockVideoBinder.bind.mockImplementation((cb) => cb({ currentTime: 0 }));
+      mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (msg.type === 'YOUSUB_GET_GENERATED_CACHE') {
+          const entries = [{ startMs: 0, endMs: 1000, original: 'Hi', text: 'Yo' }];
+          cb({ cached: { entries, completedBatches: [0] } });
+        } else if (cb) cb({ available: false });
+      });
+      chrome.storage.onChanged.addListener.mockClear();
+      start('v-partial-gen');
+      await flushMicrotasks();
+
+      expect(mockOverlay.showStatus).toHaveBeenCalledWith(
+        'Loaded partial subtitles from cache',
+        'info',
+        2500
+      );
+      // Cleared last, and the listener that could bring it back is gone.
+      const listener = chrome.storage.onChanged.addListener.mock.calls.at(-1)[0];
+      expect(chrome.storage.onChanged.removeListener).toHaveBeenCalledWith(listener);
     });
 
     test('a crash in the extraction callback shows the same error toast', async () => {
@@ -1901,6 +2008,38 @@ describe('main.js content entry', () => {
 
     afterEach(() => {
       mockSyncEngine.onVideoChange.mockImplementation(() => jest.fn());
+    });
+
+    test("an ad's playhead is never sent as the translation priority (D10)", async () => {
+      const player = document.createElement('div');
+      player.id = 'movie_player';
+      player.className = 'html5-video-player ad-showing';
+      document.body.appendChild(player);
+      const video = makeFakeVideo();
+      video.duration = 15;
+      video.currentTime = 9; // 9 s into a pre-roll ad
+      mockVideoBinder.bind.mockImplementation((cb) => cb(video));
+      mockSubtitleExtractor.extract.mockImplementation((cb) =>
+        cb([{ languageCode: 'en' }], ENTRIES, null, 'en')
+      );
+      messageListener(
+        { type: 'YOUSUB_START_TRANSLATION', videoId: 'v-ad-seek', targetLang: 'ja' },
+        {},
+        jest.fn()
+      );
+      await flushMicrotasks();
+      const sent = (type) =>
+        activePort.postMessage.mock.calls.map((c) => c[0]).filter((m) => m.type === type);
+      expect(sent('YOUSUB_TRANSLATE_STREAM')).toEqual([expect.objectContaining({ playheadMs: 0 })]);
+      video.currentTime = 14;
+      video.emit('seeking');
+      expect(sent('SEEK_PRIORITY')).toEqual([]);
+
+      player.remove(); // the ad is over; the player seeks the video to its resume point
+      video.duration = 843;
+      video.currentTime = 400;
+      video.emit('seeking');
+      expect(sent('SEEK_PRIORITY')).toEqual([{ type: 'SEEK_PRIORITY', playheadMs: 400000 }]);
     });
 
     test('seek-priority listeners follow the replacement video; the subscription ends with the stream', async () => {

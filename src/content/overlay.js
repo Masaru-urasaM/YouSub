@@ -1,5 +1,6 @@
 import { devLog, devWarn } from '../shared/constants.js';
 import { DarkReaderShield } from './dark-reader-shield.js';
+import { createTranslationProgress } from './translation-progress.js';
 
 let container = null;
 let translatedElement = null;
@@ -7,15 +8,14 @@ let originalElement = null;
 let statusContainer = null;
 let statusPortal = null;
 let statusFullscreenListener = null;
-let stagePillElement = null;
-let stagePillTimer = null;
+let progressView = null; // Translation progress on the player (Decision 43)
 let spinnerElement = null;
 let playerElement = null; // Cached reference to player
 let storageListener = null; // Phase 53.1: Track listener for cleanup
 
 let currentStyles = {}; // Track applied styles to avoid redundant updates
 let _translationInProgress = false;
-let stagePillEnabled = true;
+let progressEnabled = true;
 
 let handles = {};
 let playerObserver = null;
@@ -26,15 +26,10 @@ let isDragging = false;
 let pendingStatusQueue = [];
 let pendingCreateTimer = null;
 
-// How long the stage pill stays on screen after a terminal stage. The pill is not
-// interactive (pointer-events: none), so an ERROR pill must never stay forever; the
-// accompanying toast carries the Retry / dismiss controls.
-const STAGE_PILL_COMPLETE_HIDE_MS = 2500;
-const STAGE_PILL_ERROR_HIDE_MS = 8000;
-
 const LAYOUT_MIN_WIDTH = 200;
 const LAYOUT_MIN_HEIGHT = 40;
 const BAR_SAFE_MARGIN_PX = 10;
+const PROGRESS_LABEL_MARGIN_PX = 4;
 const DEFAULT_CUSTOM_WIDTH_PCT = 86;
 const DEFAULT_SHORTS_WIDTH_PCT = 92;
 const ALLOWED_STATUS_TAGS = new Set(['strong', 'b', 'em', 'i', 'small', 'span', 'a', 'br']);
@@ -323,6 +318,16 @@ function measureControlBarClearance() {
   return Math.ceil(rawClearance + BAR_SAFE_MARGIN_PX);
 }
 
+/** Room for the progress label, only while the subtitle is wide enough to reach it. */
+function measureProgressLabelClearance() {
+  const label = isDragging ? null : progressView?.getLabelRect();
+  if (!label) return 0;
+  const own = container.getBoundingClientRect();
+  if (own.right <= label.left || own.left >= label.right) return 0;
+  const playerBottom = playerElement.getBoundingClientRect().bottom;
+  return Math.max(0, Math.ceil(playerBottom - label.top + PROGRESS_LABEL_MARGIN_PX));
+}
+
 function updateBarClearance() {
   if (!container || !playerElement) return;
   const chromeBottom = findBottomControlBar();
@@ -330,7 +335,7 @@ function updateBarClearance() {
     observedBarElement = chromeBottom;
     playerObserver.observe(chromeBottom);
   }
-  const clearancePx = measureControlBarClearance();
+  const clearancePx = Math.max(measureControlBarClearance(), measureProgressLabelClearance());
   container.style.setProperty('--yousub-bar-clearance', `${clearancePx}px`);
 }
 
@@ -715,6 +720,7 @@ function setupPlayerObserver() {
     } else {
       syncOverlayBounds();
     }
+    progressView?.place();
     updateBarClearance();
   });
   playerObserver.observe(playerElement);
@@ -728,6 +734,7 @@ function setupPlayerObserver() {
   if (typeof MutationObserver !== 'undefined') {
     if (playerClassObserver) playerClassObserver.disconnect();
     playerClassObserver = new MutationObserver(() => {
+      progressView?.place();
       updateBarClearance();
     });
     playerClassObserver.observe(playerElement, {
@@ -802,13 +809,6 @@ function createOverlay() {
   container.id = 'yousub-overlay';
   if (isShorts) container.classList.add('yousub-shorts');
 
-  // Compact Sparrow-inspired pipeline stage pill (Phase 80d)
-  stagePillElement = document.createElement('div');
-  stagePillElement.id = 'yousub-stage-pill';
-  stagePillElement.className = 'yousub-stage-pill hidden';
-  stagePillElement.setAttribute('aria-live', 'polite');
-  container.appendChild(stagePillElement);
-
   // Status messages container (top of overlay)
   statusContainer = document.createElement('div');
   statusContainer.id = 'yousub-status-container';
@@ -834,6 +834,8 @@ function createOverlay() {
   container.appendChild(originalElement);
   playerElement.appendChild(container);
   DarkReaderShield.attach(container, { syncTheme: false });
+  progressView = createTranslationProgress(playerElement, { onMove: () => updateBarClearance() });
+  DarkReaderShield.attach(progressView.element, { syncTheme: false });
 
   // Initial style application
   Overlay.refreshStyles();
@@ -894,8 +896,7 @@ export const Overlay = {
       if (translatedElement) translatedElement.textContent = '';
       if (originalElement) originalElement.classList.add('hidden');
       const hasStatus = statusContainer && statusContainer.children.length > 0;
-      const hasPill = stagePillElement && !stagePillElement.classList.contains('hidden');
-      if (!hasStatus && !hasPill) {
+      if (!hasStatus) {
         container.classList.remove('yousub-visible');
       }
     }
@@ -948,7 +949,7 @@ export const Overlay = {
    * @param {number} [duration=4000] Timeout in ms; <= 0 stays sticky until dismissed.
    * @param {Object} [options] Optional interactive controls (dismissible, onImportSubtitleFile,
    *   actions, id). `onDismiss()` runs once when the user taps ✕ (not on the auto timeout),
-   *   for example to clear the stage pill that belongs to the same error.
+   *   for example to clear the progress status that belongs to the same error.
    */
   showStatus: function (message, type, duration, options = {}) {
     const usePortal = shouldUseStatusPortal();
@@ -1176,6 +1177,7 @@ export const Overlay = {
     }
 
     syncOverlayBounds();
+    if (progressView?.getLabelRect()) updateBarClearance();
   },
 
   /**
@@ -1221,10 +1223,8 @@ export const Overlay = {
       const enabled = styles.showStagePill !== false;
       if (currentStyles.showStagePill !== enabled) {
         currentStyles.showStagePill = enabled;
-        stagePillEnabled = enabled;
-        if (!enabled) {
-          this.clearStagePill();
-        }
+        progressEnabled = enabled;
+        if (!enabled) this.clearTranslationProgress();
       }
     }
 
@@ -1264,159 +1264,32 @@ export const Overlay = {
   },
 
   /**
-   * Update the compact Sparrow-style on-player stage pill with Past / Present / Future chips.
+   * Show the pipeline state on the player: a track above the progress bar and one line of
+   * small text with the model (Decision 43).
    * @param {Object|null} snapshot Telemetry snapshot from PipelineTelemetry
    */
-  updateStagePill: function (snapshot) {
-    if (!snapshot || !stagePillEnabled) return;
+  updateTranslationProgress: function (snapshot) {
+    if (!snapshot || !progressEnabled) return;
     createOverlay();
-    if (!stagePillElement || !stagePillEnabled) return;
-
-    if (stagePillTimer) {
-      clearTimeout(stagePillTimer);
-      stagePillTimer = null;
-    }
-
-    const STAGE_LABELS = {
-      IDLE: 'Preparing...',
-      EXTRACT: 'Scanning subtitles...',
-      COALESCE: 'Merging cues...',
-      ROUTE: 'Translating...',
-      VERIFY: 'Verifying...',
-      SYNC_CACHE: 'Syncing...',
-    };
-
-    const batches = Array.isArray(snapshot.batches) ? snapshot.batches : [];
-    const totalBatches = batches.length || snapshot.metrics?.batchCount || 0;
-    const rawCount = snapshot.coalescer?.rawCount || 0;
-    const coalCount = snapshot.coalescer?.coalescedCount || 0;
-
-    // Past chip
-    let pastText = 'Extract ✓';
-    if (snapshot.mode === 'cache') {
-      const cacheCount = snapshot.sink?.totalCues || coalCount || 0;
-      pastText = cacheCount > 0 ? `Cache ✓ ${cacheCount} cues` : 'Cache ✓';
-    } else if (snapshot.stage === 'ERROR' && rawCount === 0 && coalCount === 0) {
-      // Nothing was extracted, so the failure happened at the extraction step.
-      pastText = 'Extract ✗';
-    } else if (snapshot.stage === 'EXTRACT' || snapshot.stage === 'IDLE') {
-      pastText = snapshot.mode === 'gemini-video' ? 'Gemini AI' : 'Subtitles';
-    } else if (rawCount > 0 && coalCount > 0 && rawCount !== coalCount) {
-      pastText = `Extract ✓ ${rawCount}→${coalCount} cues`;
-    } else if (coalCount > 0) {
-      pastText = `Extract ✓ ${coalCount} cues`;
-    }
-
-    // Present chip
-    const inFlight = batches.find((b) => b.status === 'IN_FLIGHT');
-    const modelStr = snapshot.router?.activeModel || snapshot.router?.activeProvider || '';
-    let presentText = STAGE_LABELS[snapshot.stage] || 'Translating...';
-    let presentCls = 'yousub-pill-chip yousub-pill-present';
-
-    if (snapshot.stage === 'ERROR') {
-      presentText = snapshot.error?.failureReason || 'Error';
-      presentCls = 'yousub-pill-chip yousub-pill-error';
-    } else if (snapshot.stage === 'COMPLETE') {
-      presentText = `Synced ${snapshot.sink?.syncedCues || coalCount || 0} cues`;
-      presentCls = 'yousub-pill-chip yousub-pill-past';
-    } else if (inFlight) {
-      const bLabel = `#${(inFlight.batchIndex ?? 0) + 1}${totalBatches ? `/${totalBatches}` : ''}`;
-      const seekTag = inFlight.isSeekTarget ? ' ⚡Seek' : '';
-      presentText = `${modelStr ? `${modelStr} · ` : ''}${bLabel}${seekTag}`;
-    } else if (modelStr && snapshot.stage === 'ROUTE') {
-      presentText = `${modelStr} · Translating...`;
-    }
-
-    // Future chip (hidden when there is nothing upcoming). An ERROR pill has no future
-    // chip: the pill cannot be tapped, so a "Retry" label here was a dead end on touch
-    // devices. Retry / dismiss live in the error toast instead.
-    const prefetch = batches.find((b) => b.status === 'PREFETCH');
-    const nextPending = prefetch || batches.find((b) => b.status === 'PENDING');
-    let futureText = '';
-    if (snapshot.stage === 'COMPLETE') {
-      if (snapshot.sink?.cached) futureText = 'Cached ✓';
-    } else if (snapshot.stage === 'ERROR') {
-      futureText = '';
-    } else if (nextPending) {
-      futureText = `Next #${(nextPending.batchIndex ?? 0) + 1}`;
-    } else if (totalBatches > 1 && inFlight && (inFlight.batchIndex ?? 0) + 1 < totalBatches) {
-      futureText = `Next #${(inFlight.batchIndex ?? 0) + 2}`;
-    } else if (inFlight) {
-      futureText = 'Finalizing';
-    }
-
-    stagePillElement.textContent = '';
-
-    const pastEl = document.createElement('span');
-    pastEl.className = 'yousub-pill-chip yousub-pill-past';
-    pastEl.textContent = pastText;
-
-    const arrow1 = document.createElement('span');
-    arrow1.className = 'yousub-pill-arrow';
-    arrow1.textContent = '→';
-
-    const presEl = document.createElement('span');
-    presEl.className = presentCls;
-    presEl.textContent = presentText;
-
-    stagePillElement.appendChild(pastEl);
-    stagePillElement.appendChild(arrow1);
-    stagePillElement.appendChild(presEl);
-
-    if (futureText) {
-      const arrow2 = document.createElement('span');
-      arrow2.className = 'yousub-pill-arrow';
-      arrow2.textContent = '→';
-
-      const futEl = document.createElement('span');
-      futEl.className = 'yousub-pill-chip yousub-pill-future';
-      futEl.textContent = futureText;
-
-      stagePillElement.appendChild(arrow2);
-      stagePillElement.appendChild(futEl);
-    }
-
-    stagePillElement.classList.remove('hidden');
-    this.show();
-
-    const hideAfterMs =
-      snapshot.stage === 'COMPLETE'
-        ? STAGE_PILL_COMPLETE_HIDE_MS
-        : snapshot.stage === 'ERROR'
-          ? STAGE_PILL_ERROR_HIDE_MS
-          : 0;
-    if (hideAfterMs > 0) {
-      stagePillTimer = setTimeout(() => {
-        stagePillTimer = null;
-        this.clearStagePill();
-      }, hideAfterMs);
-    }
+    if (!progressView || !progressEnabled) return;
+    progressView.render(snapshot);
+    updateBarClearance();
   },
 
-  clearStagePill: function () {
-    if (stagePillTimer) {
-      clearTimeout(stagePillTimer);
-      stagePillTimer = null;
-    }
-    if (stagePillElement) {
-      stagePillElement.classList.add('hidden');
-      stagePillElement.textContent = '';
-    }
-    if (
-      container &&
-      !isDragging &&
-      (!statusContainer || statusContainer.children.length === 0) &&
-      (!translatedElement || !translatedElement.textContent) &&
-      !_translationInProgress
-    ) {
-      container.classList.remove('yousub-visible');
-    }
+  clearTranslationProgress: function () {
+    progressView?.hide();
+  },
+
+  /** False when the user turned the progress off (Options -> Features). */
+  isTranslationProgressEnabled: function () {
+    return progressEnabled;
   },
 
   destroy: function () {
-    if (stagePillTimer) {
-      clearTimeout(stagePillTimer);
-      stagePillTimer = null;
+    if (progressView) {
+      DarkReaderShield.detach(progressView.element);
+      progressView.destroy();
+      progressView = null;
     }
     if (playerObserver) {
       playerObserver.disconnect();
@@ -1454,7 +1327,6 @@ export const Overlay = {
     translatedElement = null;
     originalElement = null;
     statusContainer = null;
-    stagePillElement = null;
     spinnerElement = null;
     playerElement = null;
     handles = {};
@@ -1462,7 +1334,7 @@ export const Overlay = {
     currentLayout = null;
     currentStyles = {};
     _translationInProgress = false;
-    stagePillEnabled = true;
+    progressEnabled = true;
     pendingStatusQueue = [];
     if (pendingCreateTimer) {
       clearTimeout(pendingCreateTimer);

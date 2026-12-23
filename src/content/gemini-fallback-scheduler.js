@@ -1,4 +1,5 @@
 import { devLog, devWarn } from '../shared/constants.js';
+import { isAdPlaying } from './ad-state.js';
 
 export const DEFAULT_GEMINI_WINDOW_SEC = 240;
 
@@ -228,6 +229,7 @@ export function createGeminiFallbackScheduler({
   let active = false;
   let inFlight = null;
   let runToken = 0;
+  let settlingAfterAd = false;
 
   function getKnownDuration() {
     if (!videoElement) return null;
@@ -384,8 +386,19 @@ export function createGeminiFallbackScheduler({
       });
   }
 
-  function evaluate() {
+  function evaluate(event = null) {
     if (!active || !videoElement) return;
+    // D10: an ad's time and duration say nothing about this video. After the ad the video
+    // loads at 0:00 before the player seeks back, so its first real playhead decides.
+    if (isAdPlaying(videoElement)) {
+      settlingAfterAd = true;
+      return;
+    }
+    if (settlingAfterAd) {
+      const hasPlayhead = event && (event.type === 'timeupdate' || event.type === 'seeked');
+      if (!hasPlayhead || videoElement.seeking) return;
+      settlingAfterAd = false;
+    }
 
     const current = getCurrentBatchIndex();
     const next = current + 1;
@@ -427,7 +440,7 @@ export function createGeminiFallbackScheduler({
     }
   }
 
-  const onPlaybackEvent = () => evaluate();
+  const onPlaybackEvent = (event) => evaluate(event);
 
   function start() {
     if (active) return;

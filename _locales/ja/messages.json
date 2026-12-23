@@ -264,10 +264,10 @@
     "message": "垂直位置（下からのオフセット px）"
   },
   "optionsShowStagePill": {
-    "message": "動画上に翻訳ステータスバッジを表示"
+    "message": "プレーヤーに翻訳の進み具合を表示"
   },
   "optionsShowStagePillDesc": {
-    "message": "翻訳中に字幕の上へコンパクトな進行状況バッジを表示します。無効にしても、ポップアップやデバッグ画面で詳細なフローを確認できます。"
+    "message": "翻訳中、YouTube の再生バーのすぐ上に細い線を表示し、翻訳済みの範囲と使用中のモデル名を示します。詳細なフローはポップアップとデバッグ画面で確認できます。"
   },
   "optionsLivePreview": {
     "message": "ライブプレビュー"
@@ -922,5 +922,35 @@
   },
   "optionsResetConfirmMsg": {
     "message": "すべての設定を初期化しますか？この操作は元に戻せません。"
+  },
+  "playerProgressPreparing": {
+    "message": "字幕を準備中"
+  },
+  "playerProgressTranslating": {
+    "message": "$MODEL$ で翻訳中",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "claude-haiku-5-5"
+      }
+    }
+  },
+  "playerProgressDone": {
+    "message": "$MODEL$ で翻訳済み",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "claude-haiku-5-5"
+      }
+    }
+  },
+  "playerProgressDoneShort": {
+    "message": "翻訳済み"
+  },
+  "playerProgressCached": {
+    "message": "保存済みの翻訳を表示"
+  },
+  "playerProgressStopped": {
+    "message": "翻訳が停止しました"
   }
 }

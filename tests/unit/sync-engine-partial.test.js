@@ -39,6 +39,21 @@ describe('SyncEngine.getTranslatedCount (Phase 64b)', () => {
     expect(SyncEngine.getTranslatedCount()).toBe(2);
   });
 
+  test('a translation that equals the original counts as translated (D23)', () => {
+    SyncEngine.updateSubtitles([
+      { startMs: 0, endMs: 1000, original: 'NASA', text: 'NASA' },
+      { startMs: 1000, endMs: 2000, original: 'b', text: 'b' },
+    ]);
+    SyncEngine.updatePartial(
+      [
+        { text: 'NASA', isTranslated: true },
+        { text: 'b', isTranslated: false }, // the model gave no answer for this line
+      ],
+      0
+    );
+    expect(SyncEngine.getTranslatedCount()).toBe(1);
+  });
+
   test('count is reset to 0 after stop()', () => {
     SyncEngine.updateSubtitles([{ startMs: 0, endMs: 1000, original: 'a', text: 'translated-a' }]);
     expect(SyncEngine.getTranslatedCount()).toBe(1);

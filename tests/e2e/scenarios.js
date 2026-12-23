@@ -123,15 +123,18 @@ async function checkVideoFollow({ driver, report, platform }, state) {
   });
 }
 
-// A pre-roll ad can play first. YouSub shows the main video's lines over an ad (DEFERRED
-// D10), so a line seen during an ad proves nothing: the check waits for the main video.
+// A pre-roll ad can play first. No line may be drawn over it (D10, Decision 41), and only a
+// line seen on the main video proves that the translation renders.
 const AD_ALLOWANCE_MS = 120000;
 
 async function playAndExpectSubtitles(ctx, name) {
   const { driver, report } = ctx;
   const started = await driver.ensurePlaying();
   if (started.ad) await driver.screenshot(`${name}-ad`);
-  const ad = { probes: 0, firstTime: null, maxTranslatedChars: 0 };
+  // YouSub reacts to an ad with the next timeupdate (up to 250 ms), so the first probe of an
+  // ad may still see the old line; `settled` counts the probes after it.
+  const ad = { probes: 0, settled: 0, firstTime: null, maxTranslatedChars: 0 };
+  let adBefore = false;
   let lastMainTime = null; // video time at the previous probe that showed the main video playing
   const state = await driver.waitForState(
     (s) => {
@@ -139,10 +142,15 @@ async function playAndExpectSubtitles(ctx, name) {
       if (s.ad) {
         ad.probes += 1;
         if (ad.firstTime === null) ad.firstTime = s.video ? s.video.time : null;
-        ad.maxTranslatedChars = Math.max(ad.maxTranslatedChars, s.translatedChars);
+        if (adBefore) {
+          ad.settled += 1;
+          ad.maxTranslatedChars = Math.max(ad.maxTranslatedChars, s.translatedChars);
+        }
+        adBefore = true;
         lastMainTime = null;
         return false;
       }
+      adBefore = false;
       if (!playing) {
         lastMainTime = null;
         return false;
@@ -158,13 +166,14 @@ async function playAndExpectSubtitles(ctx, name) {
       description: 'a translated subtitle line while the main video (not an ad) plays',
     }
   );
-  if (ad.probes > 0) {
-    const over =
-      ad.maxTranslatedChars > 0 ? 'YouSub drew subtitle lines over it' : 'no line over it';
-    report.log('WARN', 'D10', `The player showed an ad first; ${over}`, {
+  if (ad.settled > 0) {
+    report.check('no subtitle line is drawn over an ad (D10)', ad.maxTranslatedChars === 0, {
+      expected: '0 characters while the player shows an ad',
+      actual: { chars: ad.maxTranslatedChars, adProbes: ad.probes, adFirstTime: ad.firstTime },
+    });
+  } else {
+    report.log('INFO', 'D10', 'No ad seen long enough to check on this load', {
       adProbes: ad.probes,
-      adFirstTime: ad.firstTime,
-      translatedCharsOverAd: ad.maxTranslatedChars,
     });
   }
   report.check(

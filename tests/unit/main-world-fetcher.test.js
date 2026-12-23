@@ -1,7 +1,7 @@
 import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 
 /**
- * Unit tests for src/content/main-world-fetcher.js (TODO T11).
+ * Unit tests for src/content/main-world-fetcher.js (technical-debt pass T11).
  * Captures the IIFE's window 'message' listener to avoid listener accumulation across tests.
  */
 

@@ -264,10 +264,10 @@
     "message": "Vertical Position (Bottom Offset px)"
   },
   "optionsShowStagePill": {
-    "message": "Show translation status pill on video"
+    "message": "Show translation progress on the player"
   },
   "optionsShowStagePillDesc": {
-    "message": "Displays a compact progress badge above subtitles while translating. Live flow remains visible in Popup and Debug Inspector."
+    "message": "While translating, a thin line above the YouTube progress bar shows which parts are ready, with the model name at its right end. The full flow remains visible in Popup and Debug Inspector."
   },
   "optionsLivePreview": {
     "message": "Live Preview"
@@ -922,5 +922,35 @@
   },
   "optionsResetConfirmMsg": {
     "message": "Are you sure you want to clear ALL settings? This cannot be undone."
+  },
+  "playerProgressPreparing": {
+    "message": "Preparing subtitles"
+  },
+  "playerProgressTranslating": {
+    "message": "Translating with $MODEL$",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "claude-haiku-5-5"
+      }
+    }
+  },
+  "playerProgressDone": {
+    "message": "Translated with $MODEL$",
+    "placeholders": {
+      "model": {
+        "content": "$1",
+        "example": "claude-haiku-5-5"
+      }
+    }
+  },
+  "playerProgressDoneShort": {
+    "message": "Translated"
+  },
+  "playerProgressCached": {
+    "message": "Translation from cache"
+  },
+  "playerProgressStopped": {
+    "message": "Translation stopped"
   }
 }

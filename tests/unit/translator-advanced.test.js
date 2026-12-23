@@ -1,7 +1,7 @@
 import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 
 /**
- * Advanced characterization tests for src/background/translator.js (TODO T8).
+ * Advanced characterization tests for src/background/translator.js (technical-debt pass T8).
  *
  * Covers the complex paths not exercised by translator-translate.test.js:
  * - Streaming mode (Providers.chatStream + onChunk forwarding)

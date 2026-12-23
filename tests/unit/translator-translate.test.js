@@ -697,7 +697,248 @@ describe('translate() stopped between batches (D12 b)', () => {
   });
 });
 
+// ─── D12 (a, c): a stopped run neither answers a new request nor writes for it ────
+
+describe('translate() after its run was stopped (D12 a, c)', () => {
+  let telemetrySpy;
+  let releaseFirstBatch;
+
+  const key = (apiKey) => ({
+    provider: 'openai',
+    apiKey,
+    model: 'gpt-4o-mini',
+    maxLinesPerBatch: 2,
+  });
+  const lines = () => [seg('One', 0), seg('Two', 1000), seg('Three', 2000)];
+  const stageOf = (call) =>
+    typeof call[1] === 'function' ? call[1]({}).stage : (call[1]?.stage ?? null);
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    telemetrySpy = jest.spyOn(PipelineTelemetry, 'update');
+    // The first batch request hangs until the test releases it; later ones answer at once.
+    let first = true;
+    chat.mockImplementation(async (_p, _m, _k, userPrompt) => {
+      if (!isBatchPrompt(userPrompt)) return summaryResponse;
+      if (first) {
+        first = false;
+        await new Promise((resolve) => {
+          releaseFirstBatch = resolve;
+        });
+        return { success: false, statusCode: 0, message: 'aborted' };
+      }
+      return translateBatchResponse(userPrompt);
+    });
+  });
+
+  afterEach(() => {
+    telemetrySpy.mockRestore();
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  });
+
+  test('(a) turning Translate off and on again starts a new run with its own batches', async () => {
+    seedKeys([key('d12a-key')]);
+    const oldRun = new AbortController();
+    const stopped = translate(lines(), 'en', TGT, 7, jest.fn(), oldRun.signal, null, {
+      videoId: 'd12a',
+    });
+    await jest.advanceTimersByTimeAsync(100);
+    oldRun.abort(); // Translate off: the port disconnects while a request is in flight
+
+    const onBatchComplete = jest.fn();
+    const restarted = translate(
+      lines(),
+      'en',
+      TGT,
+      7,
+      onBatchComplete,
+      new AbortController().signal,
+      null,
+      { videoId: 'd12a' }
+    );
+    await jest.advanceTimersByTimeAsync(100);
+    releaseFirstBatch();
+    await jest.advanceTimersByTimeAsync(5000);
+
+    expect(await stopped).toMatchObject({ success: false, failureReason: 'ABORTED' });
+    expect(await restarted).toMatchObject({
+      success: true,
+      translated: ['JA:One', 'JA:Two', 'JA:Three'],
+    });
+    expect(onBatchComplete.mock.calls.map((c) => c[0])).toEqual([0, 2]);
+  });
+
+  test('(a) a request that joined a running translation starts its own when the owner stops', async () => {
+    seedKeys([key('d12a-join-key')]);
+    const owner = new AbortController();
+    const first = translate(lines(), 'en', TGT, 7, null, owner.signal, null, { videoId: 'd12aj' });
+    await jest.advanceTimersByTimeAsync(100);
+    const joined = translate(lines(), 'en', TGT, 7, null, null, null, { videoId: 'd12aj' });
+    await jest.advanceTimersByTimeAsync(100);
+    owner.abort();
+    releaseFirstBatch();
+    await jest.advanceTimersByTimeAsync(5000);
+
+    expect(await first).toMatchObject({ failureReason: 'ABORTED' });
+    expect(await joined).toMatchObject({ success: true });
+  });
+
+  test('(c) a stopped run writes nothing more to the snapshot or the live stats', async () => {
+    seedKeys([key('d12c-stop-key')]);
+    const ac = new AbortController();
+    const onStatsUpdate = jest.fn();
+    const pending = translate(lines(), 'en', TGT, 7, null, ac.signal, null, {
+      videoId: 'd12c-stop',
+      onStatsUpdate,
+    });
+    await jest.advanceTimersByTimeAsync(100);
+    ac.abort();
+    telemetrySpy.mockClear(); // from here on the snapshot belongs to the next run
+    releaseFirstBatch();
+    await jest.advanceTimersByTimeAsync(5000);
+
+    expect(await pending).toMatchObject({ failureReason: 'ABORTED' });
+    expect(telemetrySpy.mock.calls.map(stageOf)).toEqual([]);
+    expect(onStatsUpdate).not.toHaveBeenCalled();
+  });
+
+  test('(c) a run stopped before its force timeout does not report the timeout later', async () => {
+    seedKeys([key('d12c-late-timer-key')]);
+    const forceTimeoutMs = _internals.computeForceTimeoutMs(3);
+    const ac = new AbortController();
+    const pending = translate(lines(), 'en', TGT, 7, null, ac.signal, null, {
+      videoId: 'd12c-late-timer',
+    });
+    await jest.advanceTimersByTimeAsync(100);
+    ac.abort(); // the request in flight never answers, so the old run is still open
+    telemetrySpy.mockClear();
+    await jest.advanceTimersByTimeAsync(forceTimeoutMs);
+    expect(await pending).toMatchObject({ success: false });
+    expect(telemetrySpy.mock.calls.map(stageOf)).toEqual([]);
+  });
+
+  test('(c) a stopped run that still finishes leaves the snapshot to the run that replaced it', async () => {
+    seedKeys([key('d12c-own-key')]);
+    // The old run is stopped inside the post-processing of its last batch.
+    let releaseFix;
+    chat.mockImplementation(defaultChatImpl());
+    fixFn.mockImplementationOnce(async (_segments, outputLines) => {
+      await new Promise((resolve) => {
+        releaseFix = resolve;
+      });
+      return { lines: [...outputLines], pendingIndices: [] };
+    });
+    const twoLines = () => lines().slice(0, 2);
+    const ac = new AbortController();
+    const old = translate(twoLines(), 'en', TGT, 7, null, ac.signal, null, { videoId: 'd12c-own' });
+    await jest.advanceTimersByTimeAsync(100);
+    ac.abort();
+    // The replacement hangs in its first request while the old run finishes.
+    let answer;
+    chat.mockImplementation(async (_p, _m, _k, userPrompt) => {
+      if (!isBatchPrompt(userPrompt)) return summaryResponse;
+      await new Promise((resolve) => {
+        answer = resolve;
+      });
+      return translateBatchResponse(userPrompt);
+    });
+    const replacement = translate(twoLines(), 'en', TGT, 7, null, null, null, {
+      videoId: 'd12c-own',
+    });
+    await jest.advanceTimersByTimeAsync(100);
+    telemetrySpy.mockClear();
+    releaseFix();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(await old).toMatchObject({ success: true, superseded: true });
+    expect(telemetrySpy.mock.calls.map(stageOf)).toEqual([]);
+
+    answer();
+    await jest.advanceTimersByTimeAsync(1000);
+    const result = await replacement;
+    expect(result.success).toBe(true);
+    expect(result.superseded).toBeUndefined();
+    expect(telemetrySpy.mock.calls.map(stageOf).at(-1)).toBe('COMPLETE');
+  });
+
+  test('(c) TRANSLATOR_FORCE_TIMEOUT stays the last stage while the losing work winds down', async () => {
+    seedKeys([key('d12c-force-key')]);
+    const forceTimeoutMs = _internals.computeForceTimeoutMs(3);
+    chat.mockImplementation(async (_p, _m, _k, userPrompt) => {
+      if (!isBatchPrompt(userPrompt)) return summaryResponse;
+      // Slower than the force timeout, and it ignores the abort signal like a dead socket.
+      await new Promise((resolve) => setTimeout(resolve, forceTimeoutMs + 5000));
+      return translateBatchResponse(userPrompt);
+    });
+    const pending = translate(lines(), 'en', TGT, 7, null, null, null, { videoId: 'd12c-force' });
+    await jest.advanceTimersByTimeAsync(forceTimeoutMs);
+    expect(await pending).toEqual({ success: false, failureReason: 'TRANSLATOR_FORCE_TIMEOUT' });
+
+    await jest.advanceTimersByTimeAsync(forceTimeoutMs * 2);
+    expect(stageOf(telemetrySpy.mock.calls.at(-1))).toBe('ERROR');
+    expect(telemetrySpy.mock.calls.at(-1)[1].error).toEqual({
+      failureReason: 'TRANSLATOR_FORCE_TIMEOUT',
+    });
+  });
+});
+
 // ─── D18: a key the provider rejects is not tried again in the same run ──────
+
+describe('translate() names the model at work in the telemetry (Decision 43)', () => {
+  let telemetrySpy;
+  let snapshots;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    snapshots = [];
+    telemetrySpy = jest
+      .spyOn(PipelineTelemetry, 'update')
+      .mockImplementation(async (_id, patch) => snapshots.push(patch({})));
+  });
+  afterEach(() => telemetrySpy.mockRestore());
+
+  const run = async (videoId, failingModel = null) => {
+    const seen = [];
+    chat.mockImplementation(async (_provider, model, _key, userPrompt) => {
+      if (!isBatchPrompt(userPrompt)) return summaryResponse;
+      const active = snapshots.at(-1).batches.find((b) => b.status === 'IN_FLIGHT');
+      seen.push([model, active?.model]);
+      if (model === failingModel) return { success: false, statusCode: 401, message: 'bad key' };
+      return translateBatchResponse(userPrompt);
+    });
+    const result = await translate(
+      [seg('One', 0), seg('Two', 1000), seg('Three', 2000)],
+      'en',
+      TGT,
+      7,
+      jest.fn(),
+      null,
+      null,
+      { videoId }
+    );
+    expect(result.success).toBe(true);
+    return seen;
+  };
+  const keys = () => [
+    { provider: 'openai', apiKey: 'name-a', model: 'gpt-4o-mini', maxLinesPerBatch: 2 },
+    { provider: 'deepseek', apiKey: 'name-b', model: 'deepseek-chat', maxLinesPerBatch: 2 },
+  ];
+
+  test('two providers taking turns: every request finds its own model in the snapshot', async () => {
+    seedKeys(keys());
+    const seen = await run('name-turns');
+    expect(new Set(seen.map(([sent]) => sent)).size).toBe(2);
+    for (const [sent, shown] of seen) expect(shown).toBe(sent);
+  });
+
+  test('a failed request moves the name on to the model that takes over', async () => {
+    seedKeys(keys());
+    const seen = await run('name-failover', 'gpt-4o-mini');
+    expect(seen.map(([sent]) => sent)).toContain('gpt-4o-mini');
+    for (const [sent, shown] of seen) expect(shown).toBe(sent);
+  });
+});
 
 describe('translate() keys rejected with HTTP 401/403 (D18)', () => {
   let warnSpy;

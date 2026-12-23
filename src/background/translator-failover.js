@@ -258,6 +258,8 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
       ? Math.min(Math.max(1500, segments.length * 130), 16384)
       : Math.min(Math.max(1024, segments.length * 100), 8192);
 
+    // The status on the player names the model that is at work.
+    options.onAttempt?.({ provider: effectiveProvider, model: key.model });
     const { result, duration } = await callProviderWithRetry({
       key,
       effectiveUserPrompt,
@@ -497,6 +499,7 @@ async function processGroqWaterfall(chunks, groqKeys, src, tgt, tabId, context, 
         tgt,
         sourceAnchorLock: options.sourceAnchorLock,
         rejections: options.rejections,
+        onAttempt: options.onAttempt,
       });
 
       switch (result.status) {
@@ -577,6 +580,7 @@ async function fallbackToNonGroq(segments, nonGroqKeys, src, tgt, tabId, context
       tgt,
       sourceAnchorLock: options.sourceAnchorLock,
       rejections: options.rejections,
+      onAttempt: options.onAttempt,
     });
     if (result.status === 'success') {
       return {
@@ -662,6 +666,7 @@ export async function translateBatchWithFailover(
       onChunk: options.onChunk,
       sourceAnchorLock: options.sourceAnchorLock,
       rejections: options.rejections,
+      onAttempt: options.onAttempt,
     });
 
     let fallbackFailures = [];
@@ -693,6 +698,7 @@ export async function translateBatchWithFailover(
           onChunk: options.onChunk,
           sourceAnchorLock: options.sourceAnchorLock,
           rejections: options.rejections,
+          onAttempt: options.onAttempt,
         }
       );
       fallbackFailures = fallback.failures || [];
@@ -834,6 +840,7 @@ export async function translateBatchWithFailover(
           tgt,
           sourceAnchorLock: options.sourceAnchorLock,
           rejections: options.rejections,
+          onAttempt: options.onAttempt,
         });
 
         const outcome = recordSlotResult(key, result);
@@ -857,6 +864,7 @@ export async function translateBatchWithFailover(
         tgt,
         sourceAnchorLock: options.sourceAnchorLock,
         rejections: options.rejections,
+        onAttempt: options.onAttempt,
       });
 
       const outcome = recordSlotResult(key, result);
@@ -886,6 +894,7 @@ export async function translateBatchWithFailover(
         signal,
         sourceAnchorLock: options.sourceAnchorLock,
         rejections: options.rejections,
+        onAttempt: options.onAttempt,
       }
     );
     const res2 = await translateBatchWithFailover(
@@ -901,6 +910,7 @@ export async function translateBatchWithFailover(
         signal,
         sourceAnchorLock: options.sourceAnchorLock,
         rejections: options.rejections,
+        onAttempt: options.onAttempt,
       }
     );
 
@@ -934,6 +944,7 @@ export async function translateBatchWithFailover(
       depth: depth + 1,
       signal,
       rejections: options.rejections,
+      onAttempt: options.onAttempt,
     });
   }
 

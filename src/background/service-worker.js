@@ -95,6 +95,19 @@ async function writeVideoStats(videoId, statsPayload) {
 // Port-based Streaming Router (Phase 50.2)
 // ---------------------------------------------------------------------------
 
+/** A cancelled window waits again; without this the status would show it as running forever. */
+function releaseGeminiWindow({ videoId, batchIndex }) {
+  if (!videoId) return;
+  PipelineTelemetry.update(videoId, (snap) => {
+    const batches = Array.isArray(snap.batches) ? [...snap.batches] : [];
+    const status = batches[batchIndex]?.status;
+    if (status !== 'IN_FLIGHT' && status !== 'PREFETCH') return snap;
+    batches[batchIndex] = { ...batches[batchIndex], status: 'PENDING', isSeekTarget: false };
+    const anyWorking = batches.some((b) => b.status === 'IN_FLIGHT' || b.status === 'PREFETCH');
+    return { ...snap, batches, stage: anyWorking ? snap.stage : 'COMPLETE' };
+  });
+}
+
 // Phase 54.2: Track active ports for debugging and cleanup
 const activePorts = new Map();
 let portIdCounter = 0;
@@ -303,7 +316,8 @@ browser.runtime.onConnect.addListener(function (port) {
                 await Cache.set(videoId, sourceLang || 'auto', targetLang, result.translated);
               }
             }
-            if (videoId) {
+            // D12: a newer run for this video owns its stats and snapshot now.
+            if (videoId && !result.superseded) {
               await writeVideoStats(videoId, {
                 source: 'api',
                 model: result.stats?.model || 'unknown',
@@ -399,6 +413,7 @@ browser.runtime.onConnect.addListener(function (port) {
         if (controller) {
           inFlightBatches.delete(request.requestId);
           controller.abort();
+          releaseGeminiWindow(controller.window);
         }
         return;
       }
@@ -406,6 +421,7 @@ browser.runtime.onConnect.addListener(function (port) {
       if (request.type === 'TRANSCRIBE_WINDOW') {
         const { requestId, ...params } = request;
         const controller = new AbortController();
+        controller.window = { videoId: params.videoId, batchIndex: params.batchIndex };
         inFlightBatches.set(requestId, controller);
 
         if (params.videoId) {

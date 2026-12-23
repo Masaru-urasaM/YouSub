@@ -1,9 +1,8 @@
 name: CI
 
-# The repo is currently local-only (no GitHub remote). This workflow is
-# ready-to-use and activates automatically the moment the repo is pushed to a
-# GitHub remote — no extra setup required. It mirrors the local quality gates
-# (Phase 67 lint/format + Phase 69 coverage threshold) plus a build smoke test.
+# Runs on every push and pull request to master/main. It mirrors the local
+# quality gates (lint, format check, tests with the coverage threshold) plus a
+# build smoke test of both store ZIPs.
 on:
   push:
     branches: [main, master]

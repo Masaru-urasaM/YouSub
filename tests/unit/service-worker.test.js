@@ -541,6 +541,36 @@ describe('service-worker.js routers', () => {
       );
     });
 
+    test('a cancelled Gemini window waits again instead of looking busy forever', async () => {
+      const port = makePort('yousub-gemini-video', 57);
+      onConnectHandler(port);
+      let release;
+      mockVideoTranscriber.transcribeVideoWindow.mockImplementationOnce(
+        () => new Promise((resolve) => (release = resolve))
+      );
+      const pending = port.emitMessage({
+        type: 'TRANSCRIBE_WINDOW',
+        requestId: 'g-cancel',
+        videoId: 'v-gem-cancel',
+        batchIndex: 1,
+        durationSec: 700,
+        windowSec: 240,
+        targetLang: 'ja',
+      });
+      const snapshot = () => browser.storage.session.store['yousub_pipeline_v-gem-cancel'];
+      await new Promise((r) => setTimeout(r, 0));
+      expect(snapshot().batches.map((b) => b.status)).toEqual(['PENDING', 'IN_FLIGHT', 'PENDING']);
+
+      await port.emitMessage({ type: 'CANCEL_BATCH', requestId: 'g-cancel' });
+      await new Promise((r) => setTimeout(r, 0));
+      expect(snapshot().batches.map((b) => b.status)).toEqual(['PENDING', 'PENDING', 'PENDING']);
+      expect(snapshot().stage).toBe('COMPLETE');
+
+      release({ success: false, batchIndex: 1, failureReason: 'ABORTED' });
+      await pending;
+      port.emitDisconnect();
+    });
+
     test('YOUSUB_LOG_BATCH appends content logs via Logger.appendExternalEntries (Phase 84)', async () => {
       Logger._buffer = [];
       const debugSpy = jest.spyOn(Logger, 'debug');

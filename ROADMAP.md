@@ -1,8 +1,8 @@
 # YouSub — Development Roadmap
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
-> **Last updated**: 2026-12-21
-> **Status**: **`v0.3.1` Shipped**; **`v0.3.2` submitted for store review (2026-12-21)** (**977/977 tests** across **62 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.2` ZIPs `78` files `[VERIFY OK]`, E2E 4/4 on the Firefox for Android emulator, on a real Galaxy S24 FE (Firefox Beta) and on headless desktop Firefox). All completed phases (`0–99` through the `v0.3.2` hotfix) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Last updated**: 2026-12-23
+> **Status**: **`v0.3.2` live on both stores** (checked 2026-12-23); **`v0.3.3` in progress** (**1035/1035** tests across **66 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`80` files, `0.80 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator). All completed work (Phases `0–99` through the finished part of `v0.3.3`) is archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -14,7 +14,7 @@
 2. **Per-Phase Verification Gate**:
    - `npm run lint` — `0` errors, `0` warnings.
    - `npm run format:check` — Prettier clean.
-   - `npm run test:log` — `0` failures; passing test count MUST stay monotonically `>= 860`; coverage MUST stay above `jest.config.cjs` thresholds (`84%` stmts / `72%` branches / `84%` funcs / `85%` lines).
+   - `npm run test:log` — `0` failures; passing test count MUST stay monotonically `>= 1035`; coverage MUST stay above `jest.config.cjs` thresholds (`84%` stmts / `72%` branches / `84%` funcs / `85%` lines).
    - `npm run package` — both Chrome and Firefox ZIPs MUST pass `[VERIFY OK]`.
    - Do **NOT** bump `version`, run `git push`, or run `npm run publish:*` unless explicitly requested by the developer.
 3. **Architecture & Platform Contracts**:
@@ -27,9 +27,14 @@
 
 ## Active Milestone Queue
 
-No active milestone. `v0.3.2` (hotfix H1–H11 and developer steps R1–R4) is done and archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md): merged into `master` (`1604d2d`), pushed (GitHub CI green) and submitted to both stores on 2026-12-21. Store review is pending: Firefox AMO Version ID `6897260` (`unreviewed`) and Chrome Web Store `PENDING_REVIEW` (`0.3.1` stays live until approval).
+**`v0.3.3` (committed, not submitted to the stores)**
 
-All earlier milestones (`M1–M10`), post-release updates through `v0.3.1` and `v0.3.2` (hotfix H1–H11, developer steps R1–R4) are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+| Step | Status |
+| --- | --- |
+| D24 — show the lines of a batch while the model is still writing them | Approved 2026-12-23; plan to be reviewed before coding |
+| Review the release-notes draft in `scripts/amo-metadata.json`, then submit `v0.3.3` | Waiting for D24 and the developer |
 
-- **Deferred (Trigger-Gated)**: `D10` and `D12–D15` (found during the `v0.3.2` investigation and the phone check) are active in [`DEFERRED.md`](DEFERRED.md); `D1–D9`, `D11`, `D12 (b)`, `D16`, `D18` and `D19` are resolved; `D17` was dropped.
+The finished part of `v0.3.3` (D10, D12 a/c, translation progress, D22, D23) and all earlier milestones and releases are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+
+- **Deferred (Trigger-Gated)**: `D13–D15`, `D20` (CI actions on Node.js 20), `D21`, `D24` and `D25` are active in [`DEFERRED.md`](DEFERRED.md); `D1–D12`, `D16`, `D18`, `D19`, `D22` and `D23` are resolved; `D17` was dropped.
 - **Optional Post-Release Tasks**: See [`TODO.md`](TODO.md).

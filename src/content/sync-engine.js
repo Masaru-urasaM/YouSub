@@ -1,4 +1,5 @@
 import { Overlay } from './overlay.js';
+import { isAdPlaying } from './ad-state.js';
 import { devLog, devWarn } from '../shared/constants.js';
 import { Logger } from '../shared/logger.js';
 
@@ -8,6 +9,7 @@ let currentIndex = -1;
 let onTimeUpdateBound = null;
 let isRunning = false;
 let isDualMode = false;
+let hiddenForAd = false;
 let translatedIndices = new Set();
 
 // Hotfix v0.3.2 (H4, Decision 34): m.youtube.com replaces its placeholder <video> with a
@@ -120,6 +122,21 @@ function onTimeUpdate() {
     return;
   }
 
+  // D10: during an ad the playhead is the ad's, so no line of this video belongs on screen.
+  if (isAdPlaying(videoElement)) {
+    if (!hiddenForAd) {
+      hiddenForAd = true;
+      Logger.info('SyncEngine', 'Ad playing; subtitles hidden', { videoKey: followedPageVideoKey });
+    }
+    currentIndex = -1;
+    Overlay.hide();
+    return;
+  }
+  if (hiddenForAd) {
+    hiddenForAd = false;
+    Logger.info('SyncEngine', 'Ad ended; subtitles resume', { videoKey: followedPageVideoKey });
+  }
+
   const timeMs = videoElement.currentTime * 1000;
   let foundIndex = -1;
 
@@ -225,6 +242,7 @@ export const SyncEngine = {
     subtitles = [];
     videoElement = null;
     currentIndex = -1;
+    hiddenForAd = false;
     onTimeUpdateBound = null;
     translatedIndices = new Set();
 
@@ -312,7 +330,7 @@ export const SyncEngine = {
         }
         if (newText !== undefined) {
           subtitles[globalIndex].text = newText;
-          if (newText !== subtitles[globalIndex].original) {
+          if (newItem.isTranslated || newText !== subtitles[globalIndex].original) {
             translatedIndices.add(globalIndex);
           }
         }

@@ -1,7 +1,7 @@
 import { jest, describe, test, expect, beforeEach, afterEach } from '@jest/globals';
 
 /**
- * Unit tests for src/content/main-world-extractor.js (TODO T11 + silent Innertube & auto-close).
+ * Unit tests for src/content/main-world-extractor.js (technical-debt pass T11 + silent Innertube & auto-close).
  * Drives the declarative MAIN-world listener against realistic YouTube watch & Shorts DOM fixtures + XHR Innertube mock.
  */
 
