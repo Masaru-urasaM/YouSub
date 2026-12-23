@@ -183,6 +183,8 @@ export const Providers = {
   /**
    * Streaming version of chat
    * @param {function(string)} onChunk - Callback for each text chunk
+   * @param {number} [options.idleTimeoutMs] - D24: once the answer has started, give up only
+   *   after this long without any data. Errors then read like those of chat().
    */
   async chatStream(providerId, modelId, apiKey, prompt, options = {}, onChunk) {
     const safeKey = sanitizeKey(apiKey);
@@ -193,7 +195,15 @@ export const Providers = {
     const style = providerObj.apiStyle;
     const endpoint = providerObj.endpoint;
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || 30000);
+    let timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || 30000);
+    let stalled = false;
+    const armIdleTimer = () => {
+      clearTimeout(timeoutId);
+      timeoutId = setTimeout(() => {
+        stalled = true;
+        controller.abort();
+      }, options.idleTimeoutMs);
+    };
 
     // Phase 52.1: Wire external abort signal to internal controller
     if (options.signal) {
@@ -239,6 +249,24 @@ export const Providers = {
 
       clearTimeout(timeoutId);
 
+      if (options.idleTimeoutMs) {
+        if (!response.ok) return await this.handleResponse(response, internalModelId, style);
+        armIdleTimer();
+        const result = await this.handleStreamResponse(response, style, onChunk, armIdleTimer);
+        clearTimeout(timeoutId);
+        // Worded like chat(): the caller tries "Timeout" again with the same key, and a stalled
+        // Claude must give way to the next key at once.
+        if (stalled) {
+          const seconds = Math.round(options.idleTimeoutMs / 1000);
+          return { success: false, message: `Request timed out (no data for ${seconds}s)` };
+        }
+        if (result.success && !result.text) {
+          const reason = result.stopReason ? ` (StopReason: ${result.stopReason})` : '';
+          return { success: false, message: `Empty response text from provider${reason}` };
+        }
+        return { model: internalModelId, ...result };
+      }
+
       if (!response.ok) {
         const errBody = await response.text();
         // D18: report the status like chat() does, so the failover handles 401/403,
@@ -258,20 +286,30 @@ export const Providers = {
       return await this.handleStreamResponse(response, style, onChunk);
     } catch (err) {
       clearTimeout(timeoutId);
+      if (options.idleTimeoutMs && err.name === 'AbortError') {
+        const seconds = Math.round((options.timeoutMs || 30000) / 1000);
+        return { success: false, message: `Request timed out (${seconds}s)` };
+      }
       return { success: false, message: err.name === 'AbortError' ? 'Timeout' : err.message };
     }
   },
 
-  async handleStreamResponse(response, style, onChunk) {
+  async handleStreamResponse(response, style, onChunk, onData = null) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
     let fullText = '';
+    // Anthropic reports the tokens and the end of the answer as events of the stream.
+    let usage = null;
+    let isComplete = true;
+    let streamError = null;
+    let stopReason = '';
 
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (onData) onData();
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
@@ -296,6 +334,19 @@ export const Providers = {
                 json.delta?.type !== 'signature_delta'
               ) {
                 chunkText = json.delta?.text || '';
+              } else if (json.type === 'message_start') {
+                isComplete = false;
+                usage = {
+                  promptTokens: json.message?.usage?.input_tokens || 0,
+                  completionTokens: json.message?.usage?.output_tokens || 0,
+                };
+              } else if (json.type === 'message_delta' && usage) {
+                usage.completionTokens = json.usage?.output_tokens || usage.completionTokens;
+                stopReason = json.delta?.stop_reason || stopReason;
+              } else if (json.type === 'message_stop') {
+                isComplete = true;
+              } else if (json.type === 'error') {
+                streamError = json.error || {};
               }
             } catch {}
           } else if (style === 'gemini') {
@@ -321,7 +372,20 @@ export const Providers = {
           }
         }
       }
-      return { success: true, text: fullText };
+      if (streamError) {
+        const statusByType = { rate_limit_error: 429, overloaded_error: 529, api_error: 500 };
+        return {
+          success: false,
+          message: `Stream error: ${streamError.message || streamError.type || 'unknown'}`,
+          statusCode: statusByType[streamError.type] || 0,
+          text: fullText,
+        };
+      }
+      if (!isComplete) {
+        return { success: false, message: 'Stream error: the answer was cut off', text: fullText };
+      }
+      if (usage) usage.totalTokens = usage.promptTokens + usage.completionTokens;
+      return { success: true, text: fullText, ...(usage ? { usage, stopReason } : {}) };
     } catch (err) {
       return { success: false, message: `Stream error: ${err.message}`, text: fullText };
     }
@@ -528,7 +592,7 @@ export const Providers = {
     if (isAdaptive) {
       outputConfig.effort = options.reasoningEffort || 'low';
     }
-    if (options.anthropicOutputFormat && !options.stream && !/^claude-3/i.test(model || '')) {
+    if (options.anthropicOutputFormat && !/^claude-3/i.test(model || '')) {
       outputConfig.format = options.anthropicOutputFormat;
     }
 

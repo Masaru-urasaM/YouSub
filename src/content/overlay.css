@@ -328,6 +328,16 @@
   animation: yousub-progress-sweep 1.4s linear infinite;
 }
 
+/* The lines of a running batch that are on screen already. */
+.yousub-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+  border-radius: 2px;
+  background-color: #1f7bff;
+  transition: width 0.4s ease;
+}
+
 .yousub-progress-part.failed {
   background-color: #f0a030;
 }

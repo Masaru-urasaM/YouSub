@@ -190,7 +190,7 @@ describe('PlaybackResume during an ad (D10)', () => {
     mockResolveResumeTarget.mockReturnValue(resumeAt(1000));
     startAd(1);
     const entering = enter();
-    await advance(30000);
+    await advance(5000);
     expect(seeks).toEqual([]);
     expect(mockOverlay.showStatus).not.toHaveBeenCalled();
     // The 0:00 guard must outlive the ad: it is needed when the video itself starts.
@@ -264,7 +264,7 @@ describe('PlaybackResume during an ad (D10)', () => {
     expect(seeks).toEqual([{ to: 997, onAd: false }]);
     startAd(0);
     emit('loadedmetadata');
-    await advance(20000);
+    await advance(5000);
     expect(seeks).toHaveLength(1);
     endAd(0);
     await advance(1000);

@@ -45,12 +45,6 @@
 - **Effort**: Small.
 - **Revisit**: next Gemini or UI change.
 
-### D24 — Show the lines of a batch while the model is still writing them (proposal)
-- **What**: a batch is shown only when all of it has arrived. Measured on 2026-12-23 with `claude-haiku-5-5` and 50 lines: the whole answer after 10.5 s; streamed, line 1 after 3.1 s and line 25 after 6.9 s. The batch size stays as it is (Rule 12).
-- **Trade-off**: lines appear before the checks of the batch have run, so a line can still change once. Today streaming is opt-in (`yousub_streaming_mode`), its chunks are not wired from `translator.js`, and `providers.js` drops the JSON schema when it streams.
-- **Effort**: Medium.
-- **Revisit**: now; approved for `v0.3.3` on 2026-12-23, the plan is reviewed before coding.
-
 ### D25 — Progress line: two rare cases show the wrong blocks
 - **What**: (a) Gemini mode, a video whose first parts are already cached: these blocks are drawn as waiting and the percentage ignores them, because `completedBatches` reaches the scheduler but not the telemetry. (b) The same video open in two tabs: the telemetry is keyed by video, so a run in one tab also moves the line in the other. Found by review on 2026-12-23 (code reading only).
 - **Effort**: Small.
@@ -61,6 +55,8 @@
 ## Resolved
 
 > Tombstones kept for traceability (Rule 8 — removed from the active list above).
+
+- **D24** — Lines of a batch while the model is still writing them. **Resolved 2026-12-23** (in `0.3.3`, developer decision: Claude only). Decision 44.
 
 - **D22**, **D23** — Status stuck after a lost background connection; lines equal to the original stayed dimmed. **Resolved 2026-12-23** (in `0.3.3`) together with the new translation progress. Decision 43.
 

@@ -542,6 +542,7 @@ function requestTranslationStreaming(
               text: text || entry.text,
               // A name or a number can stay the same: it still has its translation (D23).
               isTranslated: Boolean(text),
+              ...(response.partial ? { isPreview: true } : {}),
             };
           });
           if (onUpdate) onUpdate(translatedBatch, startIndex);

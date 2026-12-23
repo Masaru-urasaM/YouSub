@@ -11,6 +11,7 @@ let isRunning = false;
 let isDualMode = false;
 let hiddenForAd = false;
 let translatedIndices = new Set();
+let previewIndices = new Set(); // D24: shown from a batch that is not finished yet
 
 // Hotfix v0.3.2 (H4, Decision 34): m.youtube.com replaces its placeholder <video> with a
 // new element on the first play. An engine bound before that play would stay attached to
@@ -195,6 +196,7 @@ export const SyncEngine = {
     videoElement = video;
     currentIndex = -1;
     translatedIndices = new Set();
+    previewIndices = new Set();
     for (let i = 0; i < subtitles.length; i++) {
       if (isEntryTranslated(subtitles[i])) {
         translatedIndices.add(i);
@@ -205,6 +207,7 @@ export const SyncEngine = {
       subtitles = [];
       videoElement = null;
       translatedIndices = new Set();
+      previewIndices = new Set();
       devWarn('[YouSub] SyncEngine: Missing subtitles or video element.');
       return;
     }
@@ -245,6 +248,7 @@ export const SyncEngine = {
     hiddenForAd = false;
     onTimeUpdateBound = null;
     translatedIndices = new Set();
+    previewIndices = new Set();
 
     Overlay.hide();
     devLog('[YouSub] SyncEngine: Stopped.');
@@ -332,6 +336,8 @@ export const SyncEngine = {
           subtitles[globalIndex].text = newText;
           if (newItem.isTranslated || newText !== subtitles[globalIndex].original) {
             translatedIndices.add(globalIndex);
+            if (newItem.isPreview) previewIndices.add(globalIndex);
+            else previewIndices.delete(globalIndex);
           }
         }
       }
@@ -408,6 +414,7 @@ export const SyncEngine = {
     subtitles = normalized;
     currentIndex = -1;
     translatedIndices = new Set();
+    previewIndices = new Set();
     for (let i = 0; i < subtitles.length; i++) {
       if (isEntryTranslated(subtitles[i])) {
         translatedIndices.add(i);
@@ -448,7 +455,8 @@ export const SyncEngine = {
   // Used by the failure path to decide whether to preserve partial results
   // instead of tearing down the overlay.
   getTranslatedCount: function () {
-    return translatedIndices.size;
+    // A preview is no result: when nothing else arrives, the run has failed.
+    return translatedIndices.size - previewIndices.size;
   },
 
   isDualModeActive: function () {

@@ -843,3 +843,19 @@ For streaming: (a) read 401/403 from the error text only, or (b) return `statusC
 Second round on the same day, after the developer had tried it: 6 px, one block per batch with a gap, solid blue only for translated blocks, a moving light for the one at work. Keeping the track after the end was offered and declined: everything hides 2.5 s after the end.
 
 **References**: `src/content/translation-progress.js`, `src/content/overlay.js`, `src/content/overlay.css`, `tests/unit/translation-progress.test.js`.
+
+### Decision 44 — Claude's lines are shown while the batch is still being written (D24)
+
+**Date**: 2026-12-23
+**Status**: RESOLVED (developer's choice, option A)
+
+**Problem**: a batch was shown only when all of it had arrived. Claude needs 10 s and more for 50 lines, so a short video seemed to be translated "all at once" after a long wait.
+
+**Options considered**:
+1. **A: stream Claude only** — Pros: fixes the reported case with little risk. Cons: other providers still show whole batches.
+2. **B: stream every provider** — Pros: the same everywhere. Cons: every API has to be tested; Groq answers fast already.
+3. **Smaller batches** — rejected: Rule 12.
+
+**Resolution**: option A. The streamed lines are a preview: only a line whose source anchor matches is shown, the finished batch goes through the unchanged checks and replaces it, and only the finished batch is cached or counted as a result. A line can therefore change once.
+
+**References**: `src/background/line-stream.js`, `src/background/providers.js` (`chatStream`), `src/background/translator-failover.js`, `src/background/translator.js` (`openLinePreview`), `src/content/sync-engine.js`.

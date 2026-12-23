@@ -70,6 +70,10 @@ const MAX_LINES_PER_BATCH = 50;
 const INITIAL_BATCH_DELAY_MS = 50;
 const ELEVATED_BATCH_DELAY_MS = 3000;
 
+// D24: how often lines of a running batch go to the page, and to the telemetry snapshot.
+const PARTIAL_LINES_INTERVAL_MS = 300;
+const PARTIAL_TELEMETRY_INTERVAL_MS = 1000;
+
 // Phase 64 (c): Per-batch timeout replaces the old single per-job cap.
 const BATCH_TIMEOUT_MS = 90000;
 const BASE_FORCE_TIMEOUT_MS = 180000;
@@ -127,6 +131,7 @@ export function buildBatchQueue(segments, batchSize = MAX_LINES_PER_BATCH) {
       keyMask: '',
       durationMs: 0,
       isSeekTarget: false,
+      shownLines: new Set(), // D24: lines on screen before the batch is finished
     });
     cursor += slice.length;
     batchIndex++;
@@ -286,6 +291,7 @@ function buildTelemetryBatches(batches, currentPlayheadMs) {
     model: b.model || '',
     keyMask: b.keyMask || '',
     durationMs: b.durationMs || 0,
+    shownLines: b.shownLines?.size || 0,
     isSeekTarget:
       b.isSeekTarget || (idx === anchorIdx && b.status !== 'DONE' && currentPlayheadMs > 0),
   }));
@@ -560,6 +566,48 @@ async function _translateInternal(
           emitTelemetry('ROUTE');
         };
 
+        // D24: hand lines over while the batch is still being written. They are a preview: the
+        // finished batch replaces them, and only that is kept in the results and the cache.
+        const openLinePreview = (batchDesc) => {
+          if (typeof options.onPartialLines !== 'function' || !batchDesc) {
+            return { onLine: null, close: () => {} };
+          }
+          let waiting = new Map();
+          let timer = null;
+          let lastTelemetryAt = 0;
+          const flush = () => {
+            timer = null;
+            if (!waiting.size || globalAbort.signal.aborted || forceTimedOut) return;
+            const lines = [...waiting].sort(([a], [b]) => a - b);
+            waiting = new Map();
+            let run = [];
+            lines.forEach(([index, text], i) => {
+              run.push(text);
+              if (lines[i + 1]?.[0] === index + 1) return;
+              options.onPartialLines(batchDesc.start + index - run.length + 1, run);
+              run = [];
+            });
+            // The first line at once, then in small groups.
+            timer = setTimeout(flush, PARTIAL_LINES_INTERVAL_MS);
+            if (Date.now() - lastTelemetryAt < PARTIAL_TELEMETRY_INTERVAL_MS) return;
+            lastTelemetryAt = Date.now();
+            emitTelemetry('ROUTE');
+          };
+          return {
+            onLine: (segment, text) => {
+              const index = batchDesc.segments.indexOf(segment);
+              if (index === -1) return;
+              waiting.set(index, text);
+              batchDesc.shownLines.add(index);
+              if (!timer) flush();
+            },
+            close: () => {
+              clearTimeout(timer);
+              waiting.clear();
+            },
+          };
+        };
+
         emitTelemetry('ROUTE');
 
         while (true) {
@@ -628,6 +676,7 @@ async function _translateInternal(
             '#a855f7'
           );
 
+          const preview = openLinePreview(batchDesc);
           const { result, timedOut } = await runBatchWithTimeout(
             batch,
             src,
@@ -642,8 +691,10 @@ async function _translateInternal(
               sourceAnchorLock,
               rejections: keyRejections,
               onAttempt: reportAttempt(batchDesc),
+              onLine: preview.onLine,
             }
           );
+          preview.close();
           if (timedOut) {
             Logger.warn(
               'Translator',
@@ -818,6 +869,7 @@ async function _translateInternal(
             if (batches[range.batchIndex]) batches[range.batchIndex].status = 'IN_FLIGHT';
             emitTelemetry('ROUTE');
 
+            const preview = openLinePreview(batches[range.batchIndex]);
             const { result: r } = await runBatchWithTimeout(
               range.segments,
               src,
@@ -832,8 +884,10 @@ async function _translateInternal(
                 sourceAnchorLock,
                 rejections: keyRejections,
                 onAttempt: reportAttempt(batches[range.batchIndex]),
+                onLine: preview.onLine,
               }
             );
+            preview.close();
 
             if (r.success) {
               anyBatchSucceeded = true;

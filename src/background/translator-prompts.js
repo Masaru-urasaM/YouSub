@@ -187,7 +187,7 @@ export function normalizeAnchorText(text) {
   return text.toLowerCase().normalize('NFKC').replace(ANCHOR_PUNCT_STRIP, '').trim();
 }
 
-function anchorsMatch(returnedNorm, expectedNorm) {
+export function anchorsMatch(returnedNorm, expectedNorm) {
   if (!returnedNorm || !expectedNorm) return false;
   if (returnedNorm === expectedNorm) return true;
   const minLen = Math.min(returnedNorm.length, expectedNorm.length);

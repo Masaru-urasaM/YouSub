@@ -6,6 +6,7 @@ import {
   recordRotationActiveModel,
 } from '../shared/model-rotation-state.js';
 import { Providers } from './providers.js';
+import { createLineStream } from './line-stream.js';
 import { HealthManager } from './health.js';
 import '../shared/libs/browser-polyfill.js';
 import {
@@ -143,6 +144,7 @@ export async function callProviderWithRetry({
   estimatedOutputTokens,
   signal,
   onChunk,
+  createLineSink = null,
 }) {
   let result;
   let duration;
@@ -159,7 +161,26 @@ export async function callProviderWithRetry({
     }
 
     const attemptStart = performance.now();
-    if (isStreaming) {
+    if (createLineSink) {
+      // D24: the same request as below, read while it is being written. Every attempt starts
+      // a new answer, so it needs a new sink.
+      result = await Providers.chatStream(
+        key.provider,
+        key.model,
+        key.apiKey,
+        effectiveUserPrompt,
+        {
+          systemPrompt: effectiveSystemPrompt,
+          temperature: 0.1,
+          maxTokens: estimatedOutputTokens,
+          timeoutMs: BATCH_REQUEST_TIMEOUT_MS,
+          idleTimeoutMs: BATCH_REQUEST_TIMEOUT_MS,
+          signal,
+          ...jsonApiOptions,
+        },
+        createLineSink()
+      );
+    } else if (isStreaming) {
       result = await Providers.chatStream(
         key.provider,
         key.model,
@@ -258,6 +279,17 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
       ? Math.min(Math.max(1500, segments.length * 130), 16384)
       : Math.min(Math.max(1024, segments.length * 100), 8192);
 
+    // D24: Claude writes a batch for ten seconds and more, so its lines are shown as they come.
+    const createLineSink =
+      useJsonMode && effectiveProvider === 'anthropic' && options.onLine
+        ? () =>
+            createLineStream(segments, {
+              tgt: options.tgt,
+              sourceAnchorLock,
+              onLine: options.onLine,
+            })
+        : null;
+
     // The status on the player names the model that is at work.
     options.onAttempt?.({ provider: effectiveProvider, model: key.model });
     const { result, duration } = await callProviderWithRetry({
@@ -269,6 +301,7 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
       estimatedOutputTokens,
       signal,
       onChunk,
+      createLineSink,
     });
 
     if (result.success && result.text) {
@@ -297,6 +330,7 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
               tabId,
               {
                 ...options,
+                onLine: null, // corrections are shown with the finished batch
                 _isIndexedJson: true,
                 _anchorsVerified: Boolean(jsonResult.usedAnchors && sourceAnchorLock),
                 _anchorRealignments: jsonResult.anchorRealignments || 0,
@@ -381,7 +415,7 @@ export async function tryKeyForBatch(key, segments, systemPrompt, userPrompt, ta
           segments,
           key,
           tabId,
-          { ...options, _isIndexedJson: false },
+          { ...options, onLine: null, _isIndexedJson: false },
           validLinesCount < segments.length,
           result,
           tryKeyForBatch
@@ -500,6 +534,7 @@ async function processGroqWaterfall(chunks, groqKeys, src, tgt, tabId, context, 
         sourceAnchorLock: options.sourceAnchorLock,
         rejections: options.rejections,
         onAttempt: options.onAttempt,
+        onLine: options.onLine,
       });
 
       switch (result.status) {
@@ -581,6 +616,7 @@ async function fallbackToNonGroq(segments, nonGroqKeys, src, tgt, tabId, context
       sourceAnchorLock: options.sourceAnchorLock,
       rejections: options.rejections,
       onAttempt: options.onAttempt,
+      onLine: options.onLine,
     });
     if (result.status === 'success') {
       return {
@@ -667,6 +703,7 @@ export async function translateBatchWithFailover(
       sourceAnchorLock: options.sourceAnchorLock,
       rejections: options.rejections,
       onAttempt: options.onAttempt,
+      onLine: options.onLine,
     });
 
     let fallbackFailures = [];
@@ -699,6 +736,7 @@ export async function translateBatchWithFailover(
           sourceAnchorLock: options.sourceAnchorLock,
           rejections: options.rejections,
           onAttempt: options.onAttempt,
+          onLine: options.onLine,
         }
       );
       fallbackFailures = fallback.failures || [];
@@ -841,6 +879,7 @@ export async function translateBatchWithFailover(
           sourceAnchorLock: options.sourceAnchorLock,
           rejections: options.rejections,
           onAttempt: options.onAttempt,
+          onLine: options.onLine,
         });
 
         const outcome = recordSlotResult(key, result);
@@ -865,6 +904,7 @@ export async function translateBatchWithFailover(
         sourceAnchorLock: options.sourceAnchorLock,
         rejections: options.rejections,
         onAttempt: options.onAttempt,
+        onLine: options.onLine,
       });
 
       const outcome = recordSlotResult(key, result);
@@ -895,6 +935,7 @@ export async function translateBatchWithFailover(
         sourceAnchorLock: options.sourceAnchorLock,
         rejections: options.rejections,
         onAttempt: options.onAttempt,
+        onLine: options.onLine,
       }
     );
     const res2 = await translateBatchWithFailover(
@@ -911,6 +952,7 @@ export async function translateBatchWithFailover(
         sourceAnchorLock: options.sourceAnchorLock,
         rejections: options.rejections,
         onAttempt: options.onAttempt,
+        onLine: options.onLine,
       }
     );
 
@@ -945,6 +987,7 @@ export async function translateBatchWithFailover(
       signal,
       rejections: options.rejections,
       onAttempt: options.onAttempt,
+      onLine: options.onLine,
     });
   }
 

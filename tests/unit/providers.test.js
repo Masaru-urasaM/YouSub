@@ -729,6 +729,131 @@ describe('chatStream()', () => {
   });
 });
 
+// ─── chatStream() with idleTimeoutMs: Claude lines while they are written (D24) ───
+
+describe('chatStream() with idleTimeoutMs (D24)', () => {
+  const sse = (event) => `data: ${JSON.stringify(event)}\n\n`;
+  const text = (t) => sse({ type: 'content_block_delta', delta: { type: 'text_delta', text: t } });
+  const start = sse({ type: 'message_start', message: { usage: { input_tokens: 40 } } });
+  const end =
+    sse({ type: 'message_delta', delta: {}, usage: { output_tokens: 9 } }) +
+    sse({ type: 'message_stop' });
+  const FORMAT = { type: 'json_schema', schema: {} };
+  const ask = (onChunk = jest.fn(), options = {}) =>
+    Providers.chatStream(
+      'anthropic',
+      'claude-haiku-5-5',
+      'sk-ant-x',
+      'Q',
+      { idleTimeoutMs: 5000, anthropicOutputFormat: FORMAT, ...options },
+      onChunk
+    );
+  let originalFetch;
+  beforeEach(() => {
+    originalFetch = global.fetch;
+  });
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.useRealTimers();
+  });
+
+  test('keeps the JSON schema and reports the tokens like chat()', async () => {
+    global.fetch = jest.fn(async () => makeStreamResponse([start, text('{"a"'), text(':1}'), end]));
+    const onChunk = jest.fn();
+    const res = await ask(onChunk);
+
+    const body = JSON.parse(global.fetch.mock.calls[0][1].body);
+    expect(body.stream).toBe(true);
+    expect(body.output_config.format).toEqual(FORMAT);
+    expect(onChunk.mock.calls.map((c) => c[0])).toEqual(['{"a"', ':1}']);
+    expect(res).toMatchObject({
+      success: true,
+      text: '{"a":1}',
+      model: 'claude-haiku-5-5',
+      usage: { promptTokens: 40, completionTokens: 9, totalTokens: 49 },
+    });
+  });
+
+  test.each([
+    ['overloaded_error', 529],
+    ['rate_limit_error', 429],
+  ])('%s in the middle of the answer is a failure with status %i', async (type, statusCode) => {
+    const error = sse({ type: 'error', error: { type, message: 'busy' } });
+    global.fetch = jest.fn(async () => makeStreamResponse([start, text('{"a"'), error]));
+    expect(await ask()).toMatchObject({ success: false, statusCode });
+  });
+
+  test('an answer that is cut off is a failure', async () => {
+    global.fetch = jest.fn(async () => makeStreamResponse([start, text('{"a"')]));
+    expect(await ask()).toMatchObject({
+      success: false,
+      message: expect.stringContaining('cut off'),
+    });
+  });
+
+  test('an empty answer is a failure that names the reason', async () => {
+    const refusal = sse({ type: 'message_delta', delta: { stop_reason: 'refusal' }, usage: {} });
+    global.fetch = jest.fn(async () => makeStreamResponse([start, refusal, end]));
+    const res = await ask();
+    expect(res.success).toBe(false);
+    expect(res.message).toContain('StopReason: refusal');
+  });
+
+  test('an HTTP error reads like the one of chat()', async () => {
+    const refused = () => ({
+      ok: false,
+      status: 401,
+      headers: { get: () => null },
+      json: async () => ({ error: { message: 'invalid x-api-key' } }),
+      text: async () => '{"error":{"message":"invalid x-api-key"}}',
+    });
+    global.fetch = jest.fn(async () => refused());
+    const streamed = await ask();
+    const plain = await Providers.chat('anthropic', 'claude-haiku-5-5', 'sk-ant-x', 'Q', {});
+    expect(streamed).toEqual(plain);
+    expect(streamed.statusCode).toBe(401);
+  });
+
+  test('gives up when no data arrives, but not while data keeps coming', async () => {
+    jest.useFakeTimers();
+    const encoder = new TextEncoder();
+    const pieces = [start, text('a'), text('b')];
+    global.fetch = jest.fn(async (_url, { signal }) => ({
+      ok: true,
+      status: 200,
+      body: {
+        getReader: () => ({
+          read: () =>
+            new Promise((resolve, reject) => {
+              signal.addEventListener('abort', () => reject(new Error('aborted')));
+              const piece = pieces.shift();
+              if (piece)
+                setTimeout(() => resolve({ done: false, value: encoder.encode(piece) }), 4000);
+            }),
+        }),
+      },
+    }));
+    const onChunk = jest.fn();
+    let res = null;
+    ask(onChunk).then((r) => (res = r));
+    await jest.advanceTimersByTimeAsync(12000 + 4900); // three pieces, 4 s apart
+    expect(onChunk).toHaveBeenCalledTimes(2);
+    expect(res).toBeNull();
+    await jest.advanceTimersByTimeAsync(200);
+    expect(res.success).toBe(false);
+    // "Timeout" would be tried again with the same key instead of moving on to the next one.
+    expect(res.message).toBe('Request timed out (no data for 5s)');
+  });
+
+  test('no answer at all reads like the timeout of chat()', async () => {
+    global.fetch = jest.fn(async () => {
+      throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    });
+    const res = await ask(jest.fn(), { timeoutMs: 35000 });
+    expect(res).toEqual({ success: false, message: 'Request timed out (35s)' });
+  });
+});
+
 // ─── handleStreamResponse(): SSE accumulation per style ───────────────
 
 describe('handleStreamResponse()', () => {

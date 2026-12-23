@@ -6,6 +6,28 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### `v0.3.3` — Claude lines appear while the batch is still being written (D24, Decision 44) (2026-12-23)
+
+Option A (Claude only), chosen by the developer. Not submitted to the stores.
+
+**Added**
+- `src/background/line-stream.js`: finds each finished subtitle line in the JSON answer while it arrives. A line is shown only when its number and its echoed source anchor point to the same subtitle.
+- Progress: the running block fills up with the lines on screen, and the percentage counts them.
+- Tests: `line-stream.test.js`, and new cases in the providers, translator, service-worker, `main.js`, sync-engine and progress suites.
+
+**Changed**
+- `providers.js`: Claude batches are requested as a stream, with the same JSON schema; tokens, HTTP errors, errors inside the stream, a cut-off answer and an empty answer are reported like those of `chat()`. The time limit is 35 s without data instead of 35 s for the whole answer; the 90 s limit per batch is unchanged.
+- `translator.js`: finished lines go to the page at once, then every 300 ms (`onPartialLines`); the telemetry snapshot is written at most once per second. The finished batch still passes every check, replaces the preview, and is the only thing kept and cached. The batch size is unchanged (Rule 12). Other providers work as before.
+
+**Fixed during implementation** (independent review)
+- A run in which no batch finished would have ended with the short "Translation incomplete" notice because of its preview lines; it keeps the error with its reasons and Retry.
+- A stalled Claude would have been tried again with the same key until the batch ran out of time; it gives way to the next key at once, as before.
+- The percentage no longer goes back when a batch fails after showing lines.
+
+**Measured** (desktop Firefox, `claude-haiku-5-5`, time from the start to the first translated line): 103 lines in 3 batches 19.5 s -> 6.7 s; 34 lines in 1 batch 18.3 s (end of the batch) -> 6.5 s. The total time is about the same.
+
+**Tests**: 1035 -> 1062 (66 -> 67 suites). Coverage 89.23 / 74.44 / 87.62 / 92.14. ESLint 0, Prettier clean, both ZIPs `[VERIFY OK]` (81 files, 0.81 MB). E2E with Claude: desktop 4/4 (`20261223-053314-desktop`, `20261223-053318-desktop`, `20261223-053322-desktop`; the scenario without subtitles calls no provider) and Android emulator 4/4 (`20261223-054021-android`); `translate-and-render` with Groq passed as well (`20261223-053326-desktop`). Not checked: a real Chrome, a real phone.
+
 ### Docs — roadmap cleanup (2026-12-23)
 
 **Changed**

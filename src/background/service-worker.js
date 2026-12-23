@@ -276,6 +276,14 @@ browser.runtime.onConnect.addListener(function (port) {
               videoId,
               initialPlayheadMs: latestPlayheadMs,
               getPlayheadMs: () => latestPlayheadMs,
+              // D24: lines of a batch that is still being written.
+              onPartialLines: (startIndex, lines) => {
+                try {
+                  port.postMessage({ type: 'CHUNK', startIndex, translated: lines, partial: true });
+                } catch {
+                  /* disconnected */
+                }
+              },
               coalesceStats,
               styleId: ctxOpts.styleId,
               customPrompt: ctxOpts.customPrompt,

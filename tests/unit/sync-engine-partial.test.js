@@ -54,6 +54,18 @@ describe('SyncEngine.getTranslatedCount (Phase 64b)', () => {
     expect(SyncEngine.getTranslatedCount()).toBe(1);
   });
 
+  test('preview lines are shown but do not count until their batch is finished (D24)', () => {
+    SyncEngine.updateSubtitles([
+      { startMs: 0, endMs: 1000, original: 'a', text: 'a' },
+      { startMs: 1000, endMs: 2000, original: 'b', text: 'b' },
+    ]);
+    const line = (text, extra = {}) => ({ text, isTranslated: true, ...extra });
+    SyncEngine.updatePartial([line('draft-a', { isPreview: true })], 0);
+    expect(SyncEngine.getTranslatedCount()).toBe(0);
+    SyncEngine.updatePartial([line('final-a'), line('final-b')], 0);
+    expect(SyncEngine.getTranslatedCount()).toBe(2);
+  });
+
   test('count is reset to 0 after stop()', () => {
     SyncEngine.updateSubtitles([{ startMs: 0, endMs: 1000, original: 'a', text: 'translated-a' }]);
     expect(SyncEngine.getTranslatedCount()).toBe(1);

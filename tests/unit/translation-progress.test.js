@@ -67,9 +67,9 @@ describe('buildSegments', () => {
   test('covers the whole video in order, without holes between the parts', () => {
     const segments = buildSegments([...running.batches].reverse(), 400);
     expect(segments).toEqual([
-      { start: 0, width: 27.500000000000004, status: 'active' },
-      { start: 27.500000000000004, width: 22.499999999999996, status: 'done' },
-      { start: 50, width: 50, status: '' },
+      { start: 0, width: 27.500000000000004, status: 'active', filled: 0 },
+      { start: 27.500000000000004, width: 22.499999999999996, status: 'done', filled: 0 },
+      { start: 50, width: 50, status: '', filled: 0 },
     ]);
   });
 
@@ -77,11 +77,11 @@ describe('buildSegments', () => {
     expect(
       buildSegments([batch(0, 0, 50000, 'DONE'), batch(1, 50000, 100000, 'FAILED')], 0)
     ).toEqual([
-      { start: 0, width: 50, status: 'done' },
-      { start: 50, width: 50, status: 'failed' },
+      { start: 0, width: 50, status: 'done', filled: 0 },
+      { start: 50, width: 50, status: 'failed', filled: 0 },
     ]);
     expect(buildSegments(null, 100)).toEqual([]);
-    expect(buildSegments([{ status: 'DONE' }], 100)).toEqual([]);
+    expect(buildSegments([{ status: 'DONE', filled: 0 }], 100)).toEqual([]);
   });
 });
 
@@ -157,6 +157,31 @@ describe('createTranslationProgress', () => {
       ['27.5%', 'calc(22.5% - 4px)'],
       ['50%', 'calc(50% - 0px)'],
     ]);
+  });
+
+  test('the running block fills up with the lines on screen, without being drawn again (D24)', () => {
+    const withLines = (shownLines) => ({
+      ...running,
+      batches: running.batches.map((b, i) =>
+        i === 0 ? { ...b, startLine: 1, endLine: 40, shownLines } : b
+      ),
+    });
+    view.render(withLines(0));
+    const block = root().querySelector('.active');
+    const fill = block.querySelector('.yousub-progress-fill');
+    expect(fill.style.width).toBe('0%');
+    expect(words()).toContain('38%'); // 50 of 130 lines
+
+    view.render(withLines(10));
+    expect(root().querySelector('.active')).toBe(block);
+    expect(fill.style.width).toBe('25%');
+    expect(words()).toContain('46%'); // 60 of 130 lines
+
+    // The try fails, the lines stay on screen: the percentage does not go back.
+    const failed = withLines(10);
+    failed.batches[0].status = 'FAILED';
+    view.render(failed);
+    expect(words()).toContain('46%');
   });
 
   test('many batches stay readable: the gap shrinks with the blocks', () => {

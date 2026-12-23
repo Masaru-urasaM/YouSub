@@ -2,7 +2,7 @@
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
 > **Last updated**: 2026-12-23
-> **Status**: **`v0.3.2` live on both stores** (checked 2026-12-23); **`v0.3.3` in progress** (**1035/1035** tests across **66 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`80` files, `0.80 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator). All completed work (Phases `0–99` through the finished part of `v0.3.3`) is archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Status**: **`v0.3.2` live on both stores** (checked 2026-12-23); **`v0.3.3` in progress** (**1062/1062** tests across **67 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`81` files, `0.81 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator). All completed work (Phases `0–99` through the finished part of `v0.3.3`) is archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -14,7 +14,7 @@
 2. **Per-Phase Verification Gate**:
    - `npm run lint` — `0` errors, `0` warnings.
    - `npm run format:check` — Prettier clean.
-   - `npm run test:log` — `0` failures; passing test count MUST stay monotonically `>= 1035`; coverage MUST stay above `jest.config.cjs` thresholds (`84%` stmts / `72%` branches / `84%` funcs / `85%` lines).
+   - `npm run test:log` — `0` failures; passing test count MUST stay monotonically `>= 1062`; coverage MUST stay above `jest.config.cjs` thresholds (`84%` stmts / `72%` branches / `84%` funcs / `85%` lines).
    - `npm run package` — both Chrome and Firefox ZIPs MUST pass `[VERIFY OK]`.
    - Do **NOT** bump `version`, run `git push`, or run `npm run publish:*` unless explicitly requested by the developer.
 3. **Architecture & Platform Contracts**:
@@ -31,10 +31,9 @@
 
 | Step | Status |
 | --- | --- |
-| D24 — show the lines of a batch while the model is still writing them | Approved 2026-12-23; plan to be reviewed before coding |
-| Review the release-notes draft in `scripts/amo-metadata.json`, then submit `v0.3.3` | Waiting for D24 and the developer |
+| Review the release-notes draft in `scripts/amo-metadata.json`, then submit `v0.3.3` | Waiting for the developer |
 
-The finished part of `v0.3.3` (D10, D12 a/c, translation progress, D22, D23) and all earlier milestones and releases are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+The finished part of `v0.3.3` (D10, D12 a/c, translation progress, D22, D23, D24) and all earlier milestones and releases are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
-- **Deferred (Trigger-Gated)**: `D13–D15`, `D20` (CI actions on Node.js 20), `D21`, `D24` and `D25` are active in [`DEFERRED.md`](DEFERRED.md); `D1–D12`, `D16`, `D18`, `D19`, `D22` and `D23` are resolved; `D17` was dropped.
+- **Deferred (Trigger-Gated)**: `D13–D15`, `D20` (CI actions on Node.js 20), `D21` and `D25` are active in [`DEFERRED.md`](DEFERRED.md); `D1–D12`, `D16`, `D18`, `D19` and `D22–D24` are resolved; `D17` was dropped.
 - **Optional Post-Release Tasks**: See [`TODO.md`](TODO.md).

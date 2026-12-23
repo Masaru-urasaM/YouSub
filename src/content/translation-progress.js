@@ -67,9 +67,14 @@ export function describeProgress(snapshot) {
   const model = shortModelName(active?.model || snapshot.router?.activeModel);
   const total = Number(snapshot.sink?.totalCues) || 0;
   const cues = Number(snapshot.sink?.syncedCues) || 0;
+  // D24: lines of unfinished batches that are on screen already (also after a failed try).
+  const shownLines = batches.reduce(
+    (sum, b) => sum + (b.status === 'DONE' ? 0 : Number(b.shownLines) || 0),
+    0
+  );
   const share =
     snapshot.mode !== 'gemini-video' && total > 0
-      ? cues / total
+      ? (cues + shownLines) / total
       : batches.length
         ? doneBatches / batches.length
         : 0;
@@ -107,7 +112,15 @@ export function buildSegments(batches, durationSec) {
     .map((b, i) => {
       const start = i === 0 ? 0 : pct(b.startMs);
       const end = i === parts.length - 1 ? 100 : pct(parts[i + 1].startMs);
-      return { start, width: Math.max(0, end - start), status: STATUS_CLASS[b.status] || '' };
+      const lineCount = b.endLine - b.startLine + 1;
+      const filled =
+        b.status === 'IN_FLIGHT' && lineCount > 0 ? (b.shownLines || 0) / lineCount : 0;
+      return {
+        start,
+        width: Math.max(0, end - start),
+        status: STATUS_CLASS[b.status] || '',
+        filled: Math.round(Math.min(1, filled) * 100),
+      };
     })
     .filter((s) => s.width > 0);
 }
@@ -174,11 +187,18 @@ export function createTranslationProgress(playerElement, { onMove = null } = {})
     onMove?.();
   }
 
+  /** The part of a running batch whose lines are already on screen. */
+  function setFill(node, { status, filled }) {
+    if (status !== 'active') return;
+    const fill = node.firstElementChild || node.appendChild(el('i', 'yousub-progress-fill'));
+    fill.style.width = `${filled}%`;
+  }
+
   function drawTrack() {
     const video = playerElement.querySelector('video');
     const duration = Number(video?.duration);
     let segments = buildSegments(batches, Number.isFinite(duration) ? duration : 0);
-    if (!segments.length) segments = [{ start: 0, width: 100, status: '' }];
+    if (!segments.length) segments = [{ start: 0, width: 100, status: '', filled: 0 }];
     if (shown?.state === 'done') segments = segments.map((s) => ({ ...s, status: 'done' }));
     if (shown?.state === 'error') {
       // Nothing works on it any more: this is where the translation stopped.
@@ -193,14 +213,19 @@ export function createTranslationProgress(playerElement, { onMove = null } = {})
           ? Math.min(PART_GAP_PX, Math.floor((s.width * pxPerPercent) / 4))
           : 0,
     }));
-    const signature = JSON.stringify(segments);
-    if (signature === drawnTrack) return;
+    // A block that only fills up keeps its element, so its light goes on without a jump.
+    const signature = JSON.stringify(segments.map((s) => ({ ...s, filled: 0 })));
+    if (signature === drawnTrack) {
+      segments.forEach((s, i) => setFill(track.children[i], s));
+      return;
+    }
     drawnTrack = signature;
     track.textContent = '';
     for (const segment of segments) {
       const node = el('i', `yousub-progress-part ${segment.status}`.trim());
       node.style.left = `${segment.start.toFixed(3)}%`;
       node.style.width = `calc(${segment.width.toFixed(3)}% - ${segment.gap}px)`;
+      setFill(node, segment);
       track.appendChild(node);
     }
   }

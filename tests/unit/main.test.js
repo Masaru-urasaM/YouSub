@@ -754,6 +754,24 @@ describe('main.js content entry', () => {
       expect(mockOverlay.clearTranslationProgress).toHaveBeenCalledTimes(times);
     });
 
+    test('a line of a running batch is passed on as a preview (D24)', async () => {
+      mockSubtitleExtractor.extract.mockImplementation((cb) =>
+        cb([{ languageCode: 'en' }], entries, null, 'en')
+      );
+      messageListener({ type: 'YOUSUB_START_TRANSLATION', videoId: 's-pre' }, {}, jest.fn());
+      await flushMicrotasks();
+      activePort.emitMessage({
+        type: 'CHUNK',
+        startIndex: 1,
+        translated: ['Early'],
+        partial: true,
+      });
+      expect(mockSyncEngine.updatePartial).toHaveBeenCalledWith(
+        [expect.objectContaining({ text: 'Early', isTranslated: true, isPreview: true })],
+        1
+      );
+    });
+
     test('ERROR preserves partials when SyncEngine.getTranslatedCount() > 0', async () => {
       mockSubtitleExtractor.extract.mockImplementation((cb) => {
         cb([{ languageCode: 'en' }], entries, null, 'en');

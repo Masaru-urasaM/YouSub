@@ -4,7 +4,7 @@
 >
 > **Document version**: 2.14
 > **Last updated**: 2026-12-03
-> **Status**: **`v0.3.2` live, `v0.3.3` in progress** — [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android) & [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **1035/1035 tests**, 66 suites)
+> **Status**: **`v0.3.2` live, `v0.3.3` in progress** — [Firefox Add-ons (AMO)](https://addons.mozilla.org/addon/yousub/) (`yousub@xinh.tools`, Desktop + Android) & [Chrome Web Store](https://chromewebstore.google.com/detail/yousub/jlpgmjpekhnlncfdkmddoienleiljehk) (`jlpgmjpekhnlncfdkmddoienleiljehk`; **1062/1062 tests**, 67 suites)
 >
 > **Structure**: This file is the navigation hub and architecture reference. For active/pending development phases, see [ROADMAP.md](ROADMAP.md). For completed phases, see [ROADMAP_DONE.md](ROADMAP_DONE.md).
 
@@ -166,6 +166,7 @@ YouSub/
 |   |   +-- translator-prompts.js       # Prompt builders, {"n","a","t"} source-anchor lock, realignBySourceAnchors, JSON/text parsers
 |   |   +-- translator-quality.js       # MergeFixer retranslation, missingIndices recovery, LLM verify, debug batch log
 |   |   +-- translator-failover.js      # Key grouping, cooldowns, retry loop, Groq waterfall
+|   |   +-- line-stream.js              # Claude lines out of an answer that is still being written (Decision 44)
 |   |   +-- video-transcriber.js        # Gemini YouTube URL multimodal transcription/translation (Phase 78)
 |   |   +-- providers.js                # Provider registry & API implementations (Gemini schema with "a" anchor)
 |   |   +-- api-manager.js              # API key manager + failover logic

@@ -95,6 +95,163 @@ describe('translator.js advanced & streaming paths (T8)', () => {
     expect(result.stats.totalTokens).toBe(12);
   });
 
+  describe('Claude lines while the batch is being written (D24)', () => {
+    const lines = ['One two three', 'Four five six', 'Seven eight nine'];
+    const segments = () => lines.map((text, i) => seg(text, i * 1000));
+    const item = (n, t, a = lines[n]) => JSON.stringify({ n, a, t });
+    const claude = (apiKey) => [{ provider: 'anthropic', apiKey, model: 'claude-haiku-5-5' }];
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    const whole = (items) => ({
+      success: true,
+      text: `{"lines":[${items.join(',')}]}`,
+      usage: { totalTokens: 30, promptTokens: 20, completionTokens: 10 },
+    });
+    const run = async (options, videoId) => {
+      const onBatch = jest.fn();
+      const pending = translate(segments(), 'en', 'ja', 3, onBatch, null, null, {
+        videoId,
+        ...options,
+      });
+      await jest.advanceTimersByTimeAsync(20000);
+      return { result: await pending, onBatch };
+    };
+
+    test('every line is handed over before the batch ends; the batch itself comes last', async () => {
+      seedKeys(claude('d24-a'));
+      chat.mockResolvedValue({ success: true, text: 'Video context' });
+      const items = [item(0, '一'), item(1, '二'), item(2, '三')];
+      const order = [];
+      chatStream.mockImplementation(async (_p, _m, _k, _q, options, onChunk) => {
+        expect(options).toMatchObject({ idleTimeoutMs: 35000, anthropicOutputFormat: {} });
+        onChunk('{"lines":[');
+        for (const text of items) {
+          await pause(1000);
+          onChunk(text + ',');
+        }
+        await pause(1000);
+        order.push('answer complete');
+        return whole(items);
+      });
+      const { result, onBatch } = await run(
+        { onPartialLines: (start, texts) => order.push([start, texts]) },
+        'd24-a'
+      );
+
+      expect(order).toEqual([[0, ['一']], [1, ['二']], [2, ['三']], 'answer complete']);
+      expect(onBatch.mock.calls.map((c) => c.slice(0, 2))).toEqual([[0, ['一', '二', '三']]]);
+      expect(result).toMatchObject({ success: true, translated: ['一', '二', '三'] });
+      expect(result.stats.totalTokens).toBe(30);
+    });
+
+    test('lines that arrive together go out together; a gap makes two groups', async () => {
+      seedKeys(claude('d24-b'));
+      chat.mockResolvedValue({ success: true, text: 'Video context' });
+      const partial = jest.fn();
+      chatStream.mockImplementation(async (_p, _m, _k, _q, _o, onChunk) => {
+        onChunk(item(1, '二'));
+        onChunk(item(0, '一') + item(2, '三'));
+        await pause(1000);
+        return whole([item(0, '一'), item(1, '二'), item(2, '三')]);
+      });
+      await run({ onPartialLines: partial }, 'd24-b');
+      expect(partial.mock.calls).toEqual([
+        [1, ['二']],
+        [0, ['一']],
+        [2, ['三']],
+      ]);
+    });
+
+    test('the result keeps only the finished batch, also after a broken first answer', async () => {
+      seedKeys(claude('d24-c'));
+      chat.mockResolvedValue({ success: true, text: 'Video context' });
+      const partial = jest.fn();
+      chatStream
+        .mockImplementationOnce(async (_p, _m, _k, _q, _o, onChunk) => {
+          onChunk('{"lines":[' + item(0, 'draft') + ',{"n":1,"a":"Fo');
+          return { success: false, statusCode: 529, message: 'Stream error: busy' };
+        })
+        .mockImplementationOnce(async (_p, _m, _k, _q, _o, onChunk) => {
+          onChunk('{"lines":[' + item(0, '一'));
+          await pause(1000);
+          return whole([item(0, '一'), item(1, '二'), item(2, '三')]);
+        });
+      const { result } = await run({ onPartialLines: partial }, 'd24-c');
+      expect(partial.mock.calls).toEqual([
+        [0, ['draft']],
+        [0, ['一']],
+      ]);
+      expect(result.translated).toEqual(['一', '二', '三']);
+    });
+
+    test('a batch split after HTTP 413 still puts the lines in their places', async () => {
+      seedKeys(claude('d24-d'));
+      chat.mockResolvedValue({ success: true, text: 'Video context' });
+      const partial = jest.fn();
+      chatStream.mockImplementation(async (_p, _m, _k, question, _o, onChunk) => {
+        const asked = JSON.parse(question).lines;
+        if (asked.length === 3) return { success: false, statusCode: 413, message: 'too large' };
+        const items = asked.map((l) => JSON.stringify({ n: l.n, a: l.a, t: `訳${l.s}` }));
+        onChunk(items.join(','));
+        await pause(1000);
+        return whole(items);
+      });
+      const { result } = await run({ onPartialLines: partial }, 'd24-d');
+      const shown = [];
+      for (const [start, texts] of partial.mock.calls)
+        texts.forEach((t, i) => (shown[start + i] = t));
+      expect(shown).toEqual(lines.map((l) => `訳${l}`));
+      expect(result.translated).toEqual(shown);
+    });
+
+    test('a stalled Claude gives way to the backup key at once', async () => {
+      const backup = { provider: 'openai', apiKey: 'd24-backup', model: 'gpt-4o-mini' };
+      seedKeys([...claude('d24-stall'), backup]);
+      const items = [item(0, '一'), item(1, '二'), item(2, '三')];
+      chat.mockImplementation(async (_p, _m, _k, question) =>
+        isJsonBatchPrompt(question) ? whole(items) : { success: true, text: 'Video context' }
+      );
+      chatStream.mockResolvedValue({ success: false, message: 'Request timed out (35s)' });
+      const { result } = await run({ onPartialLines: jest.fn() }, 'd24-stall');
+      expect(result.translated).toEqual(['一', '二', '三']);
+      expect(chatStream).toHaveBeenCalledTimes(1);
+    });
+
+    test('a stopped run hands over nothing more', async () => {
+      seedKeys(claude('d24-e'));
+      chat.mockResolvedValue({ success: true, text: 'Video context' });
+      const partial = jest.fn();
+      const stop = new AbortController();
+      chatStream.mockImplementation(async (_p, _m, _k, _q, _o, onChunk) => {
+        onChunk(item(0, '一'));
+        onChunk(item(1, '二'));
+        stop.abort();
+        await pause(1000);
+        onChunk(item(2, '三'));
+        return { success: false, message: 'aborted' };
+      });
+      const pending = translate(segments(), 'en', 'ja', 3, null, stop.signal, null, {
+        videoId: 'd24-e',
+        onPartialLines: partial,
+      });
+      await jest.advanceTimersByTimeAsync(20000);
+      expect((await pending).success).toBe(false);
+      expect(partial.mock.calls).toEqual([[0, ['一']]]);
+    });
+
+    test('other providers, and callers that take no lines, use chat() as before', async () => {
+      const answer = async (_p, _m, _k, question) =>
+        isJsonBatchPrompt(question)
+          ? whole([item(0, '一'), item(1, '二'), item(2, '三')])
+          : { success: true, text: 'Video context' };
+      chat.mockImplementation(answer);
+      seedKeys(claude('d24-f'));
+      expect((await run({}, 'd24-f')).result.success).toBe(true);
+      seedKeys([{ provider: 'openai', apiKey: 'd24-g', model: 'gpt-4o-mini' }]);
+      expect((await run({ onPartialLines: jest.fn() }, 'd24-g')).result.success).toBe(true);
+      expect(chatStream).not.toHaveBeenCalled();
+    });
+  });
+
   test('streaming mode: an HTTP 5xx from chatStream is retried like chat() (D18)', async () => {
     seedKeys([{ provider: 'ollama', apiKey: 'oll-5xx', model: 'llama3' }], {
       yousub_streaming_mode: true,

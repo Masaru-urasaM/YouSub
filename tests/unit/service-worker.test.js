@@ -452,6 +452,14 @@ describe('service-worker.js routers', () => {
           // Simulate dynamic seek event arriving mid-translation
           await port.emitMessage({ type: 'SEEK_PRIORITY', playheadMs: 95000 });
           expect(opts.getPlayheadMs()).toBe(95000);
+          // D24: lines of a running batch go to the page as they come.
+          opts.onPartialLines(0, ['Early line']);
+          expect(port.postMessage).toHaveBeenLastCalledWith({
+            type: 'CHUNK',
+            startIndex: 0,
+            translated: ['Early line'],
+            partial: true,
+          });
           return {
             success: true,
             hadFallback: false,
