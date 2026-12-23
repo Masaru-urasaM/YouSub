@@ -15,6 +15,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 **Changed**
 - `710bc1e` pushed to `master`; GitHub CI green (run `51259558750`). No `v*` tag was pushed (Decision 40).
 - Submitted `v0.3.3` with `scripts/publish.js`, Firefox first, then Chrome: Firefox AMO Version ID `6910522` (`listed`, `unreviewed`, Firefox and Firefox for Android `>= 128.0`); Chrome Web Store upload `SUCCEEDED`, state `PENDING_REVIEW` (`DEFAULT_PUBLISH`; `0.3.2` stays live at 100 % until approval). Release notes as in `scripts/amo-metadata.json`.
+- Firefox Add-ons approved `0.3.3` on 2026-12-23 (`6910522`, `public`); the Chrome Web Store still served `0.3.2` at that check.
 - Status lines in `CLAUDE.md`, `README.md`, `YOUSUB_PROJECT_SPEC.md`, `ROADMAP.md`, `TODO.md` and `MEMORY.md`.
 
 **Tests**: 1062/1062 (unchanged); both ZIPs `[VERIFY OK]` (81 files, 0.81 MB), built from `710bc1e` and compared with it file by file.

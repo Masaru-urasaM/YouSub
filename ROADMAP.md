@@ -2,7 +2,7 @@
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
 > **Last updated**: 2026-12-23
-> **Status**: **`v0.3.2` live on both stores** (checked 2026-12-23); **`v0.3.3` submitted for store review** (**1062/1062** tests across **67 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`81` files, `0.81 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator). All completed work (Phases `0–99` through `v0.3.3`) is archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Status**: **`v0.3.3` live on Firefox Add-ons, in review on the Chrome Web Store (`v0.3.2` live there)** (checked 2026-12-23; **1062/1062** tests across **67 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`81` files, `0.81 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator). All completed work (Phases `0–99` through `v0.3.3`) is archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -27,7 +27,7 @@
 
 ## Active Milestone Queue
 
-No active milestone. `v0.3.3` was submitted to both stores on 2026-12-23 and waits for their reviews (AMO `6910522`, Chrome Web Store `PENDING_REVIEW`).
+No active milestone. `v0.3.3` was submitted to both stores on 2026-12-23: Firefox Add-ons approved it the same day (AMO `6910522`), the Chrome Web Store review is pending.
 
 `v0.3.3` (D10, D12 a/c, translation progress, D22, D23, D24) and all earlier milestones and releases are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 

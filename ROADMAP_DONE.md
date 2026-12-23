@@ -772,7 +772,7 @@
 - **Store approval (checked 2026-12-23)**: `0.3.2` is live on Firefox Add-ons (`public`) and on the Chrome Web Store.
 
 ### `v0.3.3` — Ad Awareness, Stopped Runs & Translation Progress on the Player (2026-12-23)
-**Status**: DONE (2026-12-23; submitted for store review: AMO `6910522`, Chrome Web Store `PENDING_REVIEW`, built from `710bc1e`) · **Risk**: Med · **Group**: ads-and-progress-v0.3.3
+**Status**: DONE (2026-12-23; AMO `6910522` live since 2026-12-23, Chrome Web Store submitted, `PENDING_REVIEW`; built from `710bc1e`) · **Risk**: Med · **Group**: ads-and-progress-v0.3.3
 - **D10 — Ads (Decision 41)**: `src/content/ad-state.js` recognizes a video ad. Subtitles hide during an ad; ad time no longer changes the saved position, bookmarks, A-B loop, sleep timer, playback speed, translation priority or Gemini windows; auto-resume waits for the end of the ad. Measured before the fix: a 64.7 s ad moved `Furthest` to 62.7 s on a video played for 25 s.
 - **D12 (a, c) — Stopped runs (Decision 42)**: turning Translate off and on quickly starts a new run instead of returning `ABORTED`; a stopped or timed-out run writes nothing over the run that replaced it.
 - **Translation progress (Decision 43)**: `src/content/translation-progress.js` replaces the stage pill. A 6 px track above YouTube's progress bar has one block per batch (blue: translated, moving light: in work, grey: waiting), with one line of text naming the model and the percentage; everything hides 2.5 s after the end. Design chosen by the developer from 14 mock-ups and refined once after a trial.
