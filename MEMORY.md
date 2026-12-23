@@ -1,8 +1,8 @@
 # AI Memory — YouSub Project
 
 ## Project Overview
-**Status**: `v0.3.2` live on **Firefox Add-ons** (`addons.mozilla.org/addon/yousub/`, `yousub@xinh.tools`, Desktop + Android `>= 128.0`) and the **Chrome Web Store** (`jlpgmjpekhnlncfdkmddoienleiljehk`), checked 2026-12-23. `v0.3.3` is committed, not submitted: **1062/1062** tests across **67 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`81` files, `0.81 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator.
-**Current Milestone**: `v0.3.3`; next the store submission (the developer reviews the release notes first).
+**Status**: `v0.3.2` live on **Firefox Add-ons** (`addons.mozilla.org/addon/yousub/`, `yousub@xinh.tools`, Desktop + Android `>= 128.0`) and the **Chrome Web Store** (`jlpgmjpekhnlncfdkmddoienleiljehk`), checked 2026-12-23. `v0.3.3` was submitted for store review 2026-12-23 (AMO `6910522`, Chrome Web Store `PENDING_REVIEW`): **1062/1062** tests across **67 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`81` files, `0.81 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator.
+**Current Milestone**: none active; `v0.3.3` waits for the store reviews.
 **Last Updated**: 2026-12-23
 
 ## Implementation Log
@@ -23,7 +23,7 @@
 - **M10 + `v0.2.8`–`v0.3.1`** (2026-11-24 → 12-03, Phases 92–99): per-video resume keys, source-anchor alignment, 3-mode source selector, Shorts controls, Studio Neutral UI, `v0.2.9` mobile hotfix, `v0.3.0` (Claude structured JSON, 24h Cloudflare model sync), `v0.3.1` (status toast portal, source chips, D8 `LanguageDetector`). Decisions 26–31. Tests → 870.
 - **`v0.3.2` hotfix** (2026-12-18 → 12-21, H1–H11, R1–R4): `WEB` client for transcript calls on `MWEB`, the DOM fallback never clicks YouSub UI, touch-usable error toasts (Retry + ✕), `SyncEngine` follows a swapped `<video>`, E2E harness (`tests/e2e/`, emulator + phone + desktop), D11 force-timeout timer, D12 (b) stopped run is not a result, D18 rejected keys skipped, auto-start JSONL log (D19 was a harness race). Decisions 32–40. Tests → 977. Submitted 2026-12-21 (AMO `6897260`, CWS `PENDING_REVIEW`).
 - **Post-release docs cleanup** (2026-12-21): `TODO.md`, `DEFERRED.md` (D20, D15 note), Decision 40, gate minimum `>= 977`; `ISSUE.md` removed; this file condensed; stale comments fixed; `claude-start.bat` untracked.
-- **`v0.3.3`** (2026-12-23, not submitted): ads recognized by `src/content/ad-state.js` (D10, Decision 41); stopped translation runs give up their video (D12 a/c, Decision 42); translation progress above YouTube's progress bar with the model name replaces the stage pill (Decision 43); 1062 tests. Claude's lines appear while the batch is still being written (D24, Decision 44).
+- **`v0.3.3`** (2026-12-23, submitted for store review): ads recognized by `src/content/ad-state.js` (D10, Decision 41); stopped translation runs give up their video (D12 a/c, Decision 42); translation progress above YouTube's progress bar with the model name replaces the stage pill (Decision 43); 1062 tests. Claude's lines appear while the batch is still being written (D24, Decision 44).
 
 ## Lessons & Gotchas
 

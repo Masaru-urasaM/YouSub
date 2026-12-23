@@ -2,7 +2,7 @@
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
 > **Last updated**: 2026-12-23
-> **Status**: **`v0.3.2` live on both stores** (checked 2026-12-23); **`v0.3.3` in progress** (**1062/1062** tests across **67 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`81` files, `0.81 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator). All completed work (Phases `0–99` through the finished part of `v0.3.3`) is archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Status**: **`v0.3.2` live on both stores** (checked 2026-12-23); **`v0.3.3` submitted for store review** (**1062/1062** tests across **67 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`81` files, `0.81 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator). All completed work (Phases `0–99` through `v0.3.3`) is archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -27,13 +27,9 @@
 
 ## Active Milestone Queue
 
-**`v0.3.3` (committed, not submitted to the stores)**
+No active milestone. `v0.3.3` was submitted to both stores on 2026-12-23 and waits for their reviews (AMO `6910522`, Chrome Web Store `PENDING_REVIEW`).
 
-| Step | Status |
-| --- | --- |
-| Review the release-notes draft in `scripts/amo-metadata.json`, then submit `v0.3.3` | Waiting for the developer |
-
-The finished part of `v0.3.3` (D10, D12 a/c, translation progress, D22, D23, D24) and all earlier milestones and releases are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+`v0.3.3` (D10, D12 a/c, translation progress, D22, D23, D24) and all earlier milestones and releases are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 - **Deferred (Trigger-Gated)**: `D13–D15`, `D20` (CI actions on Node.js 20), `D21` and `D25` are active in [`DEFERRED.md`](DEFERRED.md); `D1–D12`, `D16`, `D18`, `D19` and `D22–D24` are resolved; `D17` was dropped.
 - **Optional Post-Release Tasks**: See [`TODO.md`](TODO.md).

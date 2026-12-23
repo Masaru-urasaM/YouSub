@@ -6,9 +6,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.3] — 2026-12-23
+
+**Release Summary**: ad awareness and translation progress (submitted to the stores for review on 2026-12-23: Firefox AMO Version ID `6910522`, Chrome Web Store `PENDING_REVIEW`). Subtitles, saved positions, bookmarks and playback speed are no longer disturbed by YouTube's video ads; a thin line above YouTube's progress bar shows which parts are translated and by which model; Claude's lines appear while the model is still writing; turning Translate off and on again quickly starts a fresh run.
+
+### Release — pushed and submitted to the stores (2026-12-23)
+
+**Changed**
+- `710bc1e` pushed to `master`; GitHub CI green (run `51259558750`). No `v*` tag was pushed (Decision 40).
+- Submitted `v0.3.3` with `scripts/publish.js`, Firefox first, then Chrome: Firefox AMO Version ID `6910522` (`listed`, `unreviewed`, Firefox and Firefox for Android `>= 128.0`); Chrome Web Store upload `SUCCEEDED`, state `PENDING_REVIEW` (`DEFAULT_PUBLISH`; `0.3.2` stays live at 100 % until approval). Release notes as in `scripts/amo-metadata.json`.
+- Status lines in `CLAUDE.md`, `README.md`, `YOUSUB_PROJECT_SPEC.md`, `ROADMAP.md`, `TODO.md` and `MEMORY.md`.
+
+**Tests**: 1062/1062 (unchanged); both ZIPs `[VERIFY OK]` (81 files, 0.81 MB), built from `710bc1e` and compared with it file by file.
+
 ### `v0.3.3` — Claude lines appear while the batch is still being written (D24, Decision 44) (2026-12-23)
 
-Option A (Claude only), chosen by the developer. Not submitted to the stores.
+Option A (Claude only), chosen by the developer.
 
 **Added**
 - `src/background/line-stream.js`: finds each finished subtitle line in the JSON answer while it arrives. A line is shown only when its number and its echoed source anchor point to the same subtitle.
@@ -38,7 +51,7 @@ Option A (Claude only), chosen by the developer. Not submitted to the stores.
 
 ### `v0.3.3` — Translation progress on the player instead of the stage pill (Decision 43) (2026-12-23)
 
-Design B1 chosen by the developer from the design workbook, plus one line with the model name. Not submitted to the stores.
+Design B1 chosen by the developer from the design workbook, plus one line with the model name.
 
 **Added**
 - `src/content/translation-progress.js` (in `web_accessible_resources`): a 6 px track just above YouTube's progress bar has one block per batch, at its real position in the video: solid blue when translated, grey with a moving light while it is being translated, plain grey while it waits. One line of small text at its right end names the model (`Translating with claude-haiku-5-5 · 48%`). With the player controls hidden both rest on the bottom edge; on Shorts they sit on the top edge. It follows the desktop and the `m.youtube.com` progress bar, hides during ads, takes no taps, and leaves 2.5 s after the end and 8 s after an error.
@@ -71,7 +84,7 @@ Design B1 chosen by the developer from the design workbook, plus one line with t
 
 ### `v0.3.3` — Ads are recognized (D10) and stopped translation runs stay out of the way (D12 a, c) (2026-12-23)
 
-Approved by the developer on 2026-12-23. Not submitted to the stores.
+Approved by the developer on 2026-12-23.
 
 **Added**
 - `src/content/ad-state.js` (`isAdPlaying`, in `web_accessible_resources`): the player shows a video ad while `ad-showing` or `ad-interrupting` is set. It still counts as an ad until the `<video>` has loaded another clip (3 s at most), because the classes go before the clip does. Decision 41.
