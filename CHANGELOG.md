@@ -8,7 +8,17 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [0.3.4] — 2026-12-24
 
-**Release Summary**: subtitles made by Gemini for videos without captions (built, not submitted to the stores yet). They no longer vanish after the first minute, and every line stays on screen long enough to be read.
+**Release Summary**: subtitles made by Gemini for videos without captions (submitted to the stores for review on 2026-12-24: Firefox AMO Version ID `6917771`, Chrome Web Store `PENDING_REVIEW`). They no longer vanish after the first minute, and every line stays on screen long enough to be read.
+
+### Release — pushed and submitted to the stores (2026-12-24)
+
+**Changed**
+- `d5c9d9b` pushed to `master`; GitHub CI green (run `51554516544`). No `v*` tag was pushed (Decision 40).
+- Submitted `v0.3.4` with `scripts/publish.js`, Firefox first, then Chrome: Firefox AMO Version ID `6917771` (`listed`); Chrome Web Store upload `SUCCEEDED`, state `PENDING_REVIEW` (`DEFAULT_PUBLISH`). Release notes as in `scripts/amo-metadata.json`.
+- The Chrome Web Store has published `0.3.3` at 100 % (checked before the submission); it stays live until `0.3.4` is approved.
+- Status lines in `CLAUDE.md`, `README.md`, `YOUSUB_PROJECT_SPEC.md`, `ROADMAP.md`, `TODO.md` and `MEMORY.md`.
+
+**Tests**: 1103/1103 (unchanged); both ZIPs `[VERIFY OK]` (83 files, 0.81 MB), built from `d5c9d9b` and compared with it file by file.
 
 ### `v0.3.4` — Gemini lines stay long enough to be read (Decision 46) (2026-12-24)
 

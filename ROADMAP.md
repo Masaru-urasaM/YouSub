@@ -2,7 +2,7 @@
 
 > **Hub**: [YOUSUB_PROJECT_SPEC.md](YOUSUB_PROJECT_SPEC.md) (architecture, data flow, appendices) · [TODO.md](TODO.md) (active task checklist) · [ROADMAP_DONE.md](ROADMAP_DONE.md) (archived completed milestones)
 > **Last updated**: 2026-12-24
-> **Status**: **`v0.3.3` live on Firefox Add-ons, in review on the Chrome Web Store (`v0.3.2` live there)** (checked 2026-12-23; **1062/1062** tests across **67 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.3` ZIPs (`81` files, `0.81 MB`) `[VERIFY OK]`, E2E 4/4 on headless desktop Firefox and on the Firefox for Android emulator). `v0.3.4` is built and not submitted yet. All completed work (Phases `0–99` through `v0.3.3`) is archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+> **Status**: **`v0.3.3` live on both stores, `v0.3.4` in review on both** (checked 2026-12-24; **1103/1103** tests across **70 suites**, ESLint `0`, Prettier clean, Chrome & Firefox `v0.3.4` ZIPs (`83` files, `0.81 MB`) `[VERIFY OK]`; E2E not run for `v0.3.4`, last 4/4 with `v0.3.3`). All completed work (Phases `0–99` through `v0.3.4`) is archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 ---
 
@@ -29,14 +29,11 @@
 
 | Work item | Status |
 |---|---|
-| Hotfix: Gemini subtitles vanish after the first minute (Decision 45) — code and unit tests | DONE (2026-12-24) |
-| Live check of the `MM:SS` request with a real Gemini key | DONE (2026-12-24) |
-| `v0.3.4`: Gemini lines stay long enough to be read (Decision 46) | DONE (2026-12-24) |
-| `v0.3.4`: check by the developer in Chrome, then commit, push and store submission | OPEN (developer decides, see [`TODO.md`](TODO.md)) |
+| `v0.3.4`: store reviews, and the developer's check in Chrome | OPEN (see [`TODO.md`](TODO.md)) |
 
-`v0.3.3` was submitted to both stores on 2026-12-23: Firefox Add-ons approved it the same day (AMO `6910522`), the Chrome Web Store review is pending.
+`v0.3.4` was submitted to both stores on 2026-12-24 (AMO `6917771`, Chrome Web Store `PENDING_REVIEW`). `v0.3.3` is live on both.
 
-`v0.3.3` (D10, D12 a/c, translation progress, D22, D23, D24) and all earlier milestones and releases are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
+`v0.3.4` (Gemini subtitles, Decisions 45 and 46, D21) and all earlier milestones and releases are archived in [`ROADMAP_DONE.md`](ROADMAP_DONE.md).
 
 - **Deferred (Trigger-Gated)**: `D13–D15`, `D20` (CI actions on Node.js 20) and `D25` are active in [`DEFERRED.md`](DEFERRED.md); `D1–D12`, `D16`, `D18`, `D19` and `D21–D24` are resolved; `D17` was dropped.
 - **Optional Post-Release Tasks**: See [`TODO.md`](TODO.md).
