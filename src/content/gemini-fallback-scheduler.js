@@ -2,6 +2,8 @@ import { devLog, devWarn } from '../shared/constants.js';
 import { isAdPlaying } from './ad-state.js';
 
 export const DEFAULT_GEMINI_WINDOW_SEC = 240;
+/** Room for two full requests (90 s each): an unusable answer is followed by another model. */
+export const WINDOW_TIMEOUT_MS = 185000;
 
 const FATAL_REASONS = new Set([
   'VIDEO_UNAVAILABLE_OR_PRIVATE',
@@ -80,6 +82,7 @@ export function createGeminiPortFetcher() {
     durationSec,
     targetLang,
     windowSec,
+    isPrefetch = false,
     signal,
   }) {
     if (signal?.aborted) {
@@ -132,7 +135,7 @@ export function createGeminiPortFetcher() {
           failureReason: 'TIMEOUT_BACKGROUND',
           error: 'Gemini video batch timed out',
         });
-      }, 95000);
+      }, WINDOW_TIMEOUT_MS);
 
       if (signal) {
         abortListener = () => {
@@ -158,6 +161,7 @@ export function createGeminiPortFetcher() {
           durationSec,
           targetLang,
           windowSec,
+          isSilent: isPrefetch,
         });
       } catch (err) {
         pending.delete(requestId);
@@ -203,6 +207,8 @@ export function createGeminiPortFetcher() {
  * 3. Seek jump (e.g. batch 1 -> batch 6): abort stale in-flight prefetch, run batch 6
  *    first, immediately prefetch batch 7, then wait until playback enters batch 7.
  * 4. Backward/repeat seek to an already-DONE batch triggers zero network requests.
+ * 5. A prefetch that failed is not repeated ahead of time; it runs once more, visibly, when
+ *    playback enters its batch. Nobody saw the failure, so the part would just stay blank.
  */
 export function createGeminiFallbackScheduler({
   videoId,
@@ -214,6 +220,7 @@ export function createGeminiFallbackScheduler({
   onEntries,
   onBatchStart,
   onBatchComplete,
+  onBatchCancel,
   onFatalError,
   onBatchError,
 }) {
@@ -303,6 +310,7 @@ export function createGeminiFallbackScheduler({
           durationSec: duration,
           targetLang,
           windowSec,
+          isPrefetch,
           signal: controller.signal,
         })
       );
@@ -346,7 +354,7 @@ export function createGeminiFallbackScheduler({
         }
 
         const reason = res.failureReason || 'GEMINI_ERROR';
-        batchStates.set(batchIndex, 'FAILED');
+        batchStates.set(batchIndex, wasPrefetch ? 'PREFETCH_FAILED' : 'FAILED');
         devWarn(
           `[YouSub] GeminiScheduler: Batch #${batchIndex + 1} failed (${reason}):`,
           res.error
@@ -374,7 +382,7 @@ export function createGeminiFallbackScheduler({
         if (!active || !inFlight || inFlight.token !== token) return;
         const wasPrefetch = inFlight.isPrefetch;
         inFlight = null;
-        batchStates.set(batchIndex, 'FAILED');
+        batchStates.set(batchIndex, wasPrefetch ? 'PREFETCH_FAILED' : 'FAILED');
         if (onBatchError) {
           onBatchError({
             failureReason: 'GEMINI_ERROR',
@@ -427,10 +435,12 @@ export function createGeminiFallbackScheduler({
       }
 
       // User jumped away from the active/prefetched region — cancel stale work immediately.
+      const wasVisible = !inFlight.isPrefetch;
       cancelInFlight();
+      if (wasVisible && onBatchCancel) onBatchCancel({ batchIndex: runningIdx });
     }
 
-    if (currentState === 'PENDING') {
+    if (currentState === 'PENDING' || currentState === 'PREFETCH_FAILED') {
       launchBatch(current, false);
       return;
     }

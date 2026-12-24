@@ -1,7 +1,11 @@
 import { jest, describe, test, expect, beforeEach } from '@jest/globals';
 
-const { createGeminiFallbackScheduler, createGeminiPortFetcher, DEFAULT_GEMINI_WINDOW_SEC } =
-  await import('../../src/content/gemini-fallback-scheduler.js');
+const {
+  createGeminiFallbackScheduler,
+  createGeminiPortFetcher,
+  DEFAULT_GEMINI_WINDOW_SEC,
+  WINDOW_TIMEOUT_MS,
+} = await import('../../src/content/gemini-fallback-scheduler.js');
 
 const flushMicrotasks = async (turns = 6) => {
   for (let i = 0; i < turns; i++) {
@@ -331,6 +335,61 @@ describe('gemini-fallback-scheduler.js (Phase 78)', () => {
     scheduler.stop();
   });
 
+  test('leaving a running segment for a finished one reports the cancel (D21)', () => {
+    const video = makeVideoElement(700, 10);
+    const { fetchBatch, calls } = makeDeferredFetch();
+    const onBatchCancel = jest.fn();
+    const scheduler = createGeminiFallbackScheduler({
+      videoId: 'v',
+      videoElement: video,
+      initialCompletedBatches: [1, 2],
+      fetchBatch,
+      onBatchCancel,
+    });
+    scheduler.start();
+    expect(calls[0]).toMatchObject({ batchIndex: 0, isPrefetch: false });
+    video.currentTime = 300;
+    video.emit('seeked');
+    expect(calls[0].aborted).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(onBatchCancel).toHaveBeenCalledWith({ batchIndex: 0 });
+    scheduler.stop();
+  });
+
+  test('a failed prefetch runs again, visibly, only when playback enters its batch', async () => {
+    const video = makeVideoElement(700, 10);
+    const { fetchBatch, calls } = makeDeferredFetch();
+    const onBatchStart = jest.fn();
+    const scheduler = createGeminiFallbackScheduler({
+      videoId: 'v',
+      videoElement: video,
+      initialCompletedBatches: [0],
+      fetchBatch,
+      onBatchStart,
+    });
+    scheduler.start();
+    expect(calls.map((c) => [c.batchIndex, c.isPrefetch])).toEqual([[1, true]]);
+    calls[0].resolve({ success: false, batchIndex: 1, failureReason: 'GEMINI_BAD_RESPONSE' });
+    await flushMicrotasks();
+
+    video.emit('timeupdate');
+    expect(calls).toHaveLength(1); // not repeated ahead of time
+
+    video.currentTime = 250;
+    video.emit('timeupdate');
+    expect(calls.map((c) => c.batchIndex)).toEqual([1, 1]);
+    expect(onBatchStart).toHaveBeenLastCalledWith(
+      expect.objectContaining({ batchIndex: 1, isPrefetch: false })
+    );
+
+    // Seen by the user this time: it waits for the Retry button.
+    calls[1].resolve({ success: false, batchIndex: 1, failureReason: 'GEMINI_BAD_RESPONSE' });
+    await flushMicrotasks();
+    video.emit('timeupdate');
+    expect(calls).toHaveLength(2);
+    scheduler.stop();
+  });
+
   test('handles fatal errors vs retryable batch errors and cleans up all listeners on stop', async () => {
     const video = makeVideoElement(600, 0);
     const { fetchBatch, calls } = makeDeferredFetch();
@@ -474,7 +533,7 @@ describe('gemini-fallback-scheduler.js (Phase 78)', () => {
       targetLang: 'vi',
       windowSec: 240,
     });
-    jest.advanceTimersByTime(95000);
+    jest.advanceTimersByTime(WINDOW_TIMEOUT_MS);
     expect(await pTimeout).toMatchObject({ failureReason: 'TIMEOUT_BACKGROUND' });
 
     const pDisc = fetcher.fetchBatch({

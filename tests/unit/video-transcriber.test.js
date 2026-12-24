@@ -38,6 +38,8 @@ const {
   buildGeminiVideoPayloadOptions,
   parseTimestampToMs,
   sanitizeGeminiVideoEntries,
+  readGeminiVideoAnswer,
+  MAX_UNUSABLE_ANSWERS,
   classifyGeminiVideoError,
   getActiveGeminiKeys,
   hasActiveGeminiKey,
@@ -110,6 +112,12 @@ describe('video-transcriber.js (Phase 78)', () => {
       const prompt = buildGeminiVideoPrompt('vi', 240, 480);
       expect(prompt).toContain('04:00 to 08:00');
       expect(prompt).toContain('Vietnamese');
+      // Decision 45: MM:SS text, no plain seconds; hours only where the part needs them.
+      expect(prompt).toContain('"start":"MM:SS.s"');
+      expect(prompt).not.toMatch(/\b240\b|startSec/);
+      expect(prompt).not.toContain('with hours');
+      expect(buildGeminiVideoPrompt('vi', 3600, 3840)).toContain('1:00:00 to 1:04:00');
+      expect(buildGeminiVideoPrompt('vi', 3600, 3840)).toContain('with hours');
 
       const built25 = buildGeminiVideoPayloadOptions({
         videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
@@ -121,6 +129,9 @@ describe('video-transcriber.js (Phase 78)', () => {
       });
       expect(built25.options.mediaResolution).toBe(MEDIA_RESOLUTION_LOW);
       expect(built25.options.thinkingBudget).toBe(0);
+      const lineSchema = built25.options.responseSchema.properties.lines.items;
+      expect(lineSchema.properties.start).toEqual({ type: 'STRING' });
+      expect(lineSchema.required).toEqual(['start', 'end', 'original', 'translated']);
       expect(built25.options.parts[0]).toEqual({
         fileData: { fileUri: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' },
         videoMetadata: { startOffset: '240s', endOffset: '480s', fps: DEFAULT_FPS },
@@ -180,6 +191,47 @@ describe('video-transcriber.js (Phase 78)', () => {
       ]);
     });
 
+    test('lines that start in the same second share the time and keep their order', () => {
+      const answer = (lines) =>
+        sanitizeGeminiVideoEntries(
+          JSON.stringify({
+            lines: lines.map(([start, end, text]) => ({
+              start,
+              end,
+              original: text,
+              translated: text,
+            })),
+          }),
+          0,
+          240000
+        ).map(({ startMs, endMs, text }) => [startMs, endMs, text]);
+
+      expect(
+        answer([
+          ['00:10.0', '00:13.0', 'aaaaaa'],
+          ['00:10.0', '00:11.0', 'bbb'],
+          ['00:20.0', '00:21.0', 'c'],
+        ])
+      ).toEqual([
+        [10000, 12000, 'aaaaaa'],
+        [12000, 13000, 'bbb'],
+        [20000, 21000, 'c'],
+      ]);
+      // The next line still limits them, and the same line written twice is one line.
+      expect(
+        answer([
+          ['00:10.0', '00:14.0', 'aaa'],
+          ['00:10.0', '00:14.0', 'aaa'],
+          ['00:10.0', '00:14.0', 'bbb'],
+          ['00:12.0', '00:14.0', 'c'],
+        ])
+      ).toEqual([
+        [10000, 11000, 'aaa'],
+        [11000, 12000, 'bbb'],
+        [12000, 14000, 'c'],
+      ]);
+    });
+
     test('automatically shifts chunk-relative timestamps by batchStartMs for batch > 0', () => {
       const raw = JSON.stringify({
         lines: [
@@ -210,6 +262,56 @@ describe('video-transcriber.js (Phase 78)', () => {
     test('returns empty array for silent/music segments or invalid JSON', () => {
       expect(sanitizeGeminiVideoEntries('{"lines":[]}', 0, 240000)).toEqual([]);
       expect(sanitizeGeminiVideoEntries('not json at all', 0, 240000)).toEqual([]);
+    });
+  });
+
+  describe('readGeminiVideoAnswer (Decision 45)', () => {
+    const line = (start, end, n = 1) => ({ start, end, original: `O${n}`, translated: `T${n}` });
+    const answer = (...lines) => JSON.stringify({ lines });
+
+    test('reads MM:SS answers, absolute and relative to the part', () => {
+      const absolute = readGeminiVideoAnswer(answer(line('04:01.5', '04:03.0')), 240000, 480000);
+      const relative = readGeminiVideoAnswer(answer(line('00:01.5', '00:03.0')), 240000, 480000);
+      for (const { entries, problem } of [absolute, relative]) {
+        expect(problem).toBeNull();
+        expect(entries).toEqual([
+          { startMs: 241500, endMs: 243000, original: 'O1', text: 'T1', isAiGenerated: true },
+        ]);
+      }
+    });
+
+    test('repairs a switch to minutes.seconds and reports how many lines', () => {
+      const raw = answer(line(57.09, 58.19, 1), line(59.99, 1.01, 2), line(1.1, 1.15, 3));
+      const { entries, problem, converted } = readGeminiVideoAnswer(raw, 0, 240000);
+      expect(problem).toBeNull();
+      expect(converted).toBe(2);
+      expect(entries.map((e) => [e.startMs, e.endMs])).toEqual([
+        [57090, 58190],
+        [59990, 61000],
+        [70000, 75000],
+      ]);
+    });
+
+    test('tells a broken answer from a part without speech', () => {
+      const problemOf = (raw) => readGeminiVideoAnswer(raw, 0, 240000).problem;
+      expect(problemOf('{"lines":[]}')).toBeNull();
+      expect(problemOf('{"lines":[{"start":"00:01","end":"00:02","orig')).toBe('INVALID_JSON');
+      expect(problemOf('{"answer":"none"}')).toBe('INVALID_JSON');
+      expect(problemOf(answer(line('10:01', '10:03'), line('11:01', '11:03')))).toBe(
+        'TIMES_OUTSIDE_WINDOW'
+      );
+      expect(problemOf(answer(line('soon', 'later')))).toBe('TIMES_OUTSIDE_WINDOW');
+      const squeezed = [1, 2, 3, 4, 5].map((n) => line(`00:01.${n}`, `00:01.${n + 1}`, n));
+      expect(problemOf(answer(...squeezed))).toBe('IMPOSSIBLE_TIMING');
+
+      // Lines with a repeated time share it; an answer that is mostly one time is refused.
+      const good = [10, 20, 30, 40, 50, 55].map((s) => line(`01:${s}`, `01:${s + 3}`, s));
+      const same = [1, 2, 3, 4, 5].map((n) => line('03:50.0', '03:58.0', n));
+      const merged = readGeminiVideoAnswer(answer(...good, ...same), 0, 240000);
+      expect(merged).toMatchObject({ problem: null, discarded: 0 });
+      expect(merged.entries).toHaveLength(11);
+      expect(problemOf(answer(...same.slice(0, 3)))).toBeNull(); // three quick words, no more
+      expect(problemOf(answer(...same))).toBe('IMPOSSIBLE_TIMING');
     });
   });
 
@@ -302,6 +404,72 @@ describe('video-transcriber.js (Phase 78)', () => {
         batchIndex: 0,
         entries: res.entries,
       });
+    });
+
+    test('an unusable answer is not cached; the next model is asked', async () => {
+      mockAPIManager.getValidKeys.mockResolvedValue([
+        { provider: 'google', model: 'gemini-2.5-flash-lite', apiKey: 'AIzaKeyOne' },
+      ]);
+      const good = { start: '00:01.5', end: '00:04.5', original: 'Hi', translated: 'Chao' };
+      mockProviders.chat
+        .mockResolvedValueOnce({ success: true, text: '{"lines":[{"start":"00:01' })
+        .mockResolvedValueOnce({ success: true, text: JSON.stringify({ lines: [good] }) });
+
+      const res = await transcribeVideoWindow({
+        videoId: 'dQw4w9WgXcQ',
+        batchIndex: 0,
+        durationSec: 600,
+      });
+      expect(res).toMatchObject({ success: true, model: 'gemini-2.5-flash' });
+      expect(res.entries).toHaveLength(1);
+      expect(mockProviders.chat.mock.calls.map((c) => c[1])).toEqual([
+        'gemini-2.5-flash-lite',
+        'gemini-2.5-flash',
+      ]);
+      expect(mockCache.mergeGeneratedBatch).toHaveBeenCalledTimes(1);
+      // The key did its job: a bad answer must not mark it as failing.
+      expect(mockHealthManager.report.mock.calls.every((c) => c[2] === true)).toBe(true);
+    });
+
+    test('an invalid spare key does not hide that another key answered; all tokens count', async () => {
+      mockAPIManager.getValidKeys.mockResolvedValue([
+        { provider: 'google', model: 'gemini-2.5-flash', apiKey: 'AIzaKeyOne' },
+        { provider: 'google', model: 'gemini-2.5-flash', apiKey: 'AIzaKeyTwo' },
+      ]);
+      const usage = { promptTokens: 10, completionTokens: 5, totalTokens: 15 };
+      mockProviders.chat
+        .mockResolvedValueOnce({ success: true, text: 'broken', usage })
+        .mockResolvedValueOnce({ success: true, text: 'broken', usage })
+        .mockResolvedValueOnce({ success: false, statusCode: 400, message: 'API key not valid' });
+
+      const res = await transcribeVideoWindow({
+        videoId: 'dQw4w9WgXcQ',
+        batchIndex: 0,
+        durationSec: 600,
+      });
+      expect(res).toMatchObject({
+        success: false,
+        failureReason: 'GEMINI_BAD_RESPONSE', // INVALID_API_KEY would stop the whole run
+        error: expect.stringContaining('INVALID_JSON'),
+        usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 },
+      });
+    });
+
+    test('gives up after a fixed number of unusable answers, whatever keys are left', async () => {
+      mockAPIManager.getValidKeys.mockResolvedValue([
+        { provider: 'google', model: 'gemini-2.5-flash-lite', apiKey: 'AIzaKeyOne' },
+        { provider: 'google', model: 'gemini-2.5-flash-lite', apiKey: 'AIzaKeyTwo' },
+      ]);
+      mockProviders.chat.mockResolvedValue({ success: true, text: 'no JSON here' });
+
+      const res = await transcribeVideoWindow({
+        videoId: 'dQw4w9WgXcQ',
+        batchIndex: 0,
+        durationSec: 600,
+      });
+      expect(res).toMatchObject({ success: false, failureReason: 'GEMINI_BAD_RESPONSE' });
+      expect(mockProviders.chat).toHaveBeenCalledTimes(MAX_UNUSABLE_ANSWERS);
+      expect(mockCache.mergeGeneratedBatch).not.toHaveBeenCalled();
     });
 
     test('rotates on 429 and aborts immediately without retry on private video', async () => {

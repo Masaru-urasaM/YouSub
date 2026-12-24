@@ -1099,6 +1099,13 @@ function startGeminiVideoFallback(videoId, targetLang, cachedPartial = null, run
           Overlay.showStatus('No spoken dialogue detected in this segment', 'info', 3000);
         }
       },
+      // D21: the new position may need no request, so nothing else would clear these.
+      onBatchCancel: () => {
+        Overlay.setLoading(false);
+        if (typeof Overlay.clearStatus === 'function') {
+          Overlay.clearStatus('gemini-fallback');
+        }
+      },
       onFatalError: ({ failureReason, error }) => {
         Overlay.setLoading(false);
         if (typeof Overlay.clearStatus === 'function') {
@@ -1131,10 +1138,13 @@ function startGeminiVideoFallback(videoId, targetLang, cachedPartial = null, run
         if (typeof Overlay.clearStatus === 'function') {
           Overlay.clearStatus('gemini-fallback');
         }
-        const detailMessage =
-          failureReason === 'GEMINI_RATE_LIMITED'
-            ? `Gemini rate limit reached (429) on segment ${batchIndex + 1}.`
-            : `Gemini request failed on segment ${batchIndex + 1}.`;
+        const segment = batchIndex + 1;
+        let detailMessage = `Gemini request failed on segment ${segment}.`;
+        if (failureReason === 'GEMINI_RATE_LIMITED') {
+          detailMessage = `Gemini rate limit reached (429) on segment ${segment}.`;
+        } else if (failureReason === 'GEMINI_BAD_RESPONSE') {
+          detailMessage = `Gemini returned unusable subtitles for segment ${segment}.`;
+        }
         showNoSubtitlesPrompt({
           videoId,
           targetLang,
@@ -1158,6 +1168,9 @@ function startGeminiVideoFallback(videoId, targetLang, cachedPartial = null, run
         ? SyncEngine.onVideoChange((nextVideo) => scheduler.setVideoElement(nextVideo))
         : null;
     activeGeminiFallback = { scheduler, fetcher, offVideoChange };
+    // A segment from the cache starts no request, so nothing else would end the loading state.
+    // onBatchStart turns it on again when this segment has to be transcribed.
+    Overlay.setLoading(false);
     scheduler.start();
   });
 }

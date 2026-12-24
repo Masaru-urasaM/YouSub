@@ -427,6 +427,20 @@ describe('service-worker.js routers', () => {
       expect(capturedSignal.aborted).toBe(true);
       resolveDeferred({ success: false, batchIndex: 1, failureReason: 'ABORTED' });
       await pendingEmit;
+      // A failed prefetch marks its part, but nothing the user watches has stopped.
+      const failure = { success: false, batchIndex: 1, failureReason: 'GEMINI_BAD_RESPONSE' };
+      failure.usage = { promptTokens: 4, completionTokens: 3, totalTokens: 7 };
+      const failWindow = async (isSilent) => {
+        mockVideoTranscriber.transcribeVideoWindow.mockResolvedValueOnce(failure);
+        const request = { type: 'TRANSCRIBE_WINDOW', requestId: `req-f-${isSilent}`, isSilent };
+        await port.emitMessage({ ...request, videoId: 'v-fail', batchIndex: 1, durationSec: 480 });
+        await new Promise((r) => setTimeout(r, 0));
+        return browser.storage.session.store['yousub_pipeline_v-fail'];
+      };
+      const silent = await failWindow(true);
+      expect(silent.stage).toBe('COMPLETE');
+      expect(silent.batches[1].status).toBe('FAILED');
+      expect((await failWindow(false)).stage).toBe('ERROR');
       port.emitDisconnect();
     });
 

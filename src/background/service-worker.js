@@ -551,11 +551,24 @@ browser.runtime.onConnect.addListener(function (port) {
               };
             });
           } else if (params.videoId && !result.success && result.failureReason !== 'ABORTED') {
+            // Unusable answers cost tokens too.
+            if (result.usage?.totalTokens) {
+              for (const field of ['promptTokens', 'completionTokens', 'totalTokens']) {
+                geminiSessionStats[field] += result.usage[field] || 0;
+              }
+              await recordApiRunUsage({
+                batchCount: 1,
+                totalTokens: result.usage.totalTokens,
+                incrementVideo: false,
+              });
+            }
             PipelineTelemetry.update(params.videoId, (snap) => {
               const batches = Array.isArray(snap.batches) ? [...snap.batches] : [];
               if (batches[params.batchIndex]) {
                 batches[params.batchIndex] = { ...batches[params.batchIndex], status: 'FAILED' };
               }
+              // Nobody waits for a prefetch; it is tried again when playback gets there.
+              if (params.isSilent) return { ...snap, stage: 'COMPLETE', batches };
               return {
                 ...snap,
                 stage: 'ERROR',

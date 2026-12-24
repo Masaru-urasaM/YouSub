@@ -1896,6 +1896,47 @@ describe('main.js content entry', () => {
       expect(chrome.storage.onChanged.addListener).toHaveBeenCalledTimes(1);
     });
 
+    test('Gemini with a cached segment ends the loading state; a bad answer names the segment', async () => {
+      const video = { currentTime: 10, duration: 700, addEventListener: jest.fn() };
+      video.removeEventListener = jest.fn();
+      mockVideoBinder.bind.mockImplementation((cb) => cb(video));
+      mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));
+      let completedBatches = [0, 1, 2];
+      chrome.runtime.sendMessage.mockImplementation((msg, cb) => {
+        if (msg.type === 'YOUSUB_GET_GENERATED_CACHE') {
+          const entries = [{ startMs: 0, endMs: 1000, original: 'Hi', text: 'Yo' }];
+          cb({ cached: { entries, completedBatches, windowSec: 240 } });
+        } else if (cb) cb({ available: true, hasKey: true });
+      });
+      start('v-gen-cached');
+      await flushMicrotasks();
+      expect(mockOverlay.setLoading).toHaveBeenLastCalledWith(false);
+
+      const port = makeMockPort();
+      chrome.runtime.connect.mockReturnValue(port);
+      completedBatches = [1, 2];
+      start('v-gen-cached');
+      await flushMicrotasks();
+      expect(mockOverlay.setLoading).toHaveBeenLastCalledWith(true);
+
+      // D21: seeking to a finished segment cancels the request and clears its message.
+      const onSeeked = video.addEventListener.mock.calls.findLast((c) => c[0] === 'seeked')[1];
+      video.currentTime = 300;
+      onSeeked({ type: 'seeked' });
+      expect(mockOverlay.setLoading).toHaveBeenLastCalledWith(false);
+      expect(mockOverlay.clearStatus).toHaveBeenLastCalledWith('gemini-fallback');
+      video.currentTime = 10;
+      onSeeked({ type: 'seeked' });
+
+      const { requestId } = port.postMessage.mock.calls.at(-1)[0];
+      const failureReason = 'GEMINI_BAD_RESPONSE';
+      port.emitMessage({ type: 'BATCH_RESULT', requestId, batchIndex: 0, failureReason });
+      await flushMicrotasks();
+      expect(mockOverlay.showStatus.mock.calls.at(-1)[0]).toContain(
+        'Gemini returned unusable subtitles for segment 1.'
+      );
+    });
+
     test('a partial generated cache without Gemini leaves no progress status behind', async () => {
       mockVideoBinder.bind.mockImplementation((cb) => cb({ currentTime: 0 }));
       mockSubtitleExtractor.extract.mockImplementation((cb) => cb([], null, 'none', 'auto'));

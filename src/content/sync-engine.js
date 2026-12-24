@@ -1,9 +1,13 @@
 import { Overlay } from './overlay.js';
 import { isAdPlaying } from './ad-state.js';
+import { getDisplayTimes } from './cue-display-times.js';
 import { devLog, devWarn } from '../shared/constants.js';
 import { Logger } from '../shared/logger.js';
 
 let subtitles = [];
+// When each line of `subtitles` is on screen (same order). Kept apart from the times of the
+// lines, which are merged with later segments (Decision 46).
+let displayTimes = [];
 let videoElement = null;
 let currentIndex = -1;
 let onTimeUpdateBound = null;
@@ -92,6 +96,11 @@ function stopFollowingVideo() {
   followedPageVideoKey = null;
 }
 
+function setSubtitles(entries) {
+  subtitles = entries;
+  displayTimes = getDisplayTimes(entries);
+}
+
 // Binary search implementation to accurately and efficiently find matching subtitle
 function findSubtitleAt(subs, timeMs) {
   let low = 0;
@@ -138,19 +147,20 @@ function onTimeUpdate() {
     Logger.info('SyncEngine', 'Ad ended; subtitles resume', { videoKey: followedPageVideoKey });
   }
 
-  const timeMs = videoElement.currentTime * 1000;
+  // At the end of the video no more time passes that could hide the last line.
+  const timeMs = videoElement.ended ? Infinity : videoElement.currentTime * 1000;
   let foundIndex = -1;
 
   // Optimization: Temporal Locality
   // Check if we are still in the current subtitle
   if (currentIndex !== -1 && currentIndex < subtitles.length) {
-    const current = subtitles[currentIndex];
+    const current = displayTimes[currentIndex];
     if (timeMs >= current.startMs && timeMs < current.endMs) {
       foundIndex = currentIndex;
     }
     // Check if it's the next subtitle (most common case during playback)
     else if (currentIndex + 1 < subtitles.length) {
-      const next = subtitles[currentIndex + 1];
+      const next = displayTimes[currentIndex + 1];
       if (timeMs >= next.startMs && timeMs < next.endMs) {
         foundIndex = currentIndex + 1;
       }
@@ -159,7 +169,7 @@ function onTimeUpdate() {
 
   // Fallback to Binary Search if temporal locality failed
   if (foundIndex === -1) {
-    foundIndex = findSubtitleAt(subtitles, timeMs);
+    foundIndex = findSubtitleAt(displayTimes, timeMs);
   }
 
   if (foundIndex !== currentIndex) {
@@ -192,7 +202,7 @@ export const SyncEngine = {
   start: function (subs, video, options = {}) {
     this.stop();
 
-    subtitles = Array.isArray(subs) ? subs.slice() : [];
+    setSubtitles(Array.isArray(subs) ? subs.slice() : []);
     videoElement = video;
     currentIndex = -1;
     translatedIndices = new Set();
@@ -204,7 +214,7 @@ export const SyncEngine = {
     }
 
     if ((!subtitles.length && !options.allowEmpty) || !videoElement) {
-      subtitles = [];
+      setSubtitles([]);
       videoElement = null;
       translatedIndices = new Set();
       previewIndices = new Set();
@@ -242,7 +252,7 @@ export const SyncEngine = {
     if (videoElement && onTimeUpdateBound) {
       videoElement.removeEventListener('timeupdate', onTimeUpdateBound);
     }
-    subtitles = [];
+    setSubtitles([]);
     videoElement = null;
     currentIndex = -1;
     hiddenForAd = false;
@@ -290,7 +300,7 @@ export const SyncEngine = {
       currentIndex = -1;
     }
 
-    subtitles = newSubs;
+    setSubtitles(newSubs);
     for (let i = 0; i < newSubs.length; i++) {
       if (isEntryTranslated(newSubs[i])) {
         translatedIndices.add(i);
@@ -411,7 +421,7 @@ export const SyncEngine = {
       normalized.push(entry);
     }
 
-    subtitles = normalized;
+    setSubtitles(normalized);
     currentIndex = -1;
     translatedIndices = new Set();
     previewIndices = new Set();
@@ -425,6 +435,8 @@ export const SyncEngine = {
 
     if (isRunning && onTimeUpdateBound) {
       onTimeUpdateBound();
+      // The line on screen may have been held over the start of these entries.
+      if (currentIndex === -1) Overlay.hide();
     }
   },
 

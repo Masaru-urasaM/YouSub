@@ -7,12 +7,15 @@
 
 import '../shared/libs/browser-polyfill.js';
 import { Logger } from '../shared/logger.js';
+import { hasImpossibleTiming } from './subtitle-timing.js';
 
 const CACHE_PREFIX = 'yousub_vcache_';
 const META_KEY = 'yousub_vcache_metadata';
 const MAX_ENTRIES = 100;
 const TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 export const CACHE_SCHEMA_VERSION = 2;
+/** Version 2: every stored Gemini window passed the timing check (Decision 45). */
+export const GENERATED_SCHEMA_VERSION = 2;
 
 /**
  * Lines with no translation (null/undefined). An empty string is a translation.
@@ -21,6 +24,51 @@ export const CACHE_SCHEMA_VERSION = 2;
 function countMissingLines(translated) {
   if (!Array.isArray(translated)) return 1;
   return translated.filter((line) => line === null || line === undefined).length;
+}
+
+/** The old code stretched a line that was too short to exactly this length. */
+const OLD_MIN_LINE_MS = 200;
+/** No line for this long at the end of an old window: its last lines may have been lost. */
+const SUSPICIOUS_TAIL_MS = 60000;
+
+/**
+ * Generated records from before version 2 can hold windows with squeezed timestamps, or windows
+ * whose broken answer was stored as "no speech". Both would be served as finished until the TTL,
+ * so these windows are taken out and transcribed again, once. Windows with sound lines are kept,
+ * and so are imported files (completedBatches: ['all']).
+ * @returns {{record: object, dropped: number[]}}
+ */
+function dropUnsoundWindows(record) {
+  const batches = Array.isArray(record.completedBatches) ? record.completedBatches : [];
+  const windows = batches.filter((b) => typeof b === 'number');
+  const windowMs = Number(record.windowSec) * 1000;
+  if (
+    (record.version || 1) >= GENERATED_SCHEMA_VERSION ||
+    windows.length !== batches.length ||
+    !(windowMs > 0)
+  ) {
+    return { record, dropped: [] };
+  }
+
+  const entries = Array.isArray(record.entries) ? record.entries : [];
+  const windowOf = (entry) => Math.floor(entry.startMs / windowMs);
+  const dropped = windows.filter((index) => {
+    const lines = entries.filter((e) => windowOf(e) === index);
+    if (lines.length === 0 || hasImpossibleTiming(lines)) return true;
+    if (lines.some((e) => e.endMs - e.startMs === OLD_MIN_LINE_MS)) return true;
+    const durationMs = record.durationSec > 0 ? record.durationSec * 1000 : Infinity;
+    const windowEndMs = Math.min((index + 1) * windowMs, durationMs);
+    return windowEndMs - Math.max(...lines.map((e) => e.endMs)) > SUSPICIOUS_TAIL_MS;
+  });
+  return {
+    record: {
+      ...record,
+      version: GENERATED_SCHEMA_VERSION,
+      completedBatches: windows.filter((index) => !dropped.includes(index)),
+      entries: entries.filter((e) => !dropped.includes(windowOf(e))),
+    },
+    dropped,
+  };
 }
 
 function buildCacheKey(videoId, sl, tl, variant = '') {
@@ -280,15 +328,31 @@ export const Cache = {
 
     try {
       const res = await browser.storage.local.get([key, META_KEY]);
-      const data = res[key];
+      const stored = res[key];
       const meta = res[META_KEY] || { keys: [] };
 
-      if (!data) return null;
+      if (!stored) return null;
 
-      if (Date.now() - data.timestamp > TTL_MS) {
+      if (Date.now() - stored.timestamp > TTL_MS) {
         Logger.info('Cache', `Generated cache EXPIRED for ${videoId} (${tl})`);
         await this.remove(videoId, 'gen', tl);
         return null;
+      }
+
+      const { record: data, dropped } = dropUnsoundWindows(stored);
+      if (dropped.length > 0) {
+        Logger.warn('Cache', 'Dropped unsound Gemini windows; they are transcribed again', {
+          videoId,
+          tl,
+          dropped,
+          linesBefore: stored.entries?.length || 0,
+          linesKept: data.entries.length,
+        });
+        if (data.entries.length === 0) {
+          await this.remove(videoId, 'gen', tl);
+          return null;
+        }
+        await browser.storage.local.set({ [key]: data });
       }
 
       await this._updateMetadata(videoId, 'gen', tl, meta, key);
@@ -316,6 +380,7 @@ export const Cache = {
       videoId,
       sl: 'gen',
       tl,
+      version: GENERATED_SCHEMA_VERSION,
       timestamp: now,
       windowSec: payload.windowSec ?? null,
       durationSec: payload.durationSec ?? null,
@@ -354,7 +419,7 @@ export const Cache = {
 
     try {
       const res = await browser.storage.local.get([key, META_KEY]);
-      const existing = res[key];
+      const existing = res[key] && dropUnsoundWindows(res[key]).record;
       const meta = res[META_KEY] || { keys: [] };
 
       const canReuse =
@@ -394,6 +459,7 @@ export const Cache = {
         videoId,
         sl: 'gen',
         tl,
+        version: GENERATED_SCHEMA_VERSION,
         timestamp: now,
         windowSec,
         durationSec: durationSec ?? (canReuse ? existing.durationSec : null),

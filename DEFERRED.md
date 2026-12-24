@@ -40,11 +40,6 @@
 - **Effort**: Small.
 - **Revisit**: before GitHub removes Node.js 20 from its runners, or when a workflow fails on it.
 
-### D21 — Gemini mode: a cancelled segment leaves its "transcribing" message on screen
-- **What**: when a seek cancels a foreground segment and the new position needs no request, nothing clears the loading state and the sticky `gemini-fallback` message (`cancelInFlight` in `src/content/gemini-fallback-scheduler.js` reports nothing to `main.js`). Found by review and reproduced with the real scheduler on 2026-12-23; older than `0.3.3`. The path through an ad is closed.
-- **Effort**: Small.
-- **Revisit**: next Gemini or UI change.
-
 ### D25 — Progress line: two rare cases show the wrong blocks
 - **What**: (a) Gemini mode, a video whose first parts are already cached: these blocks are drawn as waiting and the percentage ignores them, because `completedBatches` reaches the scheduler but not the telemetry. (b) The same video open in two tabs: the telemetry is keyed by video, so a run in one tab also moves the line in the other. Found by review on 2026-12-23 (code reading only).
 - **Effort**: Small.
@@ -55,6 +50,8 @@
 ## Resolved
 
 > Tombstones kept for traceability (Rule 8 — removed from the active list above).
+
+- **D21** — Gemini mode: a cancelled segment left its "transcribing" message on screen. **Resolved 2026-12-24** (in `0.3.4`) together with Decision 45: the scheduler reports the cancel (`onBatchCancel`) and `main.js` clears the message and the loading state.
 
 - **D24** — Lines of a batch while the model is still writing them. **Resolved 2026-12-23** (in `0.3.3`, developer decision: Claude only). Decision 44.
 

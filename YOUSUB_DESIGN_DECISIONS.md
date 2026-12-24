@@ -859,3 +859,38 @@ Second round on the same day, after the developer had tried it: 6 px, one block 
 **Resolution**: option A. The streamed lines are a preview: only a line whose source anchor matches is shown, the finished batch goes through the unchanged checks and replaces it, and only the finished batch is cached or counted as a result. A line can therefore change once.
 
 **References**: `src/background/line-stream.js`, `src/background/providers.js` (`chatStream`), `src/background/translator-failover.js`, `src/background/translator.js` (`openLinePreview`), `src/content/sync-engine.js`.
+
+### Decision 45 — Gemini video times are asked for as MM:SS, checked, and only then cached
+
+**Date**: 2026-12-24
+**Status**: RESOLVED (developer's choice: A, B and C together); B confirmed with the live API on 2026-12-24 (notation right, mostly whole seconds)
+
+**Problem**: asked for seconds, Gemini can switch to minutes.seconds in the middle of an answer (`59.99`, then `1.01` for 1:01). Three minutes of subtitles were squeezed into four seconds, and the segment was cached as finished, so no new attempt could repair it.
+
+**Options considered**:
+1. **A: recognize and convert minutes.seconds** — Pros: no extra quota, repairs the known case completely. Cons: only this kind of error.
+2. **B: ask for `MM:SS` text** — Pros: Gemini's own notation, treats the origin. Cons: possibly less exact below one second; needs a live check.
+3. **C: check an answer before it is cached** — Pros: also stops unknown errors from becoming permanent. Cons: can cost more requests.
+
+**Resolution**: all three. The conversion needs evidence in the lines themselves (a jump back, or lines far too short to be real), so plain seconds stay untouched. An unusable answer goes to the next model, at most 3 per segment. The health of the key is not reduced, because the key worked. Old cache segments are transcribed again only when they look unsound; dropping all of them would cost quota for good ones.
+
+**References**: `src/background/subtitle-timing.js`, `src/background/video-transcriber.js` (`readGeminiVideoAnswer`), `src/background/cache.js` (`dropUnsoundWindows`), `src/content/gemini-fallback-scheduler.js`, Decision 17, [Gemini video understanding](https://ai.google.dev/gemini-api/docs/video-understanding).
+
+### Decision 46 — The time a Gemini line is on screen is derived, not taken from the answer
+
+**Date**: 2026-12-24
+**Status**: RESOLVED
+
+**Problem**: Gemini's times are mostly whole seconds and its line ends are often too early. Shown exactly from start to end, half of the lines were on screen for about one second, too short to read a translation.
+
+**Options considered**:
+1. **Longer times in the prompt** — Pros: no code. Cons: the model already ignores the 2-7 s it is asked for; costs new requests for every cached video.
+2. **Correct the times before caching** — Pros: one place. Cons: later segments would merge with changed times; cached videos stay bad; every tuning of the numbers needs a new cache version.
+3. **Derive the time on screen in the engine** — Pros: the cache keeps the facts; works for cached videos at once; easy to tune. Cons: a line can start up to 0.75 s after its speech.
+4. **Join short lines into longer ones** — Pros: calmer. Cons: mixes speakers, because the answer does not name them.
+
+**Resolution**: option 3, for lines marked `isAiGenerated` only. Numbers from the Netflix guides: 17 characters per second (Vietnamese and Latin scripts), 12 Korean, 9 Chinese, 7 Japanese (the guide for hearing-impaired viewers, because our lines are close to word for word), at most 7 s, gaps under 0.5 s closed. Educated guesses, chosen on the 98 real lines: at least 1.2 s, a hold of 1 s after the end (one unit of Gemini's precision) and a delay of at most 0.75 s (below the error of the start times). No line gets less time than it needs or than Gemini gave it, whichever is shorter.
+
+**Not covered**: the reading time is not adapted to the playback speed; dialogue that is faster than 17 characters per second without a pause stays fast.
+
+**References**: `src/content/cue-display-times.js`, `src/content/sync-engine.js`, `src/background/video-transcriber.js` (`separateLines`), Decision 45, Netflix [timing](https://partnerhelp.netflixstudios.com/hc/en-us/articles/360051554394-Timed-Text-Style-Guide-Subtitle-Timing-Guidelines), [general](https://partnerhelp.netflixstudios.com/hc/en-us/articles/215758617-Timed-Text-Style-Guide-General-Requirements) and [Vietnamese](https://partnerhelp.netflixstudios.com/hc/en-us/articles/220447048-Vietnamese-Timed-Text-Style-Guide) guides.

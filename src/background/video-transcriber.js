@@ -7,6 +7,14 @@ import { Cache } from './cache.js';
 import { cleanResponse } from './translator-prompts.js';
 import { saveDebugBatch } from './translator-quality.js';
 import { maskApiKey } from '../shared/pipeline-telemetry.js';
+import {
+  DENSE_LINE_COUNT,
+  hasImpossibleTiming,
+  parseTimestampToMs,
+  resolveLineTimes,
+} from './subtitle-timing.js';
+
+export { parseTimestampToMs };
 
 /**
  * video-transcriber.js — Gemini YouTube URL Video Transcription Fallback
@@ -26,6 +34,8 @@ export const DEFAULT_FPS = 0.2;
 export const MEDIA_RESOLUTION_LOW = 'MEDIA_RESOLUTION_LOW';
 export const VIDEO_REQUEST_TIMEOUT_MS = 90000;
 export const GEMINI_VIDEO_FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+/** Requests spent on one window when the answers are unusable (each one costs quota). */
+export const MAX_UNUSABLE_ANSWERS = 3;
 
 const SUBTITLE_RESPONSE_SCHEMA = {
   type: 'OBJECT',
@@ -35,12 +45,13 @@ const SUBTITLE_RESPONSE_SCHEMA = {
       items: {
         type: 'OBJECT',
         properties: {
-          startSec: { type: 'NUMBER' },
-          endSec: { type: 'NUMBER' },
+          // Text, not numbers: MM:SS is Gemini's own notation for video time (Decision 45).
+          start: { type: 'STRING' },
+          end: { type: 'STRING' },
           original: { type: 'STRING' },
           translated: { type: 'STRING' },
         },
-        required: ['startSec', 'endSec', 'original', 'translated'],
+        required: ['start', 'end', 'original', 'translated'],
       },
     },
   },
@@ -122,11 +133,13 @@ export function buildGeminiVideoPrompt(targetLang, startSec, endSec) {
   const endLabel = formatSecLabel(endSec);
 
   return (
-    `Transcribe all spoken dialogue in this video clip (${startLabel} to ${endLabel}, i.e. ${startSec}s to ${endSec}s) ` +
+    `Transcribe all spoken dialogue in this video clip (${startLabel} to ${endLabel}) ` +
     `and translate each subtitle cue naturally into ${targetLangName}.\n` +
     `Rules:\n` +
-    `1. Return JSON matching the schema: {"lines":[{"startSec":number,"endSec":number,"original":string,"translated":string}]}.\n` +
-    `2. Use ABSOLUTE timestamps in seconds relative to the start of the full video (between ${startSec} and ${endSec}).\n` +
+    `1. Return JSON matching the schema: {"lines":[{"start":"MM:SS.s","end":"MM:SS.s","original":string,"translated":string}]}.\n` +
+    `2. "start" and "end" are ABSOLUTE times from the start of the full video, between ${startLabel} and ${endLabel}. ` +
+    `Always write minutes, a colon and two-digit seconds with one decimal, for example "00:59.5", "01:05.2"` +
+    `${endSec >= 3600 ? ' (with hours from one hour on, for example "1:02:05.2")' : ''}. Never write plain seconds.\n` +
     `3. Split into concise, natural subtitle cues (about 1 to 2 sentences, roughly 2 to 7 seconds each) in chronological order.\n` +
     `4. "original" must be in the spoken language; "translated" must be natural ${targetLangName}.\n` +
     `5. If there is NO spoken speech in this segment (only silence, music, or sound effects), return {"lines":[]}. Never invent or hallucinate dialogue.`
@@ -173,32 +186,6 @@ export function buildGeminiVideoPayloadOptions({
   };
 }
 
-/**
- * Parse a timestamp value (seconds number, numeric string, or MM:SS / HH:MM:SS) to ms.
- */
-export function parseTimestampToMs(val) {
-  if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
-    return Math.round(val * 1000);
-  }
-  if (typeof val !== 'string') return NaN;
-
-  const trimmed = val.trim().replace(/^\[|\]$/g, '');
-  if (!trimmed) return NaN;
-
-  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
-    return Math.round(parseFloat(trimmed) * 1000);
-  }
-
-  const partsMatch = trimmed.match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
-  if (!partsMatch) return NaN;
-
-  const hours = partsMatch[1] ? parseInt(partsMatch[1], 10) : 0;
-  const mins = parseInt(partsMatch[2], 10);
-  const secs = parseFloat(partsMatch[3]);
-  if (mins >= 60 || secs >= 60) return NaN;
-  return Math.round((hours * 3600 + mins * 60 + secs) * 1000);
-}
-
 function extractJsonPayload(rawText) {
   if (!rawText || typeof rawText !== 'string') return null;
   const cleaned = cleanResponse(rawText);
@@ -228,34 +215,63 @@ function extractJsonPayload(rawText) {
 }
 
 /**
- * Parse, offset-normalize, clamp, sort, and de-overlap Gemini video output entries.
+ * Read one Gemini video answer: parse, repair minutes.seconds notation, offset-normalize,
+ * clamp, sort and de-overlap. An answer that cannot be right is reported, so that it is never
+ * taken for a part of the video without speech.
+ * @returns {{entries: Array<object>, problem: string|null, lineCount: number,
+ *   converted: number, discarded: number}} discarded: lines without a time inside the window
  */
-export function sanitizeGeminiVideoEntries(rawText, batchStartMs, batchEndMs) {
+export function readGeminiVideoAnswer(rawText, batchStartMs, batchEndMs) {
   const parsed = extractJsonPayload(rawText);
-  if (!parsed) return [];
+  const rawLines = Array.isArray(parsed) ? parsed : parsed?.lines;
+  if (!Array.isArray(rawLines)) {
+    return { entries: [], problem: 'INVALID_JSON', lineCount: 0, converted: 0, discarded: 0 };
+  }
 
-  const rawLines = Array.isArray(parsed) ? parsed : Array.isArray(parsed.lines) ? parsed.lines : [];
-  if (rawLines.length === 0) return [];
-
-  const parsedItems = [];
+  const spoken = [];
   for (const item of rawLines) {
     if (!item || typeof item !== 'object') continue;
-    const startMs = parseTimestampToMs(item.startSec ?? item.startMs ?? item.start);
-    const endMs = parseTimestampToMs(item.endSec ?? item.endMs ?? item.end);
     const original = String(item.original ?? item.source ?? item.text ?? '').trim();
     const translated = String(item.translated ?? item.text ?? item.translation ?? original).trim();
-
-    if (Number.isNaN(startMs) || (!original && !translated)) continue;
-    parsedItems.push({
-      startMs,
-      endMs: Number.isNaN(endMs) ? startMs + 3000 : endMs,
+    if (!original && !translated) continue;
+    spoken.push({
+      start: item.start ?? item.startSec ?? item.startMs,
+      end: item.end ?? item.endSec ?? item.endMs,
       original: original || translated,
       text: translated || original,
     });
   }
 
-  if (parsedItems.length === 0) return [];
+  const { times, converted } = resolveLineTimes(spoken, batchEndMs / 1000);
+  const parsedItems = spoken
+    .map(({ original, text }, i) => ({ ...times[i], original, text }))
+    .filter((it) => !Number.isNaN(it.startMs));
+  const { entries, placed, distinct } = placeInWindow(parsedItems, batchStartMs, batchEndMs);
 
+  let problem = null;
+  if (placed * 2 < spoken.length) problem = 'TIMES_OUTSIDE_WINDOW';
+  // A few lines with one and the same time share it; many of them are no transcript.
+  else if (
+    (placed >= DENSE_LINE_COUNT && distinct.length * 2 < placed) ||
+    hasImpossibleTiming(distinct)
+  ) {
+    problem = 'IMPOSSIBLE_TIMING';
+  }
+  return {
+    entries,
+    problem,
+    lineCount: spoken.length,
+    converted,
+    discarded: spoken.length - placed,
+  };
+}
+
+/** Entries of one Gemini video answer (see readGeminiVideoAnswer). */
+export function sanitizeGeminiVideoEntries(rawText, batchStartMs, batchEndMs) {
+  return readGeminiVideoAnswer(rawText, batchStartMs, batchEndMs).entries;
+}
+
+function placeInWindow(parsedItems, batchStartMs, batchEndMs) {
   // Detect whether Gemini returned chunk-relative timestamps (0..window) for a batch > 0.
   const windowMs = Math.max(1000, batchEndMs - batchStartMs);
   let shouldShiftByBatchStart = false;
@@ -291,27 +307,49 @@ export function sanitizeGeminiVideoEntries(rawText, batchStartMs, batchEndMs) {
     });
   }
 
-  clamped.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs);
+  // Lines that start together stay in the order in which they were written.
+  clamped.sort((a, b) => a.startMs - b.startMs);
 
-  const normalized = [];
-  for (const entry of clamped) {
-    if (normalized.length > 0) {
-      const prev = normalized[normalized.length - 1];
-      if (prev.startMs === entry.startMs && prev.endMs === entry.endMs) {
-        normalized[normalized.length - 1] = entry;
-        continue;
-      }
-      if (prev.endMs > entry.startMs) {
-        prev.endMs = entry.startMs;
-        if (prev.endMs <= prev.startMs) {
-          normalized.pop();
-        }
-      }
+  const ranges = new Set();
+  const distinct = clamped.filter((e) => {
+    const range = `${e.startMs}_${e.endMs}`;
+    return !ranges.has(range) && ranges.add(range);
+  });
+
+  return { entries: separateLines(clamped), placed: clamped.length, distinct };
+}
+
+/**
+ * End every line where the next one starts. Lines that start together, which is common with
+ * times in whole seconds, share the time up to the next line instead of replacing each other.
+ * @param {Array<object>} lines sorted by startMs
+ */
+function separateLines(lines) {
+  const separated = [];
+  for (let i = 0; i < lines.length;) {
+    const { startMs } = lines[i];
+    let nextIndex = i;
+    while (nextIndex < lines.length && lines[nextIndex].startMs === startMs) nextIndex++;
+    const texts = new Set();
+    const group = lines.slice(i, nextIndex).filter(({ original, text }) => {
+      const key = `${original}\n${text}`;
+      return !texts.has(key) && texts.add(key);
+    });
+    i = nextIndex;
+
+    const lastEndMs = Math.max(...group.map((line) => line.endMs));
+    const endMs = Math.min(lastEndMs, lines[nextIndex]?.startMs ?? Infinity);
+    const totalChars = group.reduce((sum, line) => sum + line.text.length, 0);
+    let chars = 0;
+    let from = startMs;
+    for (const line of group) {
+      chars += line.text.length;
+      const to = Math.round(startMs + ((endMs - startMs) * chars) / totalChars);
+      if (to > from) separated.push({ ...line, startMs: from, endMs: to });
+      from = to;
     }
-    normalized.push(entry);
   }
-
-  return normalized;
+  return separated;
 }
 
 /**
@@ -450,9 +488,12 @@ export async function transcribeVideoWindow({
 
   let lastError = 'Gemini video transcription failed';
   let lastReason = 'GEMINI_ERROR';
+  let unusableAnswers = 0;
+  let unusableError = '';
+  const spent = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const triedPairs = new Set();
 
-  for (const keyObj of geminiKeys) {
+  keys: for (const keyObj of geminiKeys) {
     const primaryModel = resolveGeminiVideoModel(keyObj.model);
     const candidateModels = [
       primaryModel,
@@ -492,8 +533,54 @@ export async function transcribeVideoWindow({
       }
 
       if (res.success && typeof res.text === 'string') {
-        const entries = sanitizeGeminiVideoEntries(res.text, range.startMs, range.endMs);
+        const answer = readGeminiVideoAnswer(res.text, range.startMs, range.endMs);
+        const { entries, converted } = answer;
+        for (const field of Object.keys(spent)) spent[field] += res.usage?.[field] || 0;
         await HealthManager.report('google', keyObj.apiKey, true, elapsedMs);
+
+        if (answer.problem) {
+          // The key works, the answer does not: ask the next model, and cache nothing.
+          lastReason = 'GEMINI_BAD_RESPONSE';
+          lastError = `Unusable answer from ${model} (${answer.problem})`;
+          unusableError = lastError;
+          saveDebugBatch({
+            timestamp: new Date().toISOString(),
+            provider: 'google',
+            model,
+            mode: 'gemini-video',
+            windowRange: `${range.startSec}s-${range.endSec}s`,
+            input: `[Gemini Video URL] ${videoUrl} (${range.startSec}s-${range.endSec}s)\n${prompt}`,
+            output: res.text,
+            systemPrompt: `mediaResolution=${MEDIA_RESOLUTION_LOW}, fps=${fps}`,
+            success: false,
+            duration: `${elapsedMs}ms`,
+          });
+          Logger.warn('VideoTranscriber', `Batch #${batchIndex + 1}: ${lastError}`, {
+            videoId,
+            batchIndex,
+            model,
+            problem: answer.problem,
+            lineCount: answer.lineCount,
+            entryCount: entries.length,
+            converted,
+            answerStart: res.text.slice(0, 200),
+            answerEnd: res.text.slice(-200),
+          });
+          if (++unusableAnswers >= MAX_UNUSABLE_ANSWERS) {
+            break keys;
+          }
+          continue;
+        }
+
+        if (converted > 0) {
+          Logger.info('VideoTranscriber', 'Converted times written as minutes.seconds', {
+            videoId,
+            batchIndex,
+            model,
+            converted,
+            lineCount: answer.lineCount,
+          });
+        }
         await Cache.mergeGeneratedBatch(videoId, targetLang, {
           windowSec,
           durationSec,
@@ -522,6 +609,7 @@ export async function transcribeVideoWindow({
             model,
             keyMask: maskApiKey(keyObj.apiKey),
             entryCount: entries.length,
+            discarded: answer.discarded,
             elapsedMs,
             usage: res.usage,
           }
@@ -534,7 +622,7 @@ export async function transcribeVideoWindow({
           model,
           provider: 'google',
           keyMask: maskApiKey(keyObj.apiKey),
-          usage: res.usage || { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
+          usage: spent, // with the answers that were thrown away
           durationMs: elapsedMs,
           startMs: range.startMs,
           endMs: range.endMs,
@@ -577,10 +665,16 @@ export async function transcribeVideoWindow({
     }
   }
 
+  // An invalid spare key is no reason to stop everything when another key has answered.
+  if (unusableAnswers > 0 && lastReason === 'INVALID_API_KEY') {
+    lastReason = 'GEMINI_BAD_RESPONSE';
+    lastError = unusableError;
+  }
   return {
     success: false,
     failureReason: lastReason,
     error: lastError,
     batchIndex,
+    ...(spent.totalTokens > 0 ? { usage: spent } : {}),
   };
 }

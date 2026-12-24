@@ -6,6 +6,65 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.3.4] — 2026-12-24
+
+**Release Summary**: subtitles made by Gemini for videos without captions (built, not submitted to the stores yet). They no longer vanish after the first minute, and every line stays on screen long enough to be read.
+
+### `v0.3.4` — Gemini lines stay long enough to be read (Decision 46) (2026-12-24)
+
+Reported by the developer after the hotfix below: lines were cut off, or appeared and slipped away.
+
+**Cause** (measured on the 98 stored lines of the reported video)
+- `gemini-2.5-flash-lite` writes most times in whole seconds, and two runs of the same video disagree by up to two seconds about the end of a line. 57 of 98 lines were on screen for less than 1.5 s, although a pause often followed.
+- The engine hid a line exactly at that end.
+
+**Added**
+- `src/content/cue-display-times.js`: derives the time on screen from the time of the speech. A line stays until it can be read (17 characters per second, less for Chinese, Japanese and Korean) and up to 1 s after its end if there is room; the next line waits for it by 0.75 s at most; blanks under 0.5 s are closed; 7 s is the limit.
+- Tests: `cue-display-times.test.js`, `sync-engine-display-times.test.js` and a transcriber case.
+
+**Changed**
+- `sync-engine.js` looks lines up by these times. The cache keeps the times of the speech, so videos that are already translated improve without a new request. YouTube captions and imported files keep their own times.
+- Lines that start in the same second share the time up to the next line. Before, all but one of them were lost.
+- Version `0.3.4` in `manifest.json`, `package.json`, `package-lock.json` and `src/shared/constants.js`; release notes in `scripts/amo-metadata.json`.
+
+**Measured** (same 98 lines): median time on screen 1.1 s -> 2.0 s; lines under 1.2 s 50 -> 3; lines faster than 17.5 characters per second 52 -> 8. In return, 32 lines start later, by 0.14 s on average over all lines and 0.75 s at most. Played in an isolated Chromium with these lines, with and without the change: the display follows these times.
+
+**Live check of Decision 45**: the answer of 2026-12-24 17:42 used `MM:SS.s` for all 62 lines, and the segment ran to its end (3:59) without a conversion. Only the first lines had real decimals.
+
+**Fixed during implementation** (independent review, 7 findings)
+- Of two lines in the same second, the second one would still have flashed by for half a second; they now share the time according to their length.
+- A line held over the 240 s border could stay on screen when the next segment arrived late, and the last line could stay over the end screen.
+- An answer of only three lines, all in the same second, was refused as impossible.
+- Left as it is: five or more lines with exactly the same second inside a good answer are accepted and unreadable for that second (never seen in a real answer).
+
+**Tests**: 1085 -> 1103 (68 -> 70 suites). Coverage 89.49 / 74.89 / 87.93 / 92.34. ESLint 0, Prettier clean, both `v0.3.4` ZIPs `[VERIFY OK]` (83 files, 0.81 MB). No E2E run with the harness: it has no Gemini key.
+
+### [Hotfix] Gemini subtitles vanished after the first minute and could not be brought back (Decision 45) (2026-12-24)
+
+Reported by the developer on a video without captions: the subtitles were right for a minute, then the box disappeared, and every new press of Translate showed it only for a moment.
+
+**Cause** (read from the stored answer of that run and replayed)
+- `gemini-2.5-flash-lite` wrote seconds up to `59.99` and then minutes.seconds (`1.01` for 1:01). 47 of the 57 lines ended up between 1 s and 4 s, so 1:00-4:01 stayed blank.
+- The segment was cached as finished, so each further press loaded the same broken lines and asked Gemini for nothing.
+
+**Added**
+- `src/background/subtitle-timing.js`: recognizes minutes.seconds in the middle of an answer or from its start, converts it, and detects timing that cannot be real (five lines within one second).
+- Tests: `subtitle-timing.test.js` (with the timestamps of the real answer) and new cases in the transcriber, cache, scheduler, service-worker and `main.js` suites.
+
+**Changed**
+- Gemini is asked for `MM:SS.s` text, its own notation for video time, instead of numbers of seconds. Checked with the live API on the same day (see above).
+- An unusable answer (broken JSON, times outside the segment, impossible timing) is no longer taken for "no speech" and never cached. The next model is asked, with at most 3 unusable answers per segment; then the message names the segment and offers Retry AI. The time limit per segment is 185 s instead of 95 s, so that the second request is not cut off.
+- Generated cache records carry a version. In older records, segments that are empty, squeezed or blank at the end are transcribed again once; sound segments and imported files are kept.
+- A prefetch that failed runs again when playback enters its segment. Before, the segment stayed blank without a message.
+
+**Fixed during implementation**
+- The loading state stayed on when the current segment came from the cache, and the "transcribing" message stayed after a seek to a finished segment (D21).
+- Independent review: a revoked spare key after unusable answers would have stopped the whole run as "invalid key"; a failed prefetch showed "Translation stopped" on the player; tokens of discarded answers were missing from the statistics.
+
+**Measured**: the real answer now gives all 57 lines up to 3:56; the longest gap is 16 s instead of 181 s. In a stress check with about 48,000 generated answers in four notations, 2 were read wrongly, and both were rejected instead of cached.
+
+**Tests**: 1062 -> 1085 (67 -> 68 suites). Coverage 89.42 / 74.83 / 87.86 / 92.29. ESLint 0, Prettier clean, both ZIPs `[VERIFY OK]` (82 files, 0.81 MB). No E2E run: the harness has no Gemini key.
+
 ## [0.3.3] — 2026-12-23
 
 **Release Summary**: ad awareness and translation progress (submitted to the stores for review on 2026-12-23: Firefox AMO Version ID `6910522`, Chrome Web Store `PENDING_REVIEW`). Subtitles, saved positions, bookmarks and playback speed are no longer disturbed by YouTube's video ads; a thin line above YouTube's progress bar shows which parts are translated and by which model; Claude's lines appear while the model is still writing; turning Translate off and on again quickly starts a fresh run.

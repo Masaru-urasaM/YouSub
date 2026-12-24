@@ -178,6 +178,69 @@ describe('Cache Module', () => {
       expect(await Cache.getGenerated('vid_gen', 'vi')).toBeNull();
     });
 
+    describe('records from before the timing check (Decision 45)', () => {
+      const key = 'yousub_vcache_vid_old_gen_vi';
+      const cue = (startMs, endMs) => ({ startMs, endMs, original: 'o', text: 't' });
+      const squeezed = [1010, 1020, 1040, 1100, 1160].map((ms) => cue(ms, ms + 10));
+      const sound = [cue(241230, 241830), cue(242630, 243330), cue(450000, 455000)];
+      const store = (completedBatches, entries, extra = {}) =>
+        chrome.storage.local.set({
+          [key]: {
+            videoId: 'vid_old',
+            sl: 'gen',
+            tl: 'vi',
+            timestamp: Date.now(),
+            windowSec: 240,
+            durationSec: 700,
+            completedBatches,
+            entries,
+            ...extra,
+          },
+        });
+
+      test('squeezed and empty windows are transcribed again, sound ones are kept', async () => {
+        await store([0, 1, 2], [...squeezed, ...sound]);
+        const hit = await Cache.getGenerated('vid_old', 'vi');
+        expect(hit.completedBatches).toEqual([1]);
+        expect(hit.entries).toEqual(sound);
+        // Stored as well: the next finished window must not bring the bad lines back.
+        const saved = (await chrome.storage.local.get(key))[key];
+        expect(saved).toMatchObject({ version: 2, completedBatches: [1], entries: sound });
+      });
+
+      test('windows with stretched lines or a lost end are transcribed again', async () => {
+        const stretched = [cue(20000, 23000), cue(1050, 1250), cue(230000, 238000)];
+        const lostEnd = [cue(242000, 245000), cue(290000, 293000)];
+        const shortLast = [cue(490000, 495000), cue(640000, 645000)]; // the video ends at 700 s
+        await store([0, 1, 2], [...stretched, ...lostEnd, ...shortLast]);
+        const hit = await Cache.getGenerated('vid_old', 'vi');
+        expect(hit.completedBatches).toEqual([2]);
+        expect(hit.entries).toEqual(shortLast);
+      });
+
+      test('a record without any sound window is removed', async () => {
+        await store([0], squeezed);
+        expect(await Cache.getGenerated('vid_old', 'vi')).toBeNull();
+        expect((await chrome.storage.local.get(key))[key]).toBeUndefined();
+      });
+
+      test('merging into an old record leaves its bad window out', async () => {
+        await store([0], squeezed);
+        const next = { windowSec: 240, durationSec: 700, batchIndex: 1, entries: sound };
+        await Cache.mergeGeneratedBatch('vid_old', 'vi', next);
+        const hit = await Cache.getGenerated('vid_old', 'vi');
+        expect(hit.completedBatches).toEqual([1]);
+        expect(hit.entries).toEqual(sound);
+      });
+
+      test('imported files and checked records are left alone', async () => {
+        await store(['all'], squeezed, { windowSec: null });
+        expect((await Cache.getGenerated('vid_old', 'vi')).entries).toHaveLength(5);
+        await store([0, 1], sound, { version: 2 }); // window 0 has no speech
+        expect((await Cache.getGenerated('vid_old', 'vi')).completedBatches).toEqual([0, 1]);
+      });
+    });
+
     test('setGenerated stores full imported SRT entries and enforces 30-day TTL', async () => {
       await Cache.setGenerated('vid_srt', 'ja', {
         entries: [{ startMs: 500, endMs: 1500, original: 'Hi', text: 'こんにちは' }],
